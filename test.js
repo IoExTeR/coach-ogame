@@ -71,4 +71,24 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert(!pl.some(x => E.I[x.id]?.q === 'b' && x.n === E.lvl(s, x.id) + 1 && x.cost.every((c, i) => c <= s.p.res[i]) && Math.min(1, x.dur / 8) > Math.min(1, a.b.dur / 8) + .021 && !['metal', 'crystal', 'deut'].includes(x.id)));
   assert.equal(E.away(s, pl, 8, { b: 2 }).b.busy, 2);
   assert(!E.away(S({ p: { main: true, temp: 40, l: {}, res: [0, 0, 0] } }), E.plan(S(), 40), 8).b.id); }
+{ // universo: bersagli, protezione, posti liberi, pianeti da tenere
+  const u = { speed: 10, speedFleetWar: 3, systems: 499, galaxies: 7, donutSystem: 1, newbieProtectionLimit: 5e5, newbieProtectionHigh: 5e4 };
+  const pl = [[1, 'io', '', 50, 1000, 800, 10, 5, 1], [2, 'ricco', 'i', 20, 9000, 8000, 0, 0, 1], [3, 'povero', 'I', 90, 50, 50, 0, 0, 1], [4, 'vacanza', 'vi', 10, 9000, 9000, 0, 0, 1], [5, 'attivo', '', 9, 4000, 2000, 2000, 90, 1], [6, 'gigante', '', 1, 9e6, 5e6, 4e6, 9000, 1], [7, 'forte', 'i', 5, 9000, 8000, 5e5, 900, 1]];
+  const scan = { at: 1, me: { id: 1, rank: 50, pts: 1000, eco: 800, mil: 10 }, n: 90, dist: [[1, 9e6], [50, 1000], [90, 0]], pl, ps: [[1, 100, 8, 0], [1, 105, 4, 1], [1, 101, 5, 2], [1, 102, 5, 3], [1, 103, 6, 4], [1, 104, 6, 5], [2, 100, 1, 1], [1, 498, 3, 1], [1, 106, 2, 6]] };
+  const s = S({ speed: 10, tech: { combustion: 2 }, p: { main: true, temp: 40, coord: '1:100:8', l: {}, res: [0, 0, 0] } });
+  const t = E.targets(s, scan, u); assert.equal(t[0].at, '1:105:4'); assert(!t.some(x => /102:5|103:6|104:6|^2:/.test(x.at)), 'solo inattivi attaccabili'); assert.equal(t.at(-1).at === '1:106:2' || t.find(x => x.at === '1:106:2').risk === 2, true);
+  assert(!E.targets(s, scan, u, new Set(['1:105:4'])).some(x => x.at === '1:105:4'));
+  assert.deepEqual(E.dangers(s, scan, u).map(x => x.name), ['attivo'], 'il gigante è fermato dalla protezione');
+  assert.deepEqual([1000, 1e5, 1e6].map(x => E.protection(x, u)), [5, 10, 0]);
+  const c = E.colonySpots(scan, ['1:100:8'], '1:100:8', 2, u); assert.equal(c.length, 3); for (const x of c) assert(!scan.ps.some(q => q.slice(0, 3).join(':') === x.at) && x.d >= 12);
+  const pv = (max, l, coord, m) => E.planetView({ coord, fields: { used: 5, max }, l }, m).v; assert.equal(pv(95, {}, '1:1:8'), 'drop'); assert.equal(pv(95, { metal: 25, crystal: 20 }, '1:1:8'), 'small'); assert.equal(pv(95, {}, '1:1:8', true), 'keep'); assert.equal(pv(110, {}, '1:1:15'), 'keep'); assert.equal(pv(240, {}, '1:1:8'), 'keep');
+  const f = E.forecast(S(), 0, [7, 30]); assert(f.length === 2 && f[1].pts > f[0].pts && f[0].pts > 0);
+  const col = E.plan(S({ nPlanets: 3, p: { main: false, temp: 20, l: {}, res: [500, 500, 0] } }), 60); assert(col.some(x => x.id === 'robot') && !col.some(x => x.id === 'colonize'));
+  const w = S({ speed: 10, rspeed: 10, p: { main: true, temp: 40, l: { metal: 8, crystal: 6, deut: 3, solar: 9, robot: 2 }, res: [3000, 2000, 500] } }), pl2 = E.plan(w, 60), t0 = pl2.find(x => x.id === 'probe').start; assert(pl2.some(x => /^Fa arrivare prima/.test(x.why)) && t0 < 12, 'non resta fermo ad aspettare il deuterio ' + t0); }
+{ // piano dinamico: sotto minaccia arrivano le difese, poi si torna a crescere; nessun ciclo infinito con le code occupate
+  const w = o => S({ speed: 10, rspeed: 10, p: { main: true, temp: 40, l: { metal: 12, crystal: 10, deut: 6, solar: 14, robot: 4, shipyard: 2 }, res: [30000, 20000, 5000] }, ...o });
+  const calm = E.plan(w(), 6), hit = E.plan(w({ threat: true }), 30); assert(!calm.some(x => x.id === 'rocket') && hit.slice(0, 6).some(x => x.id === 'rocket')); assert(hit.some(x => ['metal', 'crystal', 'deut'].includes(x.id)));
+  assert.equal(E.currentGoal(w({ threat: true, p: { ...w().p, l: { ...w().p.l, rocket: 1e5, lightLaser: 1e5, heavyLaser: 1e5, smallDome: 1, lab: 6 } }, tech: { energy: 6, laser: 6, shield: 6 } })).n !== 'Difesa urgente', true);
+  const t = Date.now(), busy = E.plan(w({ free: { b: 0, r: 50, s: 50 } }), 25); assert(Date.now() - t < 1000); assert(busy[0].start < 1 && E.I[busy[0].id].q === 'b', 'la coda libera lavora mentre la ricerca è occupata');
+  E.plan(w({ free: { b: 90, r: 90, s: 90 } }), 5); }
 console.log('OK');

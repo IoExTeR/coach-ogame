@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 15; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 16; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -71,6 +71,13 @@ const PHASES = [
   { n: 'Economia forte', why: 'La Tecnologia dei plasma aumenta la produzione di tutti i pianeti insieme.', t: { metal: 20, crystal: 17, deut: 14, plasma: 5, planets: 6 } },
   { n: 'Flotta pesante', why: 'Le navi da battaglia sono la spina dorsale della flotta. Da qui salvarla ogni notte è obbligatorio.', t: { weapon: 9, shield: 9, armour: 9, largeCargo: 40, recycler: 15, battleship: 25, battlecruiser: 10 } },
   { n: 'Livelli alti', why: 'Naniti per costruire in fretta, plasma e nuove colonie per crescere.', t: { nanite: 2, plasma: 9, planets: 8, destroyer: 10 } },
+  { n: 'Account completo', why: 'Dieci pianeti, tecnologie alte e una flotta che può affrontare quasi tutti. Da qui si cresce sempre, senza un punto finale.', t: { planets: 10, plasma: 12, nanite: 4, weapon: 14, shield: 14, armour: 14, largeCargo: 150, recycler: 60, battleship: 150, destroyer: 40 } },
+];
+// Tappe di ogni colonia: senza robot e difese minime una colonia resta indietro e diventa un bersaglio facile.
+const COLONY = [
+  { n: 'Avvio della colonia', why: 'Miniere ed energia, con risorse portate dal pianeta principale.', h: 48, t: { metal: 8, crystal: 6, deut: 3, robot: 3 } },
+  { n: 'Colonia stabile', why: 'Robot per costruire in fretta e poche difese contro i raid facili.', h: 24, t: { metal: 14, crystal: 11, deut: 8, robot: 6, rocket: 20, lightLaser: 10 } },
+  { n: 'Colonia sviluppata', why: 'Deve reggersi da sola e difendersi mentre non ci sei.', t: { metal: 20, crystal: 17, deut: 13, robot: 10, shipyard: 6, rocket: 60, lightLaser: 40, smallDome: 1 } },
 ];
 
 const SLOW = 15; // più le miniere si ripagano lentamente, più spazio alla flotta
@@ -174,10 +181,18 @@ function bestMine(s) {
       out.push({ ...grow[0], payback: c / (0.7 * now), why: 'Un altro pianeta' });
     }
   }
-  return out.sort((a, b) => a.payback - b.payback)[0];
+  const ok = s.skip ? out.filter(x => x.id !== 'colonize' && !s.skip.has(I[x.id].q) && !s.skip.has(x.id) && !missing(s, I[x.id].p || {}).length) : out;
+  return (ok.length ? ok : out).sort((a, b) => a.payback - b.payback)[0];
 }
 
 function currentGoal(s) {
+  if (s.threat && s.goal === 'guided') { // qualcuno ti ha preso di mira: difese in proporzione a ciò che può rubare
+    const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), k = Math.min(1, 2 * msu(production(s)) / Math.max(1, d.loot)); // al massimo due ore di produzione, poi si cresce
+    const t = Object.fromEntries(d.list.filter(x => ['rocket', 'lightLaser', 'heavyLaser', 'smallDome'].includes(x.id)).map(x => [x.id, x.id === 'smallDome' ? 1 : Math.ceil(x.n * k / 10) * 10]));
+    if (!total(t)) t.rocket = 10;
+    if (missing(s, t).length) return { n: 'Difesa urgente', why: 'Ti hanno spiato o attaccato da poco: prima si rende il pianeta poco conveniente, poi si torna a crescere.', urgent: true, t };
+  }
+  if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); if (f) return { ...f }; }
   if (!s.p.main || s.goal === 'eco') return { n: s.p.main ? 'Crescita economica' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} };
   if (s.goal !== 'guided') return { n: s.goal.id === 'planets' ? `${s.goal.n} pianeti` : `${I[s.goal.id].n} ${s.goal.n}`, why: 'Obiettivo scelto da te.', t: { [s.goal.id]: s.goal.n } };
   const k = PHASES.findIndex(f => missing(s, f.t).length);
@@ -186,12 +201,15 @@ function currentGoal(s) {
 
 const days = h => h < 48 ? `${Math.max(1, Math.round(h))} ore` : `${Math.round(h / 24)} giorni`;
 function nextStep(s) {
-  const goal = currentGoal(s), miss = missing(s, goal.t), mine = bestMine(s), prod = production(s);
+  const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s);
+  let miss = missing(s, goal.t);
+  // code occupate: intanto si fa ciò che si può avviare adesso
+  if (skip) { const wait = miss.some(x => x.id === 'astro'); miss = miss.filter(x => x.id === 'colonize' ? !wait : !skip.has(I[x.id].q) && !skip.has(x.id) && !missing(s, I[x.id].p || {}).length); }
   let st;
   // Una miniera accorcia l'obiettivo solo se si ripaga prima del tempo che manca per finirlo.
   const left = miss.reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / msu(prod);
   // Percorso guidato: una tappa parte quando costa poche ore di produzione, altrimenti conviene prima ciò che rende (provato in simulazione: più punti a parità di giorni).
-  const now = s.goal === 'guided' && s.p.main ? left / (s.emp || 1 + 0.4 * (s.nPlanets - 1)) <= Math.max((goal.h || AFFORD) / s.speed, mine.payback / SLOW) : mine.payback >= left;
+  const now = goal.urgent || (s.goal === 'guided' ? left / (s.emp || 1 + 0.4 * (s.nPlanets - 1)) <= Math.max((goal.h || AFFORD) / s.speed, mine.payback / SLOW) : mine.payback >= left);
   if (miss.length && (now || miss[0].id === 'colonize')) st = { ...miss[0], why: `Serve per: ${goal.n}` };
   else {
     st = { id: mine.id, n: mine.n, why: mine.why ? `${mine.why} si ripaga in ${days(mine.payback)}` : `Si ripaga in ${days(mine.payback)}` };
@@ -203,6 +221,10 @@ function nextStep(s) {
     }
   }
   if (st.id === 'colonize') return st;
+  if (I[st.id].q === 'r' && !skip?.has('lab') && lvl(s, 'lab') < 16) { // un laboratorio basso allunga ogni ricerca successiva
+    const n = lvl(s, 'lab') + 1;
+    if (duration(s, st.id, st.n) > 6 && msu(cost('lab', n)) < msu(cost(st.id, st.n)) * .3) st = { id: 'lab', n, why: 'Accorcia tutte le ricerche successive' };
+  }
 
   const after = [...MINES, 'crawler'].includes(st.id) ? energy(withLevel(s, st.id, st.id === 'crawler' ? lvl(s, 'crawler') + st.n : st.n)) : energy(s);
   if (after.made < after.used && st.id !== 'solar') {
@@ -213,17 +235,30 @@ function nextStep(s) {
     const unit = cost(st.id, 1), cap = caps(s);
     const fit = Math.min(4 * msu(prod) / msu(unit), ...unit.map((u, i) => u ? cap[i] / u : Infinity));
     st.n = Math.max(1, Math.min(st.n, Math.floor(fit)));
+    if (goal.urgent) st.n = Math.max(Math.min(st.n, 10), Math.min(st.n, Math.floor(Math.min(...unit.map((u, i) => u ? s.p.res[i] / u : Infinity))))); // subito quelle che puoi pagare
   }
   let c = cost(st.id, st.n);
   const cap = caps(s);
   // Deposito solo se il costo non ci sta, oppure se si riempie in 8 ore e costa meno della mossa in programma: prima vengono le miniere.
-  const full = c.findIndex((x, i) => x > cap[i] || (prod[i] * 8 > cap[i] && msu(cost(STORES[i], lvl(s, STORES[i]) + 1)) < msu(c)));
+  const full = c.findIndex((x, i) => x > cap[i] || (!goal.urgent && prod[i] * 8 > cap[i] && msu(cost(STORES[i], lvl(s, STORES[i]) + 1)) < msu(c)));
   if (full >= 0) {
     st = { id: STORES[full], n: lvl(s, STORES[full]) + 1, why: 'Il deposito attuale è troppo piccolo' };
     c = cost(st.id, st.n);
   }
   if (c[2] > (s.p.res[2] || 0) && prod[2] <= 0) st = { id: 'deut', n: lvl(s, 'deut') + 1, why: 'Ti serve produzione di deuterio' };
-  return st;
+  return sooner(s, st, prod);
+}
+// Se la mossa aspetta una sola risorsa, alzare prima quella miniera può farla arrivare prima.
+function sooner(s, st, prod) {
+  const c = cost(st.id, st.n), res = s.p.res, time = (r, p, need) => Math.max(0, ...need.map((x, i) => x > r[i] ? (p[i] > 0 ? (x - r[i]) / p[i] : Infinity) : 0));
+  const wait = time(res, prod, c); if (wait < .2 || MINES.includes(st.id)) return st;
+  const k = c.reduce((b, x, i) => (x - res[i]) / Math.max(prod[i], 1e-9) > (c[b] - res[b]) / Math.max(prod[b], 1e-9) ? i : b, 0), id = MINES[k], n = lvl(s, id) + 1;
+  let s2 = withLevel(s, id, n), spend = cost(id, n), first = { id, n }, build = duration(s, id, n);
+  const e = energy(s2);
+  if (e.made < e.used) { const x = energyStep(s2); if (I[x.id].q !== 'b') return st; first = x; s2 = withLevel(s2, x.id, x.n); spend = spend.map((v, i) => v + cost(x.id, x.n)[i]); build += duration(s, x.id, x.n); }
+  if (cost(first.id, first.n).some((x, i) => x > caps(s)[i])) return st;
+  const start = time(res, prod, spend) + build, at = res.map((x, i) => x + prod[i] * start - spend[i]);
+  return start + time(at, production(s2), c) < wait * .95 ? { id: first.id, n: first.n, why: `Fa arrivare prima: ${I[st.id].n}` } : st;
 }
 
 // Simula i prossimi passi. s.free = ore prima che ogni coda si liberi, s.done = ore prima che un livello in corso sia finito.
@@ -231,18 +266,30 @@ function nextStep(s) {
 function plan(s, count) {
   let t = 0, res = [...s.p.res];
   const free = { b: 0, r: 0, s: 0, ...s.free }, done = { ...s.done }, out = [];
-  for (let k = 0; k < count; k++) {
-    const st = nextStep(s);
-    if (st.id === 'colonize') {
-      out.push({ ...st, start: Math.max(t, done.colony || 0), dur: 0, cost: [0, 0, 0] });
-      s = apply(s, st); continue;
-    }
-    const q = I[st.id].q, c = cost(st.id, st.n), prod = production(s), cap = caps(s);
-    let start = Math.max(t, free[q]);
+  const when = (st, t, res) => { // quando può partire, e quanto dipende solo dalle risorse
+    if (st.id === 'colonize') return { c: [0, 0, 0], start: Math.max(t, done.colony || 0, done.astro || 0), money: t };
+    const q = I[st.id].q, c = cost(st.id, st.n), prod = production(s);
+    let start = Math.max(t, free[q]), money = t;
     for (const p of Object.keys(I[st.id].p || {})) start = Math.max(start, done[p] || 0);
     if (st.id === 'lab') start = Math.max(start, free.r);
     if (q === 'r') start = Math.max(start, done.lab || 0);
-    c.forEach((x, i) => { if (x > res[i]) start = Math.max(start, t + (x - res[i]) / prod[i]); });
+    c.forEach((x, i) => { if (x > res[i]) money = Math.max(money, t + (x - res[i]) / prod[i]); });
+    return { c, start: Math.max(start, money), money };
+  };
+  for (let k = 0; k < count; k++) {
+    let st = nextStep({ ...s, p: { ...s.p, res } }), w = when(st, t, res);
+    for (let skip = new Set(), x = st, y = w; y.start - y.money > .5 && skip.size < 4;) {
+      const why = x.id === 'lab' || x.id === 'colonize' ? x.id : I[x.id].q;
+      if (skip.has(why)) break; // nessuna alternativa
+      skip.add(why);
+      x = nextStep({ ...s, skip, p: { ...s.p, res } }); y = when(x, t, res);
+      if (y.start < w.start - .25) { st = x; w = y; }
+    }
+    if (st.id === 'colonize') {
+      out.push({ ...st, start: w.start, dur: 0, cost: [0, 0, 0] });
+      s = apply(s, st); continue;
+    }
+    const q = I[st.id].q, c = w.c, start = w.start, prod = production(s), cap = caps(s);
     const dur = duration(s, st.id, st.n);
     res = res.map((x, i) => Math.max(0, (x >= cap[i] ? x : Math.min(cap[i], x + prod[i] * (start - t))) - c[i]));
     out.push({ ...st, start, dur, cost: c });
@@ -266,6 +313,86 @@ function away(s, steps, hours, busy = {}) {
   const pr = production(s), cap = caps(s);
   return { ...out, left: res, grow: res.map((x, i) => x >= cap[i] ? x : Math.min(cap[i], x + Math.max(0, pr[i]) * hours)) };
 }
+
+// ---- universo: dati pubblici ufficiali (pianeti, giocatori, classifica) ----
+// scan = { at, me:{id,rank,pts,eco,mil}, n, dist:[[rank,pts]], pl:[[id,nome,stato,rank,punti,economia,militare,navi,pianeti]], ps:[[g,s,p,indice in pl]] }
+const ring = (a, b, u) => { const d = Math.abs(a - b), n = u.systems || 499; return u.donutSystem === 0 ? d : Math.min(d, n - d); };
+const mineCost = [], mineOut = [];
+for (let l = 1; l <= 45; l++) { // livello medio delle miniere ricavato dai punti economia
+  const m = { metal: l, crystal: Math.max(0, l - 2), deut: Math.max(0, l - 4), solar: l + 1 };
+  mineCost[l] = (mineCost[l - 1] || 0) + Object.entries(m).reduce((a, [id, n]) => a + (n > 0 ? cost(id, n).reduce((x, y) => x + y, 0) : 0), 0);
+  mineOut[l] = [30 * curve(m.metal), 20 * curve(m.crystal), 12 * curve(m.deut)];
+}
+const guessOutput = (eco, speed) => { let l = 1; while (l < 45 && mineCost[l + 1] < eco * 600) l++; return mineOut[l].map(x => x * speed); };
+// Bersagli inattivi, dal più redditizio. Le risorse sono una stima dai punti economia: la conferma è sempre il rapporto di spionaggio.
+function targets(s, scan, u = {}, skip = new Set(), count = 10) {
+  const from = coord(s.p.coord); if (!scan || !from) return [];
+  const out = [];
+  for (const [g, sy, p, k] of scan.ps) {
+    const x = scan.pl[k], at = `${g}:${sy}:${p}`;
+    if (g !== from[0] || !/i/i.test(x[2]) || /[vba]/.test(x[2]) || skip.has(at)) continue;
+    const f = flight(s, { smallCargo: 1 }, distance(from, [g, sy, p], u), 100, true, u), hour = guessOutput(x[5] / x[8], u.speed || s.speed);
+    const loot = hour.map((v, i) => Math.min(v * 10, capacity(Math.max(1, Math.round(Math.log10(x[5] + 10) * 1.6)))) * .5), mil = x[6] / x[8];
+    const risk = x[6] <= 2 ? 0 : mil * 1000 < loot.reduce((a, b) => a + b, 0) * 4 ? 1 : 2;
+    out.push({ at, name: x[1], rank: x[3], mil: x[6], ships: x[7], risk, sec: f.sec, loot, long: /I/.test(x[2]), score: msu(loot) * [1, .5, .08][risk] / (f.sec * 2 + 600) });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, count);
+}
+// Chi può attaccarti: attivi vicini con navi, esclusi quelli fermati dalla protezione principianti.
+const protection = (pts, u = {}) => !u.newbieProtectionLimit ? 0 : pts < (u.newbieProtectionHigh || 0) ? 5 : pts < u.newbieProtectionLimit ? 10 : 0;
+function dangers(s, scan, u = {}, count = 4) {
+  const from = coord(s.p.coord); if (!scan || !from) return [];
+  const k = protection(scan.me.pts, u), seen = {};
+  for (const [g, sy, p, i] of scan.ps) {
+    const x = scan.pl[i]; if (g !== from[0] || x[0] === scan.me.id || /[ivba]/i.test(x[2]) || !(x[7] > 0) || (k && x[4] > scan.me.pts * k)) continue;
+    const d = ring(sy, from[1], u); if (d <= 60 && (!seen[i] || d < seen[i].d)) seen[i] = { name: x[1], at: `${g}:${sy}:${p}`, d, rank: x[3], mil: x[6], ships: x[7] };
+  }
+  return Object.values(seen).filter(x => x.mil > scan.me.mil).sort((a, b) => b.mil / (b.d + 5) - a.mil / (a.d + 5)).slice(0, count);
+}
+const COLPOS = [8, 9, 7, 8, 14, 10, 6, 15, 9]; // posizione consigliata per il 2o, 3o, ... pianeta
+// Sistemi con il posto libero: vicini abbastanza per trasporti economici, lontani abbastanza per un fleetsave lungo, con inattivi intorno e pochi giocatori forti.
+function colonySpots(scan, own, home, n, u = {}, count = 3) {
+  const h = coord(home); if (!scan || !h) return [];
+  const N = u.systems || 499, pos = COLPOS[n - 2] || 8, taken = new Set(scan.ps.map(x => `${x[1]}:${x[2]}|${x[0]}`)), mine = own.map(coord).filter(Boolean), out = [];
+  const far = n <= 3 ? [12, 45] : n <= 6 ? [25, 80] : [40, 95], near = scan.ps.filter(x => x[0] === h[0]);
+  for (let sy = 1; sy <= N; sy++) {
+    const d = ring(sy, h[1], u); if (d < far[0] || d > far[1]) continue;
+    if (mine.some(m => m[0] === h[0] && ring(m[1], sy, u) < 8)) continue;
+    const p = [pos, pos === 14 ? 15 : pos === 15 ? 14 : pos + 1, pos === 15 ? 13 : pos - 1].find(x => !taken.has(`${sy}:${x}|${h[0]}`)); if (!p) continue;
+    let prey = 0, full = 0; const strong = new Set();
+    for (const x of near) { const q = ring(x[1], sy, u), pl = scan.pl[x[3]]; if (q > 15) continue; if (q === 0) full++; if (/i/i.test(pl[2]) && !/[vb]/.test(pl[2])) prey++; else if (q <= 8 && pl[0] !== scan.me.id && pl[6] > Math.max(500, scan.me.mil * 3)) strong.add(pl[0]); }
+    out.push({ at: `${h[0]}:${sy}:${p}`, pos: p, d, prey, foe: strong.size, score: prey * .5 - strong.size * .6 - Math.abs(p - pos) * 1.5 - full * .15 - d * .02 });
+  }
+  out.sort((a, b) => b.score - a.score);
+  const pick = [];
+  for (const x of out) if (pick.length < count && !pick.some(y => ring(coord(y.at)[1], coord(x.at)[1], u) < 5)) pick.push(x);
+  return pick;
+}
+// Il pianeta vale il posto che occupa? Un impianto completo (miniere, energia, depositi, fabbriche) riempie circa 160-180 campi.
+function planetView(p, main) {
+  const pos = coord(p.coord)?.[2], f = p.fields, role = main ? 'Centro: ricerca, cantiere e flotta' : pos >= 13 ? 'Deuterio' : pos >= 7 && pos <= 9 ? 'Metallo e produzione generale' : pos <= 3 ? 'Cristallo ed energia dai satelliti' : 'Produzione equilibrata';
+  if (!f?.max) return { role };
+  const built = Object.entries(p.l).reduce((a, [id, n]) => a + (I[id]?.q === 'b' ? n : 0), 0) || f.used, left = f.max - f.used, low = pos >= 13 ? 100 : 130;
+  if (main) return { role, v: left <= 8 && f.used > 60 ? 'full' : 'keep', t: left <= 8 && f.used > 60 ? `Restano ${left} campi: costruisci il Terraformatore (serve Naniti 1).` : `${f.max} campi: non si abbandona, qui hai già investito.` };
+  if (left <= 8 && f.used > 60) return { role, v: 'full', t: `Restano ${left} campi: Terraformatore, oppure fermati e punta sugli altri pianeti.` };
+  if (f.max < low) return built <= 40 ? { role, v: 'drop', t: `Solo ${f.max} campi e quasi vuoto: abbandonalo e ricolonizza. Perdi poco e guadagni un pianeta vero.` } : { role, v: 'small', t: `Solo ${f.max} campi, ma ci hai già costruito: sfruttalo com'è, per ultimo. Sostituiscilo solo quando avrai tutti i posti occupati.` };
+  return { role, v: 'keep', t: f.max >= 200 ? `${f.max} campi: ottimo, tienilo.` : f.max >= 160 ? `${f.max} campi: buono, basta per un impianto completo.` : `${f.max} campi: va bene, evita edifici inutili.` };
+}
+// Punti previsti seguendo il piano dal pianeta principale. Le colonie contano come nella strategia: 40% del principale. Senza raid né spedizioni.
+function forecast(s, pts, marks) {
+  let h = 0, m = 0; const out = [];
+  s = { ...s, p: { ...s.p } }; const own = s.p.k || [1, 1, 1], F = { ...s.free }, D = { ...s.done }, rel = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.max(0, v - h)]));
+  for (let i = 0; i < 2500 && m < marks.length; i++) {
+    s.emp = 1; s.p.k = own.map(k => k * (1 + .4 * (s.nPlanets - 1)));
+    const [st] = plan({ ...s, free: { b: 0, r: 0, s: 0, ...rel(F) }, done: rel(D) }, 1), pr = production(s), nh = h + st.start;
+    while (m < marks.length && nh >= marks[m] * 24) out.push({ days: marks[m++], pts, planets: s.nPlanets, l: { ...s.p.l }, tech: { ...s.tech } });
+    if (I[st.id]) { F[I[st.id].q] = D[st.id] = nh + st.dur; }
+    h = nh; pts += st.cost.reduce((a, b) => a + b, 0) / 1000;
+    s = apply(s, st); s.p = { ...s.p, res: s.p.res.map((x, k) => Math.max(0, x + pr[k] * st.start - st.cost[k])) };
+  }
+  return out;
+}
+const rankAt = (scan, pts) => { let r = scan.n; for (const [k, p] of scan.dist) if (pts >= p) { r = k; break; } return r; };
 
 // Dove colonizzare: posizione 8 per campi e metallo, poi le vicine; le fredde rendono di più in deuterio.
 function colonyTip(n, home) {
@@ -497,4 +624,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, lifeform, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { VERSION, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, lifeform, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

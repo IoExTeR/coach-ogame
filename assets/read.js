@@ -46,7 +46,7 @@
   for (const d of document.querySelectorAll('#planetList .smallplanet')) {
     const a = d.querySelector('a.planetlink') || d.querySelector('a'), txt = a ? [...a.attributes].map(x => x.value).join(' ') : '';
     const t = txt.match(/(-?\d+)\s*°\s*C[^\d°-]*(-?\d+)\s*°\s*C/);
-    out.planets.push({ pid: d.id.replace('planet-', ''), name: d.querySelector('.planet-name')?.textContent.trim() || 'Pianeta', at: d.querySelector('.planet-koords')?.textContent.replace(/[^\d:]/g, '') || '', temp: t ? Number(t[2]) : null });
+    out.planets.push({ pid: d.id.replace('planet-', ''), name: d.querySelector('.planet-name')?.textContent.trim() || 'Pianeta', at: d.querySelector('.planet-koords')?.textContent.replace(/[^\d:]/g, '') || '', temp: t ? Number(t[2]) : null, fields: (f => f && { used: Number(f[1]), max: Number(f[2]) })(txt.match(/\((\d+)\s*\/\s*(\d+)\)/)) || null });
   }
 
   const sNow = (Date.now() + (window.timeDiff || 0) + (window.timeZoneDiffSeconds || 0) * 1000) / 1000;
@@ -88,12 +88,40 @@
       window.coachAsked = true;
       fetch('/api/serverData.xml').then(r => r.text()).then(t => {
         const x = new DOMParser().parseFromString(t, 'text/xml'), o = {};
-        for (const k of ['speed', 'researchDurationDivisor', 'speedFleetWar', 'speedFleetPeaceful', 'galaxies', 'systems', 'debrisFactor', 'debrisFactorDef', 'defToTF', 'globalDeuteriumSaveFactor', 'bashlimit', 'topScore', 'donutGalaxy', 'donutSystem']) { const e = x.querySelector(k); if (e) o[k] = Number(e.textContent); }
+        for (const k of ['speed', 'researchDurationDivisor', 'speedFleetWar', 'speedFleetPeaceful', 'galaxies', 'systems', 'debrisFactor', 'debrisFactorDef', 'defToTF', 'globalDeuteriumSaveFactor', 'bashlimit', 'topScore', 'donutGalaxy', 'donutSystem', 'newbieProtectionLimit', 'newbieProtectionHigh', 'bonusFields']) { const e = x.querySelector(k); if (e) o[k] = Number(e.textContent); }
         if (o.speed) sessionStorage.setItem('coachServer', JSON.stringify(o));
       }).catch(() => {});
     }
   } catch (e) { /* memoria di sessione non disponibile: si usano i dati della pagina */ }
+  scan();
   return JSON.stringify(out);
+
+  // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Al massimo una lettura ogni 12 ore.
+  function scan() {
+    try {
+      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join(), me = Number(meta('player-id'));
+      if (!own.length || !me || !/^s\d+-[a-z]+\.ogame\.gameforge\.com$/.test(location.host)) return;
+      const old = JSON.parse(localStorage.getItem('coachScan') || 'null');
+      if (old && old.key === key && Date.now() - old.at < 43200000) { if (!window.coachScanSent) { window.coachScanSent = true; out.scan = old; } return; }
+      if (window.coachScanAsked) return;
+      window.coachScanAsked = true;
+      const get = (f, tag) => fetch('/api/' + f).then(r => { if (!r.ok) throw f; return r.text(); }).then(t => [...new DOMParser().parseFromString(t, 'text/xml').querySelectorAll(tag)].map(e => k => e.getAttribute(k)));
+      const hs = n => get(`highscore.xml?category=1&type=${n}`, 'player');
+      Promise.all([get('players.xml', 'player'), get('universe.xml', 'planet'), hs(0), hs(1), hs(3)]).then(([players, planets, tot, eco, mil]) => {
+        const by = l => new Map(l.map(x => [Number(x('id')), x])), P = by(players), T = by(tot), E = by(eco), M = by(mil), cnt = {}, idx = {}, pl = [], ps = [];
+        const n = (m, id, k) => Number(m.get(id)?.(k) || 0), homes = own.map(x => x.split(':').map(Number)), size = out.server?.systems || 499;
+        for (const x of planets) cnt[x('player')] = (cnt[x('player')] || 0) + 1;
+        for (const x of planets) {
+          const [g, s, p] = x('coords').split(':').map(Number), id = Number(x('player'));
+          if (!homes.some(h => h[0] === g && Math.min(Math.abs(h[1] - s), size - Math.abs(h[1] - s)) <= 110)) continue;
+          if (idx[id] === undefined) idx[id] = pl.push([id, P.get(id)?.('name') || '', P.get(id)?.('status') || '', n(T, id, 'position'), n(T, id, 'score'), n(E, id, 'score'), n(M, id, 'score'), n(M, id, 'ships'), cnt[id]]) - 1;
+          ps.push([g, s, p, idx[id]]);
+        }
+        const pts = tot.map(x => Number(x('score'))), dist = [...new Set([1, 2, 3, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000, pts.length])].filter(r => r <= pts.length).map(r => [r, pts[r - 1]]);
+        localStorage.setItem('coachScan', JSON.stringify({ key, at: Date.now(), me: { id: me, rank: n(T, me, 'position'), pts: n(T, me, 'score'), eco: n(E, me, 'score'), mil: n(M, me, 'score') }, n: pts.length, dist, pl, ps }));
+      }).catch(() => {});
+    } catch (e) { /* senza questi dati il resto del coach funziona lo stesso */ }
+  }
 
   // Le pubblicità sono colonne strette e alte, caricate anche in ritardo: le riconosco dalla forma, ovunque siano.
   function ads() {
