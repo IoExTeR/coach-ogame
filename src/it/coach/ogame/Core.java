@@ -1,0 +1,73 @@
+package it.coach.ogame;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.*;
+import android.provider.Settings;
+import android.webkit.*;
+import android.widget.Toast;
+import java.io.*;
+import java.util.*;
+
+/** Il cervello del coach: una sola pagina, condivisa tra l'app e il riquadro sopra gli altri programmi. */
+@SuppressLint("StaticFieldLeak") // l'Activity viene staccata in detach()
+class Core {
+    private static Core one;
+    final WebView view;
+    final Set<Runnable> onBar = new HashSet<>();
+    String title = "Coach OGame", sub = "", reader = "";
+    Runnable onGame = () -> {};
+    private final MutableContextWrapper wrap;
+    private final Context app;
+
+    static Core get(Context c) { if (one == null) one = new Core(c.getApplicationContext()); return one; }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private Core(Context app) {
+        this.app = app;
+        wrap = new MutableContextWrapper(app);
+        view = new WebView(wrap);
+        view.setBackgroundColor(0xFF0D1520);
+        view.getSettings().setJavaScriptEnabled(true);
+        view.getSettings().setAllowFileAccess(true); // la versione aggiornata sta nella memoria privata dell'app
+        view.addJavascriptInterface(new Bridge(), "Coach"); // solo qui: le pagine di OGame non vedono mai questo ponte
+        view.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
+        });
+        load();
+    }
+
+    void load() {
+        File dir = Updater.current(app);
+        try (InputStream in = dir == null ? app.getAssets().open("read.js") : new FileInputStream(new File(dir, "read.js")); Scanner s = new Scanner(in, "UTF-8")) { reader = s.useDelimiter("\\A").next(); }
+        catch (IOException e) { throw new UncheckedIOException(e); }
+        view.loadUrl(dir == null ? "file:///android_asset/index.html" : "file://" + dir.getAbsolutePath() + "/index.html");
+    }
+
+    void attach(Activity a) { wrap.setBaseContext(a); }
+    void detach(Activity a) { if (wrap.getBaseContext() == a) { wrap.setBaseContext(app); onGame = () -> {}; } }
+    void js(String code) { view.evaluateJavascript(code, null); }
+
+    class Bridge {
+        private SharedPreferences p() { return Alarms.prefs(app); }
+        @JavascriptInterface public String load() { return p().getString("state", "null"); }
+        @JavascriptInterface public void save(String s) { p().edit().putString("state", s).apply(); }
+        @JavascriptInterface public String event() { return p().getString("event", "null"); }
+        @JavascriptInterface public void alarms(String json) { Alarms.replace(app, json); }
+        @JavascriptInterface public void openGame() { view.post(() -> onGame.run()); }
+        @JavascriptInterface public void bar(String t, String s, String next) {
+            p().edit().putString("next", next).remove("trial").apply(); // la pagina è partita: l'aggiornamento funziona
+            view.post(() -> { title = t; sub = s; for (Runnable r : new ArrayList<>(onBar)) r.run(); });
+        }
+        private boolean enabled(String key) { String on = Settings.Secure.getString(app.getContentResolver(), key); return on != null && on.contains(app.getPackageName() + "/"); }
+        @JavascriptInterface public boolean canListen() { return enabled("enabled_notification_listeners"); }
+        @JavascriptInterface public boolean canSee() { return enabled("enabled_accessibility_services"); }
+        @JavascriptInterface public void askListen() { open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
+        @JavascriptInterface public void askSee() { open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+        @JavascriptInterface public void share(String s) { open(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s), "Diagnostica")); }
+        private void open(Intent i) {
+            try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+            catch (ActivityNotFoundException e) { view.post(() -> Toast.makeText(app, "Schermata non disponibile su questo telefono", Toast.LENGTH_LONG).show()); }
+        }
+    }
+}

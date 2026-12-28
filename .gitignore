@@ -1,0 +1,4 @@
+coach.keystore
+build/
+*.zip
+*.idsig
