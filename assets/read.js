@@ -7,6 +7,7 @@
     location.replace(`${location.pathname}?page=ingame&component=${page}${n('cp') ? `&cp=${n('cp')}` : ''}${extra[2] ? `&openTech=${extra[2]}` : ''}${page === 'galaxy' && n('galaxy') ? `&galaxy=${n('galaxy')}&system=${n('system')}` : ''}#coach=${[extra[2], extra[3], extra[4]].map(x => x || 0).join('.')}`);
     return null;
   }
+  const TEXTS = { 1: 'Ciao, sono online e ho visto il tuo attacco.', 2: 'Attacco visto: flotta e risorse partono prima che arrivi, non troverai niente.', 3: 'Ciao! Ti ho visto arrivare. Ti conviene richiamare la flotta.' }; // stesso elenco in app.js
   // Perché il gioco ha detto no: lo racconta la pagina successiva, così il registro dell'autopilota è leggibile.
   const why = t => { try { sessionStorage.coachWhy = String(t).replace(/\s+/g, ' ').trim().slice(0, 160); } catch (e) { /* senza memoria di sessione resta solo il rifiuto */ } };
   const answer = () => setTimeout(() => why([...document.querySelectorAll('#errorBoxNotifyContent, #errorBoxDecisionContent, #fadeBoxContent, .ui-dialog-content')].filter(x => x.offsetParent && x.textContent.trim()).map(x => x.textContent)[0] || 'nessuna risposta dal gioco'), 6000); // se l'ordine passa, la pagina cambia prima
@@ -20,6 +21,14 @@
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT), dead = []; while (w.nextNode()) if (w.currentNode.nodeType === 8) dead.push(w.currentNode); else w.currentNode.data = clean(w.currentNode.data);
     dead.forEach(x => x.remove()); return `[${tag}] ` + root.outerHTML.replace(/>\s+</g, '><').slice(0, 25000);
   };
+  if (extra[0] === 8 && window.coachSend) { // messaggio a chi attacca: testo scelto da un elenco fisso, un invio solo, dalla stessa chat del gioco
+    window.coachSend = false; const key = String(extra[3]), text = TEXTS[extra[1]]; let sent = null; try { sent = sessionStorage.coachMsg; sessionStorage.coachMsg = key; } catch (e) { return 'no'; }
+    if (!text || !(extra[2] > 0) || sent === key) { why('messaggio non valido o già mandato'); return 'no'; }
+    const token = window.ajaxChatToken || [...document.scripts].map(x => x.textContent.match(/ajaxChatToken\s*=\s*["'](\w+)["']/)?.[1]).find(Boolean); if (!token) { why('chat non trovata nella pagina'); return 'no'; }
+    fetch(`${location.pathname}?page=ajaxChat`, { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: new URLSearchParams({ playerId: extra[2], text, mode: 1, ajax: 1, token }) })
+      .then(x => x.json()).then(d => { if (d.status === 'OK' || d.id > 0) location.replace(`${location.pathname}?page=ingame&component=overview`); else why(`messaggio non accettato: ${d.status || d.error || 'nessun motivo'}`); }).catch(() => why('la chat non ha risposto'));
+    return 'via';
+  }
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata

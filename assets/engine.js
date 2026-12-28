@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 31; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 32; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -66,7 +66,7 @@ const PHASES = [
   { n: 'Difesa di base', why: 'Poche difese economiche bastano a scoraggiare chi cerca bersagli facili.', t: { rocket: 15, lightLaser: 10 } },
   { n: 'Prima colonia', why: 'Un secondo pianeta aumenta produzione e punti più di qualsiasi miniera avanzata.', t: { planets: 2 } },
   { n: 'Raccolta e spedizioni', why: 'Cargo pesanti per inattivi e spedizioni, riciclatrici per i detriti.', t: { spy: 6, computer: 4, largeCargo: 10, recycler: 3 } },
-  { n: 'Impero a 4 pianeti', why: 'Più pianeti significa più miniere che rendono in fretta.', t: { planets: 4 } },
+  { n: 'Impero a 4 pianeti', why: 'Più pianeti significa più miniere che rendono in fretta. Con Spionaggio 8 vedi navi e quantità di chi ti attacca.', t: { planets: 4, spy: 8 } },
   { n: 'Prima flotta da combattimento', why: 'Incrociatori contro lanciamissili e caccia leggeri; i caccia fanno da scudo.', t: { weapon: 5, shield: 5, armour: 5, lightFighter: 40, cruiser: 15 } },
   { n: 'Economia forte', why: 'La Tecnologia dei plasma aumenta la produzione di tutti i pianeti insieme.', t: { metal: 20, crystal: 17, deut: 14, plasma: 5, planets: 6 } },
   { n: 'Flotta pesante', why: 'Le navi da battaglia sono la spina dorsale della flotta. Da qui salvarla ogni notte è obbligatorio.', t: { weapon: 9, shield: 9, armour: 9, largeCargo: 40, recycler: 15, battleship: 25, battlecruiser: 10 } },
@@ -196,7 +196,8 @@ function shield(s) {
 }
 // Quanto difendere, da 0,5 a 3 volte la misura base: si simula l'attacco di chi può davvero arrivare e si sceglie la spesa che in un mese costa meno, tra difese e furti.
 // foes = [{ name, mil, p }]: punteggio militare e attacchi attesi al giorno se gli conviene. Contro chi vince comunque più difese non servono: entrano solo come costo.
-// shortcut: flotta nemica stimata dal punteggio militare (30%, incrociatori e navi da battaglia) e ricerche pari alle mie, da sostituire quando si avrà un rapporto su di lui
+// Se la sua flotta è già stata vista (units, m = ricerche) si usa quella.
+// shortcut: altrimenti flotta nemica stimata dal punteggio militare (30%, incrociatori e navi da battaglia) e ricerche pari alle mie, finché non lo si vede arrivare o lo si spia
 function guardLevel(s, foes, u = {}) {
   const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), m = military(s.tech, s.cls), df = u.debrisFactor ?? .3, dd = u.debrisFactorDef || 0;
   if (!d.list.length || d.loot <= 0) return { k: 1, foes: [] };
@@ -206,8 +207,8 @@ function guardLevel(s, foes, u = {}) {
     let sum = msu(worth(def)); const hit = [];
     const body = worth(def), top = 15 * (body[0] + body[1]); // nessuno manda più di quanto basta a vincere quasi senza perdite
     for (const f of foes) {
-      const v = Math.min(f.mil * 300, top), big = v > 2e6, fleet = { [big ? 'battleship' : 'lightFighter']: Math.ceil(v * .6 / (big ? 60000 : 4000)), cruiser: Math.ceil(v * .4 / 29000) };
-      const b = simulate({ units: fleet, ...m }, { units, ...m }, 6), dead = worth(b.lostD), { sat = 0, ...rest } = b.lostD, wreck = msu(worth({ sat })) * df + msu(worth(rest)) * dd;
+      const v = Math.min(f.mil * 300, top), big = v > 2e6, fleet = f.units && total(f.units) ? f.units : { [big ? 'battleship' : 'lightFighter']: Math.ceil(v * .6 / (big ? 60000 : 4000)), cruiser: Math.ceil(v * .4 / 29000) };
+      const b = simulate({ units: fleet, ...(f.m || m) }, { units, ...m }, 6), dead = worth(b.lostD), { sat = 0, ...rest } = b.lostD, wreck = msu(worth({ sat })) * df + msu(worth(rest)) * dd;
       const gain = d.loot + wreck - msu(worth(b.lostA)) * (1 - df); // i detriti attirano: contano come bottino suo
       if (b.win > .6 && gain > d.loot * .1) { hit.push(f.name); sum += 30 * f.p * (d.loot + msu(dead) * .3); } // il 70% delle difese si ripara da solo
     }
@@ -236,6 +237,11 @@ function phasesFor(s) {
     return cut && !war && t.weapon ? { ...f, n: t.weapon < 9 ? 'Tecnologie militari' : 'Tecnologie avanzate', why: 'Rinforzano le difese e preparano la flotta. Nessun bersaglio visto finora ripaga le navi da guerra: niente spesa a vuoto.', t } : { ...f, t };
   });
 }
+// Spionaggio come investimento: 4 mostra i tipi di nave in arrivo, 8 anche le quantità; oltre serve solo se i rapporti restano nascosti. Un livello alla volta, quando costa meno di mezza giornata.
+function scoutTech(s) {
+  const n = lvl(s, 'spy') + 1; if (!(s.spyAim >= n) || missing(s, I.spy.p).length || msu(cost('spy', n)) > AFFORD * msu(production(s))) return null;
+  return { n: 'Vedere chi attacca', why: s.spyAim > 8 ? 'Alcuni rapporti nascondono flotta o difese: serve più Spionaggio.' : 'Con Spionaggio 4 vedi i tipi di nave in arrivo, con 8 anche quante sono: il coach può simulare la battaglia prima che arrivi.', h: AFFORD * s.speed, t: { spy: n } };
+}
 function growFleet(s) {
   if (!s.need) return null;
   const t = Object.fromEntries(Object.entries(s.need.t).filter(([id]) => !missing(s, I[id].p).length || WARSHIP.test(id)));
@@ -256,7 +262,8 @@ function currentGoal(s) {
   if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); const d = !f && shield(s); if (f || d) return { ...(f || d) }; }
   if (!s.p.main || s.goal === 'eco') return { n: s.p.main ? 'Crescita economica' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} };
   if (s.goal !== 'guided') return { n: s.goal.id === 'planets' ? `${s.goal.n} pianeti` : `${I[s.goal.id].n} ${s.goal.n}`, why: 'Obiettivo scelto da te.', t: { [s.goal.id]: s.goal.n } };
-  const list = phasesFor(s), k = list.findIndex(f => missing(s, f.t).length), guard = (k < 0 || k > 3) && (shield(s) || ((k < 0 || k > 4) && growFleet(s))); // dopo la prima colonia: prima ogni ora di produzione serve a crescere
+  const list = phasesFor(s), k = list.findIndex(f => missing(s, f.t).length), guard = (k < 0 || k > 3) && (shield(s) || ((k < 0 || k > 4) && growFleet(s))), eye = (k < 0 || k > 1) && scoutTech(s); // dopo la prima colonia: prima ogni ora di produzione serve a crescere
+  if (eye) return { ...eye, ...(k < 0 ? {} : { k }) };
   if (guard) return { ...guard, ...(k < 0 ? {} : { k }) };
   return k < 0 ? { n: 'Percorso completato', why: 'Continua a far crescere miniere e flotta.', t: {} } : { ...list[k], k };
 }

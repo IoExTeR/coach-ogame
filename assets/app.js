@@ -21,16 +21,60 @@ const perDay = () => { const v = (st.visits || []).filter(t => Date.now() - t < 
 // Chi abbiamo intorno e a che cosa serve la flotta: si ricalcola a ogni lettura del gioco, al massimo ogni 10 minuti, e il piano ne tiene conto.
 let guards = {}, need = null, tuned = 0;
 const ownerAt = at => { const c = coord(at), x = c && st.scan?.ps.find(x => x[0] === c[0] && x[1] === c[1] && x[2] === c[2]); return x ? st.scan.pl[x[3]] : null; };
+const SAY = { 1: 'Ciao, sono online e ho visto il tuo attacco.', 2: 'Attacco visto: flotta e risorse partono prima che arrivi, non troverai niente.', 3: 'Ciao! Ti ho visto arrivare. Ti conviene richiamare la flotta.' }; // stesso elenco in read.js
+// Archivio di chi si incontra: resta solo sul telefono. Le navi viste valgono 14 giorni, per tipo si tiene il numero più alto.
+function meet(at, seen, tech, cls) {
+  const x = ownerAt(at); if (!x || x[0] === st.scan.me.id) return null;
+  const all = (st.known ||= {}), k = (all[x[0]] ||= { a: 0, y: 0, r: 0 }), now = Date.now(); Object.assign(k, { n: x[1], at, last: now });
+  if (seen && total(seen)) { const old = now - (k.ts || 0) < 14 * 24 * H ? k.s || {} : {}; k.s = Object.fromEntries([...new Set([...Object.keys(old), ...Object.keys(seen)])].map(id => [id, Math.max(old[id] || 0, seen[id] || 0)])); k.ts = now; }
+  if (tech && total(tech)) { k.tech = tech; k.cls = cls; }
+  const ids = Object.keys(all); if (ids.length > 60) delete all[ids.reduce((a, b) => all[a].last < all[b].last ? a : b)];
+  return k;
+}
+const profile = at => { const x = ownerAt(at); return x && st.known?.[x[0]]; };
+const freshShips = k => k?.s && Date.now() - k.ts < 14 * 24 * H ? known(k.s) : null;
+// Navi di una flotta in arrivo, solo se il gioco dice tipi e quantità di tutte (Spionaggio 8).
+function shipsOf(t) {
+  const l = Object.entries(t.ships || {}), out = {}; if (!l.length) return null;
+  for (const [n, q] of l) { const id = NAMES[n.toLowerCase()]; if (id && q) out[id] = (out[id] || 0) + q; else if (!RES_NAME.test(n)) return null; }
+  return total(out) ? out : null;
+}
+const techOf = at => { const k = profile(at), m = military(st.tech, st.cls); return k?.tech ? military(k.tech, k.cls) : { w: m.w + 3, s: m.s + 3, a: m.a + 3 }; }; // ricerche ignote: le suppongo migliori delle mie
+// Le difese da sole respingono questo attacco? Solo con la flotta nemica conosciuta per intero, altrimenti no.
+let heldMemo = {};
+function holds(t) {
+  const i = st.planets.findIndex(p => p.coord === t.to), f = t.m === 1 && shipsOf(t); if (!f || i < 0 || st.planets[i].moon) return false;
+  const units = known(ground(i, st.planets[i].l, false)), key = JSON.stringify([t.id, f, units]); if (!total(units)) return false;
+  if (heldMemo.key !== key) { const b = simulate({ units: f, ...techOf(t.from) }, { units, ...military(st.tech, st.cls) }, 12); heldMemo = { key, ok: b.lose > .999 && msu(worth(b.lostD)) < .1 * msu(worth(units)) }; }
+  return heldMemo.ok;
+}
+// Quando si può aspettare prima di far partire la flotta: le difese bastano, oppure il messaggio è partito e manca ancora abbastanza.
+const MARGIN = 360000, assault = x => x.m !== 6 && x.m !== 10;
+const waits = (t, now = Date.now()) => holds(t) || (does('msg') && !!native?.pilotState && st.warned?.[t.id] > 0 && t.at - now > MARGIN);
+const patient = (at, now) => { const T = threats().filter(x => assault(x) && x.to === at); return T.length > 0 && T.every(t => waits(t, now)); };
+function warnNext(now) { // il prossimo messaggio da mandare: uno per attacco, e non più di uno ogni 6 ore allo stesso giocatore
+  if (!does('msg') && !(now - (st.msgNow || 0) < 10 * MINUTE)) return null;
+  for (const t of threats().filter(x => [1, 2, 9].includes(x.m) && x.at - now > 2 * MINUTE && !(st.warned ||= {})[x.id])) {
+    const x = ownerAt(t.from), k = x && meet(t.from); if (!k) { st.warned[t.id] = -1; continue; }
+    if (now - (k.msg || 0) < 6 * H && !st.msgNow) { st.warned[t.id] = k.msg; continue; }
+    st.warned = { ...Object.fromEntries(Object.entries(st.warned).slice(-30)), [t.id]: -1 }; tour.pend = { msg: t.id, who: x[0], n: x[1] }; tour.here = '';
+    return { fly: `&cp=${int(st.planets[home()].pid)}&type=8&type=${SAY[st.msgText] ? st.msgText : 1}&type=${int(x[0])}&type=${now % 1e9}&type=1&mission=3` };
+  }
+  return null;
+}
+let spyAim = 0;
 function tune(force) {
   if (!st.scan || !st.planets.length || (!force && Date.now() - tuned < 600000)) return; tuned = Date.now();
   const u = st.server || {}, fi = mainFleet(), s = seat(fi), idle = (st.pilot?.pvp?.m && canRaid()) || 0;
-  guards = {}; need = null;
+  guards = {}; need = null; let near = 0; const force4 = at => { const k = profile(at), units = freshShips(k); return units ? { units, m: techOf(at) } : {}; };
   st.planets.forEach((p, i) => {
     if (!p.seen?.metal) return; const list = new Map();
-    for (const x of dangers(sim(i), st.scan, u, 4)) list.set(x.name, { name: x.name, mil: x.mil, p: .05 });
-    for (const f of (st.foes || []).filter(f => f.to === p.coord && f.from)) { const x = ownerAt(f.from); if (x && x[0] !== st.scan.me.id) list.set(x[1], { name: x[1], mil: x[6], p: .5, spy: true }); } // chi ti ha spiato o attaccato conta dieci volte un vicino
-    guards[p.pid] = guardLevel(sim(i), [...list.values()].filter(x => x.mil > 0), u);
+    for (const x of dangers(sim(i), st.scan, u, 4)) list.set(x.name, { name: x.name, mil: x.mil, p: .05, ...force4(x.at) });
+    for (const f of (st.foes || []).filter(f => f.to === p.coord && f.from)) { const x = ownerAt(f.from); if (x && x[0] !== st.scan.me.id) list.set(x[1], { name: x[1], mil: x[6], p: .5, ...force4(f.from) }); } // chi ti ha spiato o attaccato conta dieci volte un vicino
+    near += list.size; guards[p.pid] = guardLevel(sim(i), [...list.values()].filter(x => x.mil > 0), u);
   });
+  const hid = (st.reports || []).filter(r => (r.hidFleet || r.hidDef) && Date.now() - r.time < 72 * H).length, cur = st.tech.spy || 0;
+  spyAim = Math.max(Object.values(st.known || {}).some(k => k.a || k.y) ? 8 : near ? 4 : 0, hid >= 2 ? Math.min(12, cur + 1) : 0);
   const wants = k => !autoOn() || st.pilot?.[k]?.m || (k === 'raid' && (st.hits || []).length > 0); // cargo solo per le attività che fai o che fa l'autopilota
   const ex = wants('exp') ? expeditions(s) : 0, slots = Math.max(1, 1 + (st.tech.computer || 0) + (st.cls === 'general' ? 2 : 0) - 1 - ex), raids = !wants('raid') ? [] : targets(s, st.scan, u).filter(x => x.risk === 0).slice(0, Math.min(5, slots)).map(x => x.loot.reduce((a, b) => a + b, 0));
   const debris = Math.max(0, ...(st.debris || []).filter(x => Date.now() - x.seen < 12 * H).map(x => x.v[0] + x.v[1] + (x.v[2] || 0)));
@@ -41,7 +85,7 @@ function tune(force) {
   }
   need = fleetNeed(s, { raids, exp: ex, each: expedition(s, u).find, debris, war });
 }
-const sim = (i, extra) => ({ guard: guards[st.planets[i].pid], need: need && i === home() ? need : null,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
+const sim = (i, extra) => ({ guard: guards[st.planets[i].pid], need: need && i === home() ? need : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
 function accrue(i) { // aggiorna le risorse stimate con la produzione
   const p = st.planets[i], now = Date.now(), h = Math.max(0, now - p.at) / H, pr = production(sim(i)), cap = STORES.map(x => capacity(p.l[x]));
   p.res = p.res.map((x, k) => Math.max(0, x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * h))); p.at = now;
@@ -111,6 +155,7 @@ function busyOn(i) {
 const pagesText = () => `Pagine per il coach OGame, gioco ${st.game || ''}\n${Object.values(st.pages).join('\n\n')}`;
 const JOBS = {
   save: ['Proteggi flotta e risorse', 'Se ti attaccano, e prima di dormire, la flotta parte con le risorse a bordo.'],
+  msg: ['Messaggio a chi ti attacca', 'Scrive in chat che l\'hai visto, una volta per attacco. Se non si ritira, la flotta parte 6 minuti prima dell\'impatto.'],
   b: ['Edifici', 'Miniere, depositi, strutture.'], r: ['Ricerche', 'Una alla volta, nell\'ordine del Piano.'], s: ['Navi', 'Cargo, sonde, flotta e satelliti.'], d: ['Difese', 'Quelle che chiede il Piano.'],
   exp: ['Spedizioni', 'Riempie i posti liberi.'], trans: ['Trasporti', 'Risorse alle colonie giovani e alle lune.'], deb: ['Detriti', 'Cerca detriti nei sistemi vicini e manda le Riciclatrici.'], col: ['Colonie', 'Fonda il nuovo pianeta nel posto migliore.'],
   spy: ['Spiate agli inattivi', 'Manda le sonde sui bersagli migliori e legge i rapporti.'], raid: ['Attacchi agli inattivi', 'Solo con un rapporto fresco, vittoria sicura e guadagno. Rispetta il limite di attacchi del tuo universo.'],
@@ -205,6 +250,7 @@ function watch() {
 }
 function deadline(now) { // prossimo controllo che non può aspettare il giro normale
   const l = (st.ops || []).flatMap(o => o.back ? [] : legsOf(o).map(({ lead, j }) => { const t = probeTime(o, lead); return !t ? 0 : o.s[j] ? Math.max(o.s[j], now + (lead < 100 ? 3000 : 15000)) : t.last > now ? Math.max(t.from, now + 3000) : 0; }));
+  if (does('save')) for (const F of threats().filter(x => assault(x) && waits(x, now) && !holds(x))) l.push(F.at - MARGIN); // se non si ritira, la flotta parte allora
   if (does('save')) for (const F of threats().filter(x => x.m !== 6 && x.m !== 10)) for (const b of (st.events || []).filter(x => !x.foe && x.back && x.from === F.to && x.at > now && x.at < F.at)) l.push(b.at + 6000); // appena atterra, la flotta riparte
   return Math.min(...l.filter(x => x > now));
 }
@@ -227,15 +273,43 @@ function pilotNote(t) { if (t.startsWith('Fermato: stai usando')) return; // pac
   if (st.tell !== 'off' && !(st.tell === 'key' && t.endsWith(': avviato.'))) st.say = Date.now() + 3000; // avviso tra pochi secondi, passa dal canale delle notifiche del coach
   save(); if (tab === 'auto' && !$('#dlg').open) draw(); }
 const held = k => (st.pilotSkip || {})[k] > Date.now(), hold = (k, min) => { st.pilotSkip = { ...Object.fromEntries(Object.entries(st.pilotSkip || {}).filter(y => y[1] > Date.now())), [k]: Date.now() + min * 60000 }; };
+// Fuori dalle fasce orarie il piano resta fermo. Eccezione: qualcuno spia o attacca quel pianeta e a terra resta un bottino che i cargo non portano via.
+const targeted = (i, now = Date.now()) => (st.foes || []).filter(f => f.to === st.planets[i].coord && !f.gone && (f.m === 6 ? now - f.at < H : f.at > now));
+const minutesTo = t => { const d = new Date(); return (minutes(t, '07:30') - d.getHours() * 60 - d.getMinutes() + 1440) % 1440; };
+function exposed(i) { // risorse che resterebbero a terra, null se non c'è motivo di spenderle
+  const l = targeted(i); if (st.burn === false || st.pilotPause || !l.length) return null;
+  const s = seat(i), res = st.planets[i].res, ships = flyable(s), leaves = l.some(f => f.m !== 6) && does('save') && total(ships), hold = leaves ? Object.entries(ships).reduce((a, [id, n]) => a + n * room(s, id), 0) : 0;
+  const left = res.reduce((a, b) => a + b, 0) - hold; return left * .5 > msu(production(sim(i))) ? { left, attack: l.some(f => f.m !== 6) } : null;
+}
+const banded = k => { const c = st.pilot?.[k]; return !!c && c.m === 2; };
+// Quando nel piano non c'è niente di pagabile: prima un lavoro utile più avanti nel piano, poi difese, oppure cargo se mancano e nessuno sta arrivando (le navi nuove a terra andrebbero perse).
+function spendDown(i, e, may) {
+  const s = sim(i), busy = busyOn(i), others2 = others(i).map(o => flight(s, flyable(seat(i)), distance(coord(s.p.coord), coord(o.coord), st.server || {}), 10, false, st.server || {})?.fuel).filter(x => x > 0);
+  const res = [...s.p.res]; res[2] = Math.max(0, res[2] - (others2.length ? Math.min(...others2) * 1.2 : 0)); // il deuterio per far fuggire la flotta non si tocca
+  const pays = c => c.every((x, k) => x <= res[k]), steps = planFor(i, 40).filter(x => I[x.id] && I[x.id].q !== 's' && may(x) && !held(`${st.planets[i].pid}.${x.id}`));
+  for (const q of ['b', 'r']) if (!busy[q]) {
+    const one = startable({ ...s, p: { ...s.p, res } }, steps.filter(x => I[x.id].q === q && pays(cost(x.id, x.n))).sort((a, b) => msu(cost(b.id, b.n)) - msu(cost(a.id, a.n))), busy)[q]; if (one) return one;
+  }
+  if (busy.s || busy.site || !(s.p.l.shipyard > 0)) return null;
+  const lot = (id, max) => { const c = cost(id, 1), n = Math.floor(Math.min(max, e.left / c.reduce((a, b) => a + b, 0), ...c.map((x, k) => x ? res[k] / x : Infinity))); return n > 0 && !missing(s, I[id].p || {}).length && !held(`${st.planets[i].pid}.${id}`) ? { id, n, cost: cost(id, n), dur: duration(s, id, n), why: 'Meglio usate che rubate' } : null; };
+  const cargo = !e.attack && may({ id: 'largeCargo' }) && need && i === home() && lot('largeCargo', need.t.largeCargo - lvl(s, 'largeCargo')); if (cargo) return cargo;
+  if (!may({ id: 'rocket' })) return null;
+  return defence(s).list.filter(x => !I[x.id].max).map(x => lot(x.id, x.n * 3 - x.have)).filter(Boolean).sort((a, b) => msu(b.cost) - msu(a.cost))[0] || null; // fino a tre volte la misura normale
+}
 function pilotPick(i) {
-  const go = startable(sim(i), planFor(i, 20).filter(auto), busyOn(i));
-  return ['b', 'r', 's'].map(q => go[q]).find(x => x && !held(`${st.planets[i].pid}.${x.id}`));
+  const e = exposed(i), may = x => auto(x) || (!!e && banded(part(x.id))), busy = busyOn(i), free = x => x && !held(`${st.planets[i].pid}.${x.id}`), P = planFor(i, 20).filter(may), go = startable(sim(i), P, busy);
+  // la fascia sta per finire: per ogni coda il lavoro del piano che copre meglio le ore di fermo
+  for (const q of ['b', 'r']) if (go[q] && banded(q) && does(q) && minutesTo(st.pilot[q].z) < 45) { const x = away(sim(i), planFor(i, 40).filter(auto), minutesTo(st.pilot[q].a) / 60, busy)[q]; if (x?.id) go[q] = x; }
+  const x = ['b', 'r', 's'].map(q => go[q]).find(free) || (e && spendDown(i, e, may)) || null;
+  if (x && e && !auto(x) && !held('e' + st.planets[i].pid)) { hold('e' + st.planets[i].pid, 60); pilotNote(`${st.planets[i].name}: ${e.attack ? 'attacco in arrivo' : 'ti hanno spiato'}, uso le risorse anche fuori orario.`); }
+  return x;
 }
 // Volo da far partire: le stesse mosse che il coach propone. urgent = solo il salvataggio da un attacco.
 function pilotFly(urgent) {
   for (const x of decide()) {
     const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent && !x.t.startsWith('Salva'))) continue;
     let q = queryOf(x); if (!/&mission=/.test(q)) continue;
+    if (k === 'save' && x.at && patient(x.at)) { if (threats().some(t => t.to === x.at && holds(t)) && !held('h' + x.at)) { hold('h' + x.at, 60); pilotNote(`Attacco a ${x.at}: in simulazione le difese lo respingono, la flotta resta.`); } continue; }
     const keep = (does('save') && slotsMax >= 4 ? 1 : 0) + (st.ops || []).filter(o => legsOf(o).some(x => x.j === 0 && !o.s[0])).length + (k === 'pvp' && /&mission=1(&|$)/.test(q) ? 1 : 0);
     if (k !== 'save' && slotsFree <= keep) continue; // posti che servono per salvare la flotta e per ricontrollare i bersagli
     if (/&mission=6(&|$)/.test(q) && tour?.spied?.[k] >= (k === 'spy' ? 4 : 3)) continue;
@@ -299,7 +373,9 @@ function pilotTurn(first, done) {
   const again = pid => { tour.seen[pid + 'overview'] = 0; tour.here = ''; };
   if (tour.pend) {
     const x = tour.pend; tour.pend = null;
-    if (x.call) {
+    if (x.msg) {
+      if (done) { (st.warned ||= {})[x.msg] = Date.now(); if (st.known?.[x.who]) st.known[x.who].msg = Date.now(); } st.msgNow = 0; pilotNote(done ? `Messaggio a ${x.n}: mandato.` : `Messaggio a ${x.n}: non riuscito. Proteggo subito la flotta.`); again(st.planets[home()].pid);
+    } else if (x.call) {
       pilotNote(`Flotta verso ${x.to}: ${done ? 'richiamata' : 'richiamo non riuscito'}, ${x.why}.`); again(st.planets[home()].pid);
       if (done) { hold(`f.Attacca ${x.to}`, 360); st.ops = (st.ops || []).filter(o => o.id !== x.id); }
     } else if (x.op) {
@@ -317,10 +393,13 @@ function pilotTurn(first, done) {
     best = null;
   }
   const fly = urgent => { const f = pilotFly(urgent); if (!f) return null; tour.pend = { fly: true, t: f.x.t, k: f.k, pid: f.q.match(/&cp=(\d+)/)[1], spy: /&mission=6(&|$)/.test(f.q) && [f.x.t.match(/\d+:\d+:\d+/)?.[0], +f.q.match(/&am210=(\d+)/)?.[1]] }; tour.here = ''; return { fly: f.q }; };
+  if ((autoOn() || st.msgNow) && tour.pages < 80) { const w = warnNext(Date.now()); if (w) { tour.pages++; return w; } } // prima il messaggio: se si ritira non serve altro
   if (autoOn() && ++tour.pages <= 80) { const w = watch(); if (w) { if (tour.pages === 1) tour.quick = true; return w; } } // prima di tutto i controlli a orario
-  if (autoOn() && tour.pages <= 80 && tour.made < 20 && (!tour.quick || threats().some(x => x.m !== 6))) { // dopo un controllo a orario il resto aspetta il giro normale
+  if (autoOn() && tour.pages <= 80 && tour.made < 20 && (!tour.quick || threats().some(assault) || st.planets.some((_, i) => exposed(i)))) { // dopo un controllo a orario il resto aspetta il giro normale
     if (Object.keys(tour.seen).length) { const f = fly(true); if (f) return f; } // prima di tutto la flotta sotto attacco
+    const brief = tour.quick && !threats().some(assault); // giro veloce per una spiata: solo i pianeti con risorse esposte
     for (const [i, p] of st.planets.entries()) {
+      if (brief && !exposed(i)) continue;
       const go = c => { tour.seen[p.pid + c] = 1; tour.here = p.pid + c; return { go: c, cp: +p.pid }; };
       if (!tour.seen[p.pid + 'overview']) return go('overview'); // risorse, code ed eventi di adesso
       const miss = unread(i).map(x => PAGES[x]).find(c => !tour.seen[p.pid + c]); if (miss) return go(miss);
@@ -331,17 +410,17 @@ function pilotTurn(first, done) {
       tour.pend = { ...x, pid: p.pid, name: p.name };
       return { t: TID[x.id], n: ship ? x.n : 1, l: ship ? 0 : x.n };
     }
-    const S = side(); if (S) return S;
-    if (['spy', 'raid', 'pvp'].some(k => does(k))) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
-    if (does('deb') && canRaid() && (tour.looks || 0) < 4) {
+    const S = !brief && side(); if (S) return S;
+    if (!brief && ['spy', 'raid', 'pvp'].some(k => does(k))) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
+    if (!brief && does('deb') && canRaid() && (tour.looks || 0) < 4) {
       const x = decide().find(x => /&type=7&type=8&/.test(queryOf(x)) && !tour.seen[x.t]);
       if (x) { const q = queryOf(x), n = k => +q.match(`&${k}=(\\d+)`)[1]; tour.seen[x.t] = 1; tour.looks = (tour.looks || 0) + 1; tour.here = ''; return { go: 'galaxy', cp: n('cp'), g: n('galaxy'), s: n('system') }; }
     }
-    const f = fly(false); if (f) return f; // i voli per ultimi: portano via quello che resta
+    const f = !brief && fly(false); if (f) return f; // i voli per ultimi: portano via quello che resta
   }
   // si torna quando si può avviare qualcosa, rientra una flotta o si avvicina l'ora di dormire: al massimo tra un'ora
   const now = Date.now(), sleep = ((minutes(st.sleep, '23:00') - new Date().getHours() * 60 - new Date().getMinutes() + 1440) % 1440) / 60;
-  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : planFor(i, 20).find(auto)?.start ?? 1), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []));
+  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : planFor(i, 20).find(auto)?.start ?? 1), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
   const probes = does('raid') || does('pvp') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   if (does('pvp')) for (const r of st.reports || []) { const t = verdict(r, mainFleet()).v === 'go' ? recheck(r) : 0; if (t) probes.push(Math.max(1, (t - now) / 60000)); }
   const quick = tour.quick, plain = probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
@@ -418,7 +497,7 @@ let lastSig = '', lastSave = 0;
 function fromGame(json) {
   const d = JSON.parse(json), now = Date.now();
   if (!d || !d.planets.length) return;
-  if (!st.auto || st.uni !== d.uni) st = { ...st, auto: true, uni: d.uni, uniName: d.uniName, tech: {}, seenTech: false, jobs: [], planets: [], server: null, scan: null, foes: [], hits: [], log: [], reports: [], events: [] };
+  if (!st.auto || st.uni !== d.uni) st = { ...st, auto: true, uni: d.uni, uniName: d.uniName, tech: {}, seenTech: false, jobs: [], planets: [], server: null, scan: null, foes: [], hits: [], log: [], reports: [], events: [], known: {}, warned: {}, met: [] };
   if (d.server) st.server = d.server;
   st.speed = d.server?.speed || d.speed || st.speed;
   st.rspeed = st.speed * (d.server?.researchDurationDivisor || 1);
@@ -428,7 +507,13 @@ function fromGame(json) {
   st.planets = d.planets.map(x => { const p = old.find(o => o.pid === x.pid) || { ...newPlanet(x.name, 40), pid: x.pid, res: [0, 0, 0] }; return Object.assign(p, { name: x.name, coord: x.at, temp: x.temp ?? p.temp, fields: x.fields || p.fields, moon: x.moon ? { ...(p.moon?.id === x.moon.id ? p.moon : {}), ...x.moon } : null }); });
   if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-90); } }
   for (const x of d.events || []) if (!x.foe && !x.back && x.m === 1 && !(st.hits ||= []).some(h => h.id === x.id)) st.hits.push({ id: x.id, to: x.to, at: x.at });
-  for (const x of d.events || []) if (x.foe && HOSTILE[x.m] && !(st.foes ||= []).some(f => f.id === x.id)) { st.foes.push({ id: x.id, m: x.m, to: x.to, from: x.from, at: x.at }); tuned = 0; }
+  for (const x of d.events || []) if (x.foe && HOSTILE[x.m] && !(st.foes ||= []).some(f => f.id === x.id)) { st.foes.push({ id: x.id, m: x.m, to: x.to, from: x.from, at: x.at }); tuned = 0; const k = meet(x.from); if (k) x.m === 6 ? k.y++ : k.a++; }
+  for (const x of d.events || []) if (x.foe && assault(x) && shipsOf(x)) meet(x.from, shipsOf(x));
+  // ritirato: manca in due letture diverse e il gioco non segnala più attacchi
+  if (d.events) for (const f of (st.foes || []).filter(f => f.m !== 6 && !f.gone && f.at > now + 60000)) {
+    if (d.events.some(x => x.id === f.id)) { f.miss = 0; continue; } if (d.alert || (f.miss && now - f.miss < 15000)) continue; if (!f.miss) { f.miss = now; continue; }
+    f.gone = 1; const k = f.from && profile(f.from); if (k) k.r++; pilotNote(`Attacco a ${f.to}${k ? ` di ${k.n}` : ''} ritirato.`);
+  }
   st.foes = (st.foes || []).filter(x => now - x.at < 72 * H);
   if (d.fleets) moves = d.fleets;
   for (const o of d.outline || []) { const k = o.match(/^\[(\w+)\]/)?.[1]; if (k && st.sent?.[k] !== d.v) (st.pages ||= {})[k] = o; } // una per tipo, finché non è stata mandata per questa versione del gioco
@@ -464,6 +549,7 @@ function fromGame(json) {
   if (d.events) { const old = new Set((st.events || []).map(x => x.id)); if (d.events.some(x => x.foe && x.m !== 6 && !old.has(x.id))) news = true; if (d.events.length || !d.alert) st.events = d.events; }
   st.alert = !!d.alert; st.reading = (d.reports || []).map(r => r.id);
   for (const r of d.reports || []) if (!(st.reports ||= []).some(x => x.id === r.id)) { st.reports = [r, ...st.reports.filter(x => x.at !== r.at || x.moon !== r.moon)].sort((a, b) => b.time - a.time).slice(0, 25); news = true; }
+  for (const r of d.reports || []) if (!r.moon && !r.idle && !r.hidFleet && !(st.met ||= []).includes(r.id)) { meet(r.at, known(r.fleet), r.tech, r.cls); st.met = [...st.met, r.id].slice(-40); }
   for (const r of d.reports || []) if (!r.moon && now - r.time < 3 * H && !(st.scout ||= {})[r.at]?.some(x => x.t === r.time)) st.scout[r.at] = [...(st.scout[r.at] || []), { t: r.time, w: foeW(r), res: r.res.reduce((a, b) => a + b, 0), a: r.activity }].sort((a, b) => a.t - b.t).slice(-4);
   if (st.scout) for (const k of Object.keys(st.scout)) if (now - st.scout[k].at(-1).t > 3 * H) delete st.scout[k];
   if (d.events) syncOps(d.events, now);
@@ -595,15 +681,23 @@ function threatCard(t) {
   const id = n => Object.keys(U).find(k => unitName(k).toLowerCase() === n.toLowerCase()), foe = {}; let clear = Object.keys(t.ships).length > 0;
   for (const [n, q] of Object.entries(t.ships)) { if (!q || !id(n)) clear = false; else foe[id(n)] = q; }
   const def = known(Object.fromEntries(Object.keys(U).filter(k => I[k]?.d || FIXED.includes(k)).map(k => [k, p.l[k] || 0]))), m = military(s.tech, s.cls);
-  const b = clear && total(def) ? simulate({ units: foe, ...m }, { units: def, ...m }, 5) : null;
+  const b = clear && total(def) ? simulate({ units: foe, ...techOf(t.from) }, { units: def, ...m }, 5) : null, k = t.from && profile(t.from);
   return `<section class="card" style="border:2px solid #ff7b7b"><b class="t">${HOSTILE[t.m]} alle ${clock(t.at)}</b><p>Su ${esc(p.name)} ${esc(t.to)}, da ${esc(t.from || 'origine ignota')}. ${t.n ? `${num(t.n)} navi${Object.keys(t.ships).length ? ': ' + Object.entries(t.ships).map(([n, q]) => `${q ? num(q) + ' ' : ''}${esc(n)}`).join(', ') : ''}.` : ''}</p>
-  ${b ? `<p>${b.win >= .5 ? 'Le tue difese da sole <b>non reggono</b>.' : 'Le tue difese da sole <b>dovrebbero reggere</b>.'} <span class="mut">Stima con ricerche pari alle tue.</span></p>` : '<p class="mut">Non conosco le quantità esatte: considera l\'attacco più forte di te.</p>'}
+  ${b ? `<p>${b.win >= .5 ? 'Le tue difese da sole <b>non reggono</b>.' : 'Le tue difese da sole <b>dovrebbero reggere</b>.'} <span class="mut">${k?.tech ? 'Con le ricerche viste nel suo rapporto.' : 'Ricerche supposte 3 livelli sopra le tue.'}</span></p>` : '<p class="mut">Non conosco le quantità esatte: considera l\'attacco più forte di te.</p>'}
   <h2>Cosa fare</h2>${luna ? '<p><b>La tua flotta è sulla luna.</b> Guarda nel gioco se l\'attacco punta il pianeta o la luna. Se punta solo il pianeta la flotta può restare dov\'è, ma svuota le risorse del pianeta.</p>' : p.moon && total(ships) ? '<p>Hai una luna qui: se l\'attacco punta solo il pianeta, uno Schieramento sulla luna mette in salvo flotta e risorse in pochi minuti. Se punta anche la luna, segui i passi qui sotto.</p>' : ''}<ol>
   ${total(ships) ? `<li><b>Fai partire tutta la flotta adesso</b>, comunque entro le ${clock(t.at - 120000)}. ${near ? `Schieramento verso ${esc(near[0].name)} ${esc(near[0].coord)}${near[0].moon ? ' (luna)' : ''} al 10%, carburante ${num(near[1].fuel)}.` : others(i).length ? 'Schieramento verso il tuo pianeta più lontano, al 10%.' : 'Hai un solo pianeta: usa Attacco verso un inattivo senza difese, lontano, al 10%.'}</li><li>Carica fino a ${num(hold)} risorse, prima il deuterio e poi il cristallo. Ne hai ${num(res)}.${near ? prep('Prepara il salvataggio', i, near[0].coord, near[0].moon ? 3 : 1, 4, ships, 'Controlla: Schieramento, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }) : ''}</li>` : '<li>Non hai navi da salvare qui.</li>'}
   <li>Spendi tutto quello che resta: miniere, ricerca, difese. Un edificio in coda non si ruba.</li>
   ${total(ships) ? `<li><b>Richiama la flotta alle ${clock(back)}</b> se la fai partire entro un minuto: torna circa un minuto dopo ${more ? 'l\'<b>ultimo</b> attacco che vedo' : 'l\'attacco'}. Se parti più tardi, usa il calcolo qui sotto.</li>` : ''}
   ${total(ships) ? `<li><b>Se temi un secondo attacco, non farla tornare qui.</b> ${near ? `Lasciala arrivare a ${esc(near[0].name)} e collegati prima dell'arrivo.` : ''} Se rientra, falla ripartire subito, anche se non vedi attacchi.</li>` : ''}
-  <li>Resta collegato: se l'attaccante richiama e rilancia, ripeti. ${(a => a.length ? `Chiedi una difesa ACS, che arrivi pochi secondi prima, a: ${a.map(x => `<b>${esc(x.name)}</b> (${x.at}, a ${x.d} sistemi)`).join(', ')}.` : 'Se hai alleati vicini, chiedi una difesa ACS che arrivi pochi secondi prima.')(allies(st.scan, t.to, st.server || {}))}</li></ol></section>`;
+  <li>Resta collegato: se l'attaccante richiama e rilancia, ripeti. ${(a => a.length ? `Chiedi una difesa ACS, che arrivi pochi secondi prima, a: ${a.map(x => `<b>${esc(x.name)}</b> (${x.at}, a ${x.d} sistemi)`).join(', ')}.` : 'Se hai alleati vicini, chiedi una difesa ACS che arrivi pochi secondi prima.')(allies(st.scan, t.to, st.server || {}))}</li></ol>${msgLine(t)}</section>`;
+}
+function msgLine(t) {
+  if (!ownerAt(t.from)) return ''; const w = st.warned?.[t.id], k = profile(t.from);
+  return `<p>${k ? `${esc(k.n)}: ${k.a} attacc${k.a === 1 ? 'o' : 'hi'} contro di te, ${k.r} ritirat${k.r === 1 ? 'o' : 'i'}. ` : ''}${w > 0 ? 'Messaggio mandato.' : ''}</p>${w > 0 || !native?.pilotNow ? '' : '<button data-do="msgnow">Scrivigli che l\'hai visto</button>'}`;
+}
+function knownCard() {
+  const l = Object.values(st.known || {}).sort((a, b) => (b.a - a.a) || b.last - a.last).slice(0, 8); if (!l.length) return '';
+  return `<h2>Chi hai incontrato</h2><section class="card">${l.map(k => { const s = freshShips(k); return `<div class="row"><div><b>${esc(k.n)}</b> <span class="mut">${esc(k.at)}</span><br><span class="mut">${[k.a ? `${k.a} attacchi, ${k.r} ritirati` : '', k.y ? `${k.y} spiate` : '', s ? shipText(s) : 'flotta non vista'].filter(Boolean).join('. ')}</span></div></div>`; }).join('')}<p class="mut">Con questi dati il coach misura le difese e simula gli attacchi. Restano sul telefono.</p></section>`;
 }
 function awayCard() {
   const h = st.away === 'night' || !st.away ? sleepHours() : +st.away, s = sim(pi), busy = {};
@@ -657,7 +751,7 @@ function haul(i, load) {
 function decide() {
   if (!st.auto || !st.planets.length) return [];
   const now = Date.now(), u = st.server || {}, out = [], h = home(), fi = mainFleet(), ev = (st.events || []).filter(x => !x.foe && x.at > now), T = threats().filter(x => x.m !== 6 && x.m !== 10);
-  const add = (v, t, w, b, go) => { if (b) out.push({ v, t, w, b, go }); };
+  const add = (v, t, w, b, go, at) => { if (b) out.push({ v, t, w, b, go, at }); };
   const own = ev.filter(x => x.back || x.m === 4), max = Math.max(1 + (st.tech.computer || 0) + (st.cls === 'general' ? 2 : 0), st.slots?.max || 0); let free = max - Math.max(own.length, st.slots && now - st.slots.at < 120000 ? st.slots.used : 0);
   slotsFree = free; slotsMax = max;
   const to = (at, m) => ev.some(x => !x.back && x.to === at && x.m === m), toSleep = (() => { const d = new Date(), [a, b] = (st.sleep || '23:00').split(':').map(Number); return ((a * 60 + b - d.getHours() * 60 - d.getMinutes() + 1440) % 1440) / 60; })();
@@ -667,8 +761,8 @@ function decide() {
     if (i < 0) continue;
     const s = seat(i), sh = flyable(s), last = Math.max(...T.filter(t => t.to === s.p.coord).map(t => t.at)); if (!total(sh)) continue;
     const sec = 2 * (last - now) / 1000 + 120, o = others(i).map(x => [x, flight(s, sh, distance(coord(s.p.coord), coord(x.coord), u), 10, false, u)]).filter(x => x[1] && x[1].fuel <= s.p.res[2] && x[1].sec > sec / 2).sort((a, b) => a[1].fuel - b[1].fuel)[0], d = !o && decoy(i, sec);
-    if (o) add(1000, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Schieramento lento verso ${o[0].name}, con tutto a bordo. Richiamala dopo l'attacco.`, prep('Prepara il salvataggio', i, o[0].coord, o[0].moon ? 3 : 1, 4, sh, 'Controlla: Schieramento, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }));
-    else if (d) add(1000, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Attacco lento a un inattivo senza difese, con tutto a bordo.`, prep('Prepara il salvataggio', i, d.at, 1, 1, sh, 'Controlla: Attacco, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }));
+    if (o) add(1000, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Schieramento lento verso ${o[0].name}, con tutto a bordo. Richiamala dopo l'attacco.`, prep('Prepara il salvataggio', i, o[0].coord, o[0].moon ? 3 : 1, 4, sh, 'Controlla: Schieramento, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }), undefined, s.p.coord);
+    else if (d) add(1000, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Attacco lento a un inattivo senza difese, con tutto a bordo.`, prep('Prepara il salvataggio', i, d.at, 1, 1, sh, 'Controlla: Attacco, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }), undefined, s.p.coord);
   }
   // 2. senza questi livelli le decisioni sarebbero sbagliate
   st.planets.forEach((p, i) => { const m = unread(i); if (m.length) add(i === h ? 900 : 640, `Fammi leggere ${p.name}`, `Apri ${m[0]}: poi decido io cosa conviene.`, visit(`Apri ${m[0]}`, p.pid, COMP[m[0]], 0, 0, `${m[0]} di ${p.name}|Leggo i livelli da qui, non toccare nulla`), `Apri ${m[0]}`); });
@@ -871,6 +965,8 @@ const V = {
     ${st.ops?.length ? `<h2>Attacchi in volo</h2><section class="card">${st.ops.map(o => { const w = legsOf(o), t = w[0] && !o.s[w[0].j] && probeTime(o, w[0].lead); return `<div class="row"><div><b>${esc(o.to)}</b><div class="mut">${o.back ? `Da richiamare: ${esc(o.back)}` : o.r?.some(x => x) && !w.length ? 'Ricontrollato' : w.some(x => o.s[x.j] > 0) ? 'Aspetto il rapporto di controllo' : t && t.last > Date.now() ? `Ricontrollo alle ${clock(t.from)}` : 'Senza ricontrollo'}</div></div><div>${clock(o.hit)}</div></div>`; }).join('')}</section>` : ''}
     ${canRaid() ? `<section class="card"><b>Funziona sul tuo telefono?</b><p class="mut">Apre le pagine del gioco una per una e dice cosa riesce a leggere. Non costruisce e non invia nulla.</p><button data-do="check" ${st.check?.on && Date.now() - st.check.from < 300000 ? 'disabled' : ''}>${st.check?.on && Date.now() - st.check.from < 300000 ? `Controllo in corso, ${Math.min(st.check.i, TESTS.length + PEEK.length)} di ${TESTS.length + PEEK.length}` : 'Fai il controllo generale'}</button>${st.check?.at ? `<ul>${st.check.r.map(([n, v, why]) => `<li>${v === 1 ? '<span class="ok">Sì</span>' : v ? '<b style="color:var(--ac)">Non ancora</b>' : '<b style="color:#ff9b9b">No</b>'} ${n}${why ? `: ${esc(why)}` : ''}</li>`).join('')}</ul><p class="mut">${when(st.check.at)}. ${st.check.r.every(x => x[1]) ? 'Quello che si può provare adesso funziona.' : 'Per ogni No manda lo screenshot e le pagine.'}</p>` : ''}</section>` : ''}
     ${Object.keys(st.pages || {}).length ? `<section class="card"><b>Pagine raccolte: ${Object.keys(st.pages).length}</b><p class="mut">Servono per insegnare al coach le parti che non conosce. I tuoi nomi, le coordinate e i codici sono tolti.</p><button data-do="pages">Manda le pagine</button><button data-do="copy">Copia il testo</button></section>` : ''}
+    ${Object.keys(JOBS).some(banded) ? `<section class="card"><label>Fuori dalle fasce orarie, se spiano o attaccano<select data-ch="burn"><option value="1">Usa le risorse che non riesce a portare via</option><option value="" ${st.burn === false ? 'selected' : ''}>Resta fermo</option></select></label><p class="mut">Segue il piano. Se non c'è niente da avviare fa difese, o cargo se mancano. Vale per le attività con una fascia oraria, non per quelle su Manuale.${does('save') ? '' : ' <b>Accendi anche Proteggi flotta e risorse</b>, altrimenti di notte controlla di rado.'}</p></section>` : ''}
+    <section class="card"><label>Messaggio a chi ti attacca<select data-ch="msgtext">${Object.entries(SAY).map(([v, t]) => `<option value="${v}" ${String(st.msgText || 1) === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label></section>
     <section class="card"><label>Notifiche di quello che fa<select data-ch="tell">${[['all', 'Ogni azione, appena la fa'], ['key', 'Solo voli, attacchi, richiami e problemi'], ['off', 'Nessuna']].map(([v, t]) => `<option value="${v}" ${(st.tell || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>Ritmo: tempo minimo tra un giro e l'altro (dopo una spiata, con gli attacchi accesi, torna prima)<select data-ch="pace">${[[5, '5 minuti: rende di più'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora: meno accessi al gioco']].map(([v, t]) => `<option value="${v}" ${(st.pace || 5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p>Obiettivo che segue: <b>${g}</b>.</p><button data-do="tab" data-t="setup">Cambia obiettivo e orari di sonno</button>
     <p>${st.pilot?.save?.m ? st.guard ? `Controllo attacchi ogni ${st.guard} minuti: se ne arriva uno, la flotta parte da sola.` : '<b style="color:#ff9b9b">La guardia attacchi è spenta:</b> accendila nel Piano, altrimenti gli attacchi si scoprono solo ai giri dell\'autopilota.' : 'Con la protezione accesa parte anche la guardia attacchi.'}</p>
     <p class="mut">Restano a te la classe, la scelta delle ricerche delle forme di vita e l'alleanza. Il coach ti dice quando servono. Non usa mai Materia Oscura. OGame vieta l'automazione: puoi essere bannato.</p></section>
@@ -942,6 +1038,7 @@ const V = {
     <h2>Spedizioni</h2><section class="card">${max ? `<p>Puoi averne <b>${max}</b> insieme. Per ognuna, al massimo rendimento:</p><b>${num(ex.cargo)} Cargo pesanti${ex.path ? ', 1 Pathfinder' : ''}, 1 Sonda spia${ex.escort ? `, 1 ${unitName(ex.escort)}` : ''}</b><p class="mut">Oppure ${num(ex.small)} Cargo leggeri. Ritrovamento massimo stimato ${num(ex.find)} metallo, la metà in cristallo o un terzo in deuterio. ${st.server?.topScore ? '' : 'Stima senza i punti del primo in classifica.'}</p>${prep('Prepara una spedizione', pi, `${String(s.p.coord).split(':').slice(0, 2).join(':')}:16`, 1, 15, s.p.l.largeCargo ? { largeCargo: ex.cargo, probe: 1, pathfinder: ex.path ? 1 : 0, [ex.escort || 'probe']: 1 } : { smallCargo: ex.small, probe: 1 }, "Controlla Spedizione e un'ora di sosta|Poi premi Invia tu")}<p>Con meno navi va bene lo stesso: porti a casa in proporzione. Posizione 16, un'ora di sosta, e alterna i sistemi perché quelli molto battuti rendono meno. ${ex.path ? '' : 'Quando puoi aggiungi un Pathfinder: raddoppia i ritrovamenti.'}</p>` : '<p>Servono Astrofisica 1 e qualche cargo. Sono tra le fonti di crescita migliori: il piano ci arriva con la prima colonia.</p>'}</section>
     <h2>Difesa consigliata</h2><section class="card"><p>${guardText(pi)}</p>${d.list.length ? d.list.map(x => { const n = I[x.id].max || step(x.n * (guards[st.planets[pi].pid]?.k ?? 1)); return `<div class="row"><div>${I[x.id].n}</div><div class="${x.have >= n ? 'ok' : ''}">${num(x.have)} su ${num(n)}</div></div>`; }).join('') : '<p>Ti serve prima il Cantiere spaziale.</p>'}</section>
     ${need ? `<h2>Navi che ti servono</h2><section class="card">${need.why.map(([id, n, t]) => `<div class="row"><div>${unitName(id)}<br><span class="mut">${esc(t)}</span></div><div class="${lvl(s, id) >= n ? 'ok' : ''}">${num(lvl(s, id))} su ${num(n)}</div></div>`).join('')}${need.why.some(x => WARSHIP.test(x[0])) ? '' : '<p class="mut">Navi da guerra: nessuna, finché un bersaglio spiato non le ripaga prima di una miniera.</p>'}</section>` : ''}
+    ${knownCard()}
     <h2>Quanti cargo mandare</h2><section class="card"><div class="three">${['Metallo', 'Cristallo', 'Deuterio'].map((x, i) => `<label>${x}<input inputmode="numeric" id="c${i}"></label>`).join('')}</div>
     <label>Bottino<select id="pct"><option value=".5">50% (normale)</option><option value=".75">75% (Esploratore su inattivi, bersagli onorevoli)</option><option value="1">100% (banditi)</option></select></label><button class="p" data-do="cargo">Calcola</button><p id="cout" aria-live="polite"></p></section>`;
   },
@@ -1005,6 +1102,7 @@ const DO = {
     const x = document.createElement('textarea'); x.value = pagesText(); document.body.append(x); x.select(); const ok = document.execCommand('copy'); x.remove();
     ask(ok ? 'Copiato' : 'Copia non riuscita', ok ? '<p>Apri la chat con Claude, tieni premuto sul campo del messaggio e tocca Incolla.</p>' : '<p>Usa Manda le pagine e scegli Claude o un\'app per le note.</p>', 'Ok', () => {});
   },
+  msgnow() { st.msgNow = Date.now(); for (const t of threats()) if (st.warned?.[t.id] < 0) delete st.warned[t.id]; commit(); native.pilotNow(); },
   pages() {
     native.share(pagesText());
     ask('Pagine mandate?', '<p>Se le hai mandate, le tolgo dalla lista.</p>', 'Sì, mandate', () => { st.sent = { ...st.sent, ...Object.fromEntries(Object.keys(st.pages).map(k => [k, st.game])) }; st.pages = {}; commit(); });
@@ -1014,7 +1112,7 @@ const DO = {
   ringtest() { st.test = Date.now() + 5000; save(); },
   see() { native.askSee(); },
   listen() { native.askListen(); },
-  diag() { native.share(JSON.stringify({ ...st, check: undefined, pages: undefined, reports: undefined, events: undefined, scan: undefined, hits: undefined, foes: undefined, visits: undefined, log: undefined, reading: undefined, debris: undefined, looked: undefined, busy: undefined, moves: undefined, did: undefined, loss: undefined, uniName: undefined, planets: st.planets.map(p => ({ ...p, name: '', coord: '' })) })); },
+  diag() { native.share(JSON.stringify({ ...st, check: undefined, pages: undefined, known: undefined, warned: undefined, met: undefined, reports: undefined, events: undefined, scan: undefined, hits: undefined, foes: undefined, visits: undefined, log: undefined, reading: undefined, debris: undefined, looked: undefined, busy: undefined, moves: undefined, did: undefined, loss: undefined, uniName: undefined, planets: st.planets.map(p => ({ ...p, name: '', coord: '' })) })); },
   ogame() { native ? native.openGame() : open('https://lobby.ogame.gameforge.com'); },
   start(d) {
     const x = steps[d.i], m = Math.max(1, Math.round(x.dur * 60)), q = I[x.id].q;
@@ -1048,6 +1146,8 @@ const CH = {
     if (k === 'save' && +e.value && !st.guard) { st.guard = 5; native.guard(5); } // senza guardia un attacco si scoprirebbe tardi
     native.pilot(autoOn() ? 1 : -1); best = null; commit();
   },
+  msgtext(e) { st.msgText = +e.value; save(); },
+  burn(e) { st.burn = !!e.value; save(); },
   tell(e) { st.tell = e.value; save(); },
   fast(e) { st.fast = !!e.value; if (autoOn()) native.pilot(1); save(); },
   prey(e) { st.prey = { ...st.prey, [e.dataset.k]: e.dataset.k === 'str' ? +e.value : e.value }; best = null; save(); },
@@ -1066,6 +1166,7 @@ setInterval(refresh, 30000); setInterval(() => { const e = $('#pstate'); if (e &
 
 if (!st) { st = { speed: 1, rspeed: 1, cls: 'none', goal: 'guided', sleep: '23:00', daily: '18:07', tech: {}, planets: [newPlanet('Pianeta madre', 40)], jobs: [] }; tab = 'setup'; }
 st.daily ??= '18:07';
+if (st.pilot?.save?.m && !st.pilot.msg) st.pilot.msg = { ...st.pilot.save }; // chi ha già la protezione accesa ha anche il messaggio: chiesto dal giocatore, si spegne in Autopilota
 tune(true); tick(); save(); draw();
 bar();
 if (!native && tab === 'setup') ask('Benvenuto', '<p>Imposta l\'universo, copia i livelli, poi segui il Piano.</p>', 'Inizia', () => {});
