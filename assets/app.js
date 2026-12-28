@@ -372,7 +372,20 @@ function yard() {
   return null;
 }
 // Un passo alla volta: { go, cp } apre una pagina (in Galassia anche g e s), { t, n, l } avvia una voce, { fly } invia un volo, { end } chiude il giro e dice tra quanti minuti tornare.
-function pilotStep(first, done) { const s = pilotTurn(first, done); if (tour) tour.page = s.go || ''; return s; }
+function pilotStep(first, done) {
+  if (first) { const now = Date.now(), late = st.due ? now - st.due : 0; st.live = []; st.late = late > 10 * MINUTE && st.round?.at < st.due ? { at: now, min: Math.round(late / MINUTE) } : null; }
+  const s = pilotTurn(first, done); if (tour) tour.page = s.go || '';
+  try { diary(s); } catch (e) { /* il diario non deve mai fermare un giro */ }
+  return s;
+}
+function diary(s) {
+  const on = st.planets.find(p => +p.pid === s.cp || p.pid === s.fly?.match(/&cp=(\d+)/)?.[1])?.name || '', x = tour?.pend, t = s.end !== undefined ? 'giro finito' : s.go ? `guardo ${VIEW[s.go] || s.go}${on ? ` di ${on}` : ''}` : x ? I[x.id] ? `avvio ${label(x)} su ${x.name}` : x.t || (x.call ? 'richiamo una flotta' : x.msg ? `messaggio a ${x.n}` : 'mando un ordine') : `apro una pagina${on ? ` di ${on}` : ''}`;
+  st.live = [...(st.live || []), { at: Date.now(), t }].slice(-6);
+  if (s.end !== undefined) st.rounds = [{ at: st.began, end: Date.now(), made: st.round?.made || 0, pages: st.round?.pages || 0, late: st.late?.min || 0 }, ...(st.rounds || [])].slice(0, 6);
+  showPilot();
+}
+const VIEW = { overview: 'la Panoramica', supplies: 'le Risorse', facilities: 'le Strutture', research: 'le Ricerche', shipyard: 'il Cantiere', defenses: 'le Difese', messages: 'i Messaggi', galaxy: 'la Galassia', movement: 'i Movimenti' };
+const showPilot = () => { const e = $('#pstate'); if (e && !document.hidden) e.innerHTML = pilotNow(); };
 // Dopo una spiata nemica di solito arriva l'attacco: per 20 minuti si guarda spesso.
 const wary = now => does('save') && (st.fast || (st.foes || []).some(x => x.m === 6 && x.at > now - 20 * MINUTE && x.at < now + 60 * MINUTE));
 // Controllo generale: apre le pagine che servono, senza avviare né inviare nulla, e dice cosa riesce a leggere.
@@ -401,6 +414,7 @@ function checkup(first) {
 function pilotTurn(first, done) {
   if (st.check?.on) { if (Date.now() - st.check.from < 5 * MINUTE) return checkup(first); st.check.on = false; }
   if (first) st.began = Date.now();
+  if (tour && Date.now() - st.began > 200000) tour.pages = 99; // il telefono ferma il giro dopo 4 minuti: meglio chiuderlo in ordine e ripartire presto
   if (first || !tour) tour = { seen: {}, pages: 0, made: 0, here: '', page: '', quick: wary(Date.now()) && Date.now() < (st.full || 0) - MINUTE };
   const again = pid => { tour.seen[pid + 'overview'] = 0; tour.here = ''; };
   if (tour.pend) {
@@ -455,31 +469,47 @@ function pilotTurn(first, done) {
   }
   // si torna quando si può avviare qualcosa, rientra una flotta o si avvicina l'ora di dormire: al massimo tra un'ora
   const now = Date.now(), sleep = ((minutes(st.sleep, '23:00') - new Date().getHours() * 60 - new Date().getMinutes() + 1440) % 1440) / 60;
-  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : planFor(i, 20).find(auto)?.start ?? 1), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
+  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
   const probes = does('raid') || does('pvp') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   if (does('pvp')) for (const r of st.reports || []) { const t = verdict(r, mainFleet()).v === 'go' ? recheck(r) : 0; if (t) probes.push(Math.max(1, (t - now) / 60000)); }
-  const quick = tour.quick, plain = probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
+  const quick = tour.quick, plain = tour.pages >= 99 ? 2 : probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
   if (!quick || !(st.full > now)) st.full = now + plain * 60000; // un controllo veloce non sposta il giro normale
   const end = Math.max(1, Math.min(wary(now) ? 2 : 120, Math.round((st.full - now) / 60000)));
-  st.due = Math.min(at, now + end * 60000); st.round = { at: now, made: tour.made, pages: tour.pages };
+  st.due = Math.min(at, now + end * 60000); st.round = { at: now, made: tour.made, pages: Math.min(tour.pages, 81) };
   tour = null; save(); if (tab === 'auto' && !$('#dlg').open && document.activeElement?.tagName !== 'SELECT') draw();
   return at < now + end * 60000 ? { end: Math.max(1, Math.round((at - now) / 60000)), at } : { end };
 }
 const pilotInfo = () => { try { return JSON.parse(native?.pilotState?.() || 'null'); } catch (e) { return null; } };
 // Se stai guardando il coach (non il gioco) il giro parte lo stesso: quello automatico del telefono si ferma a ogni tocco, questo no.
-let lastTap = 0, kick = 0, kickDue = -1;
+let kick = 0, kickDue = -1, look = 0;
+// Tra quante ore una qualsiasi coda del pianeta avrà qualcosa da avviare: le risorse crescono, le code si liberano. Guarda tutte le code, non solo il primo lavoro del piano.
+function soonest(i, max = 60) {
+  const s = sim(i), pr = production(s), cap = caps(s), P = planFor(i, 20).filter(auto), busy = busyOn(i), pid = st.planets[i].pid, lab = labDue(i);
+  for (let m = 0; m <= max; m += m < 10 ? 2 : 5) {
+    const h = m / 60, b = Object.fromEntries(Object.entries(busy).map(([k, v]) => [k, typeof v === 'number' && !['lab', 'site'].includes(k) ? v - h : v]).filter(x => x[1] > 0)), x = { ...s, p: { ...s.p, res: s.p.res.map((v, k) => v >= cap[k] ? v : Math.min(cap[k], v + pr[k] * h)) } };
+    const go = startable(x, P, b); if (go.r && lab) delete go.r;
+    if (['b', 'r', 's'].some(q => go[q] && !((st.pilotSkip || {})[`${pid}.${go[q].id}`] > Date.now() + m * 60000))) return h;
+  }
+  return 1;
+}
+const ready = () => st.planets.some((p, i) => !unread(i).length && soonest(i, 0) === 0);
 function openRound() {
-  const x = pilotInfo(), now = Date.now(); if (!x || x.running || !autoOn() || st.check?.on || document.hidden || now - lastTap > 2 * MINUTE || now < (st.due || 0) + 5000) return;
+  const x = pilotInfo(), now = Date.now(); if (!x || !native.pilotNow || x.running || !autoOn() || st.check?.on || document.hidden || !st.planets.length) return;
+  if (now < (st.due || 0) + 5000) { // prima dell'orario solo se una cosa è già avviabile, senza superare il ritmo scelto
+    if (now - look < 30000 || now - Math.max(kick, st.round?.at || 0) < Math.max(st.pace || 5, 5) * MINUTE) return; look = now; if (!ready()) return;
+    kick = now; native.pilotNow(); return;
+  }
   if (now - kick < (kickDue === (st.due || 0) ? 10 : 1.5) * MINUTE) return; // se il giro prima non è arrivato in fondo non insiste
   kick = now; kickDue = st.due || 0; native.pilotNow();
 }
 function pilotNow() {
-  const x = pilotInfo(); if (!autoOn()) return st.pilotPause ? '<b>In pausa.</b> Le scelte restano salvate.' : 'Spento.';
+  const x = pilotInfo(), now = Date.now(), hm = t => clock(t).slice(0, 5); if (!autoOn()) return st.pilotPause ? '<b>In pausa.</b> Le scelte restano salvate.' : 'Spento.';
   if (!x) return '<span class="ok">Acceso.</span> Lavora ad app chiusa, da un minuto dopo che esci. Se la riapri si ferma e poi riprende: non si spegne.';
-  const r = st.round, due = st.due > Date.now() ? st.due : 0, cut = !x.running && (st.began || 0) > (r?.at || 0) + 1000 && Date.now() - st.began > 20000;
-  return `${x.running ? '<span class="ok">Sta lavorando adesso.</span> Puoi guardare qui o uscire: continua.' : `<span class="ok">Acceso.</span> ${due ? `Prossimo giro verso le ${clock(due).slice(0, 5)}.` : 'Il prossimo giro parte a momenti.'}`}
-  <br>${r ? `Ultimo giro finito alle ${clock(r.at).slice(0, 5)}: ${r.made ? `${r.made} ${r.made > 1 ? 'cose avviate' : 'cosa avviata'}` : 'niente da avviare in quel momento'}.` : 'Nessun giro finito finora.'}${cut ? ' Quello dopo si è interrotto e riparte da solo.' : ''}
-  <br><span class="mut">Funziona anche con il coach aperto. Aspetta solo mentre tocchi le pagine del gioco: riprende circa un minuto dopo.</span>`;
+  const r = st.round, left = (st.due || 0) - now, cut = !x.running && (st.began || 0) > (r?.at || 0) + 1000 && now - st.began > 20000, L = st.rounds || [];
+  return `${x.running ? `<span class="ok">Sta lavorando adesso.</span> Puoi guardare qui o uscire: continua.<br>${(st.live || []).slice(-4).map(y => `${clock(y.at)} ${esc(y.t)}`).join('<br>')}` : `<span class="ok">Acceso.</span> ${left > 0 ? `Prossimo giro tra <b>${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}</b>, alle ${hm(st.due)}. Prima se si libera qualcosa.` : 'Il prossimo giro parte a momenti.'}`}
+  ${cut ? `<br><b>Il giro delle ${hm(st.began)} si è interrotto</b>${st.live?.length ? ` dopo: ${esc(st.live.at(-1).t)}` : ''}. Riparte da solo.` : ''}${L[0]?.late ? `<br><b>L'ultimo giro è partito con ${L[0].late} minuti di ritardo:</b> il telefono l'ha rimandato. Di solito basta togliere i limiti di batteria al coach.` : ''}
+  <br>${L.length ? `Ultimi giri:<br>${L.map(y => `${hm(y.at)}, ${y.pages} pagine guardate: ${y.made ? `<b>${y.made} ${y.made > 1 ? 'cose avviate' : 'cosa avviata'}</b>` : 'niente da avviare'}`).join('<br>')}` : r ? `Ultimo giro finito alle ${hm(r.at)}: ${r.made ? `${r.made} ${r.made > 1 ? 'cose avviate' : 'cosa avviata'}` : 'niente da avviare in quel momento'}.` : 'Nessun giro finito finora.'}
+  <br><span class="mut">Lavora in una pagina nascosta: il gioco che vedi si aggiorna a fine giro. Aspetta solo mentre tocchi le pagine del gioco e riprende circa un minuto dopo.</span>`;
 }
 // Che cosa sta aspettando, pianeta per pianeta: senza questo un giro a vuoto sembra un guasto.
 function waitCard() {
@@ -561,6 +591,7 @@ let lastSig = '', lastSave = 0;
 function fromGame(json) {
   const d = JSON.parse(json), now = Date.now();
   if (!d || !d.planets.length) return;
+  if (tour && !d.page && pilotInfo()?.running) return; // durante un giro conta solo la pagina dell'autopilota: quella aperta sotto può essere vecchia
   if (!st.auto || st.uni !== d.uni) st = { ...st, auto: true, uni: d.uni, uniName: d.uniName, tech: {}, seenTech: false, jobs: [], planets: [], server: null, scan: null, foes: [], hits: [], log: [], reports: [], events: [], known: {}, warned: {}, met: [] };
   if (d.server) st.server = d.server;
   st.speed = d.server?.speed || d.speed || st.speed;
@@ -1260,7 +1291,7 @@ const CH = {
 addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) DO[b.dataset.do](b.dataset); });
 addEventListener('change', e => { const f = CH[e.target.dataset.ch]; if (f) f(e.target); });
 const refresh = () => { if (st && !$('#dlg').open && !document.hidden) { if (tick()) save(); if (tab === 'plan' && !document.activeElement?.matches('input,select')) draw(); } };
-setInterval(refresh, 30000); addEventListener('pointerdown', () => { lastTap = Date.now(); }, true); setInterval(() => { openRound(); const e = $('#pstate'); if (e && !document.hidden) { e.innerHTML = pilotNow(); if (st.check?.on && document.activeElement?.tagName !== 'SELECT') draw(); } }, 3000); document.addEventListener('visibilitychange', refresh);
+setInterval(refresh, 30000); setInterval(() => { openRound(); showPilot(); if ($('#pstate') && !document.hidden && st.check?.on && document.activeElement?.tagName !== 'SELECT') draw(); }, 3000); document.addEventListener('visibilitychange', refresh);
 
 if (!st) { st = { speed: 1, rspeed: 1, cls: 'none', goal: 'guided', sleep: '23:00', daily: '18:07', tech: {}, planets: [newPlanet('Pianeta madre', 40)], jobs: [] }; tab = 'setup'; }
 if (st.pilot && !st.pilot.fix && st.pilot.save?.m) st.pilot.fix = { a: '23:00', z: '07:30', m: 1 }; // chi aveva già l'autopilota: riparazioni e rifornimenti partono accesi
