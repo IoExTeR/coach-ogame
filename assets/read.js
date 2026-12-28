@@ -131,6 +131,45 @@ html, body { min-width: 0 !important; width: 670px !important; overflow-x: hidde
 #right > :not(:has(#planetList)) { display: none !important; }
 #chatBar, #chatbarcomponent { position: static !important; width: 670px !important; }
 ::-webkit-scrollbar { display: none !important; }
+body { overflow-x: clip !important; }
+#message-wrapper, #message-wrapper * { font-size: 16px !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) > header { height: 92px !important; background-size: cover !important; background-position: center 40% !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) > header::after { display: none !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) > header h2 { left: 14px !important; top: 10px !important; font-size: 24px !important; line-height: 32px !important; height: auto !important; margin: 0 !important; padding: 0 !important; width: 620px !important; background: none !important; text-shadow: 0 1px 4px #000, 0 0 8px #000; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies { display: block !important; width: 662px !important; margin: 6px auto !important; padding: 0 6px 6px !important; border: 0 !important; border-radius: 12px; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies::before, :is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies::after, :is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies h3::before, :is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies h3::after { display: none !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies > div { width: 100% !important; margin: 0 !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies h3 { background: none !important; font-size: 19px !important; line-height: 40px !important; margin: 0 !important; text-align: left !important; padding: 0 6px !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies .icons { display: grid !important; grid-template-columns: repeat(4, 1fr); gap: 10px 8px !important; padding: 0 !important; margin: 0 0 8px !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies .icons::after { display: none !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies li.technology { display: flex !important; flex-direction: column; align-items: center; order: 0 !important; width: auto !important; height: auto !important; margin: 0 !important; padding: 0 !important; background: none !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies li.technology::before { display: none !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies li.technology::after { position: static !important; display: block !important; content: attr(aria-label) !important; width: 100% !important; height: auto !important; min-height: 42px; margin: 5px 0 0 !important; background: none !important; border: 0 !important; box-shadow: none !important; animation: none !important; opacity: 1 !important; font: 17px/21px sans-serif !important; color: #dce8f5 !important; text-align: center; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies li.technology[data-status=off]::after { color: #8293a6 !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies .icon.medium { zoom: 1.5; } :is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies .icon.small { zoom: 1.87; }
+#technologydetails_wrapper { position: sticky !important; top: 0 !important; left: 0 !important; width: 662px !important; height: auto !important; margin: 0 auto !important; z-index: 60 !important; overflow: visible !important; }
+#technologydetails_content { position: static !important; width: 662px !important; height: auto !important; animation: none !important; background: #111c29 !important; border: 1px solid #ff9600; border-radius: 12px; overflow: hidden; box-shadow: 0 6px 20px #000; }
+#technologydetails { position: relative !important; width: 660px !important; height: auto !important; min-height: 210px; border: 0 !important; font-size: 18px !important; line-height: 25px !important; color: #c3d0de !important; }
+#technologydetails .content { position: relative !important; left: 0 !important; margin-left: 208px; height: auto !important; overflow: visible !important; padding-bottom: 8px; }
+#technologydetails h3 { font-size: 23px !important; line-height: 32px !important; height: auto !important; padding: 8px 60px 0 8px !important; margin: 0 !important; position: static !important; }
+#technologydetails .information { margin: 0 !important; padding: 4px 8px !important; line-height: 25px !important; height: auto !important; }
+#technologydetails .information ul, #technologydetails .information li { line-height: 25px !important; } #technologydetails .narrow { width: auto !important; }
+#technologydetails .costs { position: static !important; margin-top: 6px; } #technologydetails .costs ul { zoom: 1.35; }
+#technologydetails .close { width: 48px !important; height: 48px !important; font-size: 26px !important; line-height: 44px !important; border-radius: 8px; }
+#technologydetails > .description { display: none !important; }
+#technologydetails .build-it_wrap { position: static !important; width: auto !important; margin: 8px !important; float: none !important; }
+#technologydetails .build-it_wrap button, #technologydetails .build-it_wrap a { font-size: 20px !important; }
+#technologydetails input { font-size: 24px !important; height: 48px !important; width: 130px !important; }
+#productionboxBottom { float: none !important; width: 662px !important; margin: 0 4px !important; } [id^=productionbox][id$=component] { float: none !important; clear: both; width: 662px !important; margin: 0 !important; }
+#middle .content-box-s { float: none !important; clear: both; box-sizing: border-box; width: 654px !important; margin: 0 auto 6px !important; background: #111c29 !important; border-radius: 12px; padding-bottom: 8px; }
+#middle .content-box-s .header, #middle .content-box-s .content { background: none !important; height: auto !important; } #middle .content-box-s .footer { display: none !important; }
+#middle .content-box-s .header h3 { width: auto !important; font-size: 18px !important; line-height: 24px !important; padding: 8px 12px 0 !important; text-align: left !important; }
+#middle .content-box-s, #middle .content-box-s td, #middle .content-box-s th, #middle .content-box-s a, #middle .content-box-s span, #middle .content-box-s p { font-size: 18px !important; line-height: 25px !important; }
+#middle .content-box-s table.construction { width: 620px !important; table-layout: auto !important; } #middle .content-box-s table.construction td.desc { width: auto !important; text-align: left !important; }
+#technologydetails .information > .level { position: static !important; display: block; font-size: 19px !important; line-height: 26px !important; }
+#technologydetails .costs li { height: auto !important; min-height: 58px; overflow: visible !important; }
+#technologydetails .upgrade { zoom: 1.35; }
+#planetdata, #planetdata td, #planetdata span, #planetdata a { font-size: 15px !important; }
 #coachView { clear: both; display: block; width: 650px; margin: 14px 10px; min-height: 60px; font: 21px sans-serif; color: #cfe0f2; background: #1b2c40; border: 1px solid #3a5674; border-radius: 10px; }`;
     }
     document.head.append(css);

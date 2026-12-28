@@ -30,6 +30,11 @@ for (const speed of [1, 5]) for (const cls of ['none', 'collector']) {
   }
   console.log(`  fine: ${n} passi`);
 }
+// caso reale: inizio partita, il deposito base da 10.000 basta
+for (const speed of [1, 5, 8, 10]) {
+  const [x] = E.plan(S({ speed, p: { main: true, temp: 67, l: { metal: 3, crystal: 1, solar: 3 }, res: [908, 939, 0] } }), 1);
+  console.log(`v${speed}`, x.id, x.n); assert(['metal', 'crystal', 'deut', 'solar'].includes(x.id));
+}
 const p = E.plan(S(), 15); assert.equal(p.length, 15);
 assert(p.every((x, i) => !i || x.start >= p[i - 1].start));
 console.log('OK');

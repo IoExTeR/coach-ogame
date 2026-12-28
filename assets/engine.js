@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 8; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 9; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -187,7 +187,8 @@ function nextStep(s) {
   }
   let c = cost(st.id, st.n);
   const cap = caps(s);
-  const full = c.findIndex((x, i) => x > cap[i] || prod[i] * 8 > cap[i]);
+  // Deposito solo se il costo non ci sta, oppure se si riempie in 8 ore e costa meno della mossa in programma: prima vengono le miniere.
+  const full = c.findIndex((x, i) => x > cap[i] || (prod[i] * 8 > cap[i] && msu(cost(STORES[i], lvl(s, STORES[i]) + 1)) < msu(c)));
   if (full >= 0) {
     st = { id: STORES[full], n: lvl(s, STORES[full]) + 1, why: 'Il deposito attuale è troppo piccolo' };
     c = cost(st.id, st.n);
