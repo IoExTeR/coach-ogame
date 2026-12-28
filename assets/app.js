@@ -36,8 +36,15 @@ function planFor(i, count) {
 function save() {
   if (!native) { localStorage.coach = JSON.stringify(st); return; }
   native.save(JSON.stringify(st));
-  const now = Date.now(), a = st.jobs.map(j => { const n = planFor(j.pi, 1)[0]; return { at: j.end, title: `${label(j)}: finito`, text: `${st.planets[j.pi].name}. Prossima mossa: ${label(n)}.` }; });
-  st.planets.forEach((p, i) => { if (st.auto && !p.seen?.metal) return; const n = planFor(i, 1)[0], at = now + n.start * H; if (n.start > 1 / 60 && Number.isFinite(at) && !st.jobs.some(j => j.pi === i && Math.abs(j.end - at) < 60000)) a.push({ at: now + n.start * H, title: `Puoi avviare: ${label(n)}`, text: `${p.name}. ${n.why}.` }); });
+  const now = Date.now(), a = [], next = [];
+  // suona solo quando la mossa successiva si può avviare davvero: coda libera e risorse sufficienti, con un minuto di margine sulla stima
+  st.planets.forEach((p, i) => {
+    if (st.auto && !p.seen?.metal) return;
+    const n = fresh(planFor(i, 8), i)[0], at = now + n.start * H + 60000;
+    if (n.start > 1 / 720 && Number.isFinite(at)) { next.push({ i, at }); a.push({ at, title: `Puoi avviare: ${label(n)}`, text: `${p.name}. Hai tutto quello che serve.` }); }
+  });
+  // fine di un lavoro quando non puoi ancora proseguire: solo notifica, senza suono
+  for (const j of st.jobs) if (j.end > now && !next.some(x => x.i === j.pi && Math.abs(x.at - j.end) < 120000)) a.push({ at: j.end, quiet: true, title: `${label(j)}: finito`, text: `${st.planets[j.pi].name}. Ti avviso quando puoi avviare la prossima mossa.` });
   for (const t of (st.events || []).filter(x => x.at > now)) {
     if (t.foe && HOSTILE[t.m] && t.m !== 6 && t.at - 600000 > now) a.push({ at: t.at - 600000, ring: 2, title: 'Attacco tra 10 minuti', text: `Su ${t.to}. Apri il coach: ti dico cosa salvare.` });
     if (!t.foe && (t.back || t.m === 4)) a.push({ at: t.at, title: 'Flotta arrivata', text: `${t.back ? t.from : t.to}. Non lasciarla ferma: usala o falla ripartire.` });
@@ -54,7 +61,7 @@ function rings(a) {
   const from = min(st.sleep, '23:00'), to = min(st.wake, '07:30'), asleep = t => from < to ? at(t) > from && at(t) < to : at(t) > from || at(t) < to; let last = 0;
   return a.sort((x, y) => x.at - y.at).map(x => {
     let ring = mode === 'off' && !x.always ? 0 : x.ring || (mode === 'all' || (mode === 'fleet' && x.title === 'Flotta arrivata') ? 1 : 0);
-    if (ring === 1 && (asleep(x.at) || (!x.ring && x.at - last < 600000))) ring = 0;
+    if (ring === 1 && (asleep(x.at) || x.quiet || (!x.ring && x.at - last < 600000))) ring = 0;
     if (ring) last = x.at;
     return { ...x, ring };
   });
@@ -71,7 +78,7 @@ function ringCard() {
   const vol = native.ringVolume ? native.ringVolume() : -1, left = st.timer - Date.now();
   if (vol < 0) return '<h2>Sveglia e timer</h2><section class="card"><p>La sveglia che suona anche in silenzioso richiede il pacchetto <b>3.6</b>: installalo una volta sopra questo.</p></section>';
   return `<h2>Sveglia e timer</h2><section class="card">${vol ? '' : '<p style="color:#ff9b9b"><b>Il volume Sveglia del telefono è a zero:</b> alzalo, altrimenti non senti nulla.</p>'}
-  <label>Quando suonare<select data-ch="set" data-k="ring">${[['all', 'Per ogni mossa pronta, flotte e attacchi'], ['fleet', 'Solo flotte, attacchi e promemoria notte'], ['off', 'Mai, tranne il timer']].map(([v, t]) => `<option value="${v}" ${(st.ring || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  <label>Quando suonare<select data-ch="set" data-k="ring">${[['all', 'Quando puoi fare una nuova mossa, flotte e attacchi'], ['fleet', 'Solo flotte, attacchi e promemoria notte'], ['off', 'Mai, tranne il timer']].map(([v, t]) => `<option value="${v}" ${(st.ring || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
   <p class="mut">Usa il volume Sveglia, non quello delle notifiche. Tra ${esc(st.sleep || '23:00')} e ${esc(st.wake || '07:30')} suona solo per gli attacchi letti dal gioco e per il timer.</p>
   ${left > 0 ? `<p>Timer: suona ${when(st.timer)}.</p><button data-do="timer" data-m="0">Annulla il timer</button>` : `<label>Timer, in minuti<input id="tmin" inputmode="numeric" value="30"></label><button data-do="timer">Avvia il timer</button>`}
   ${attackAlarm()}
