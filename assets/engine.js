@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 37; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 38; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -162,17 +162,17 @@ function missing(s, targets) { // passi mancanti, prerequisiti per primi
   return out;
 }
 
-// La Centrale a fusione resta fuori: contando il deuterio che brucia, su Dawn la sua energia costa oltre 10 volte quella dei satelliti e in simulazione toglie il 78% dei punti.
+// Energia: a ogni passo vince la fonte che costa meno per i prossimi 30 giorni. s.lost = quante volte in 30 giorni hai perso tutti i satelliti, misurato dalle letture.
+// Satelliti: il triplo del prezzo, o quello che gli attacchi ti fanno ricomprare se cadono spesso (oltre 5 volte al mese: con meno, in simulazione conviene ricomprarli). Fusione: impianto più il deuterio che brucia. Solare: solo l'impianto.
+const BURN = 720; // ore di deuterio contate per la fusione
 function energyStep(s, v = msu) {
-  const n = (s.p.l.solar || 0) + 1, k = s.cls === 'collector' ? 1.1 : 1;
-  const solarPer = v(cost('solar', n)) / (20 * (curve(n) - curve(n - 1)) * k);
-  const satPer = v(cost('sat', 1)) / satEnergy(s);
-  // I satelliti si perdono negli attacchi: li preferisco solo se costano molto meno.
-  if ((s.p.l.shipyard || 0) >= 1 && solarPer > 3 * satPer) {
-    const e = energy(s);
-    return { id: 'sat', n: Math.max(5, Math.ceil((e.used * 1.08 - e.made) / satEnergy(s))), per: satPer };
+  const n = (s.p.l.solar || 0) + 1, k = s.cls === 'collector' ? 1.1 : 1, out = [{ id: 'solar', n, per: v(cost('solar', n)) / (20 * (curve(n) - curve(n - 1)) * k) }];
+  if ((s.p.l.shipyard || 0) >= 1) { const per = v(cost('sat', 1)) / satEnergy(s), e = energy(s); out.push({ id: 'sat', n: Math.max(5, Math.ceil((e.used * 1.08 - e.made) / satEnergy(s))), per, real: per * (s.lost > 5 ? 1 + s.lost : 3) }); }
+  if (!missing(s, I.fusion.p).length) {
+    const f = lvl(s, 'fusion') + 1, g = x => energy(withLevel(s, 'fusion', x)).made, deut = 10 * (curve(f) - curve(f - 1)) * s.speed, gain = g(f) - g(f - 1);
+    if (gain > 0 && production(s, true)[2] > 2 * deut) out.push({ id: 'fusion', n: f, per: (v(cost('fusion', f)) + v([0, 0, deut * BURN])) / gain });
   }
-  return { id: 'solar', n, per: solarPer };
+  return out.sort((a, b) => (a.real || a.per) - (b.real || b.per))[0];
 }
 // Che cosa rende un pianeta nuovo in ogni posizione. Il bonus del cristallo arriva dai dati dell'universo, quello del metallo e le temperature medie sono regole fisse del gioco.
 const POSM = { 6: .17, 7: .23, 8: .35, 9: .23, 10: .17 }, POSC = { 1: .4, 2: .3, 3: .2 }, POST = [0, 240, 190, 140, 90, 80, 70, 60, 50, 40, 30, 20, 10, -30, -70, -110];
@@ -300,6 +300,7 @@ function allyWork(s) {
   return null;
 }
 function currentGoal(s) {
+  if (s.wreck && !lvl(s, 'dock') && lvl(s, 'shipyard') >= 2 && energy(s).made - energy(s).used >= 50 && !s.skip?.has('dock')) return { n: 'Bacino spaziale', why: 'C\'è un campo relitti: con il Bacino recuperi una parte delle navi perse, prima che sparisca.', t: { dock: 1 } };
   if (s.threat && s.goal === 'guided') { // qualcuno ti ha preso di mira: difese in proporzione a ciò che può rubare
     const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), k = Math.min(1, 2 * msu(production(s)) / Math.max(1, d.loot)) * Math.min(1.5, s.guard?.k ?? 1); // al massimo due ore di produzione, poi si cresce
     const t = Object.fromEntries(d.list.filter(x => ['rocket', 'lightLaser', 'heavyLaser', 'smallDome'].includes(x.id)).map(x => [x.id, x.id === 'smallDome' ? 1 : Math.ceil(x.n * k / 10) * 10]));
@@ -385,7 +386,7 @@ function nextStep(s) {
   if (st.id === 'graviton') { const e = energy(s), gap = 300000 * 3 ** (st.n - 1) - (e.made - e.used); if (gap > 0) st = { id: 'sat', n: Math.ceil(gap / satEnergy(s)), why: 'La Tecnologia gravitonica chiede 300.000 di energia libera' }; }
 
   const after = [...MINES, 'crawler'].includes(st.id) ? energy(withLevel(s, st.id, st.id === 'crawler' ? lvl(s, 'crawler') + st.n : st.n)) : energy(s);
-  if (after.made < after.used && st.id !== 'solar') {
+  if (after.made < after.used && !['solar', 'fusion'].includes(st.id)) {
     const e = energyStep(s);
     st = { id: e.id, n: e.n, why: 'Senza energia le miniere rallentano' };
   }
@@ -884,4 +885,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

@@ -108,6 +108,12 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
     const full = b({ nanite: 0, robot: 3 }, { tech: {}, p: { main: false, temp: 60, fields: { used: 232, max: 232 }, l: { ...b({}).p.l, nanite: 0, robot: 3 }, res: [1e8, 1e8, 1e8] } }); assert(E.plan(full, 1)[0].id !== 'metal' && E.I[E.plan(full, 1)[0].id].q === 's', 'senza campi niente edifici');
     const last = E.plan(b({}, { goal: { id: 'deathstar', n: 1 }, tech: { energy: 12, hyper: 8, hyperDrive: 7, shield: 6 } }), 60).map(x => x.id); assert(last.includes('sat') && last.includes('graviton') && last.indexOf('sat') < last.indexOf('graviton') && last.indexOf('graviton') < last.indexOf('deathstar'), last.join());
   }
+  { // energia: satelliti di norma, altro se cadono spesso; fusione se il deuterio avanza
+    const c = (lost, sol = 24) => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 5, lost, tech: { energy: 12 }, p: { main: false, temp: 50, l: { metal: 24, crystal: 21, deut: 22, solar: sol, robot: 10, shipyard: 6 }, res: [1e6, 1e6, 1e6] } });
+    assert.equal(E.energyStep(c(0)).id, 'sat'); assert.equal(E.energyStep(c(4)).id, 'sat'); assert.notEqual(E.energyStep(c(30, 20)).id, 'sat'); assert.equal(E.energyStep(c(60, 32), x => x[0] + 1.5 * x[1] + .3 * x[2]).id, 'fusion');
+    const z = c(60, 32); z.tech = {}; assert.notEqual(E.energyStep(z, x => x[0] + x[1]).id, 'fusion', 'requisiti');
+    assert.equal(E.currentGoal({ ...c(0, 30), wreck: true }).t.dock, 1); assert(!E.currentGoal({ ...c(0, 30), wreck: false }).t.dock);
+  }
   { // edifici dell'alleanza: solo con il tasto acceso
     const c = a => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 3, ally: a, tech: { energy: 8, astro: 5, laser: 6, computer: 8, spy: 6, combustion: 6, impulse: 5, armour: 3, weapon: 3, shield: 3 }, p: { main: true, temp: 50, fields: { used: 100, max: 230 }, l: { metal: 24, crystal: 21, deut: 18, solar: 25, robot: 10, shipyard: 6, lab: 8, mStore: 9, cStore: 9, dStore: 8 }, res: [2e6, 2e6, 1e6] } });
     const on = E.plan(c(true), 14), ids = on.map(x => x.id); assert(ids.includes('dock') && ids.includes('depot'), ids.join()); assert(!E.plan(c(false), 14).some(x => ['dock', 'depot'].includes(x.id)));

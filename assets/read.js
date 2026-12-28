@@ -29,12 +29,52 @@
       .then(x => x.json()).then(d => { if (d.status === 'OK' || d.id > 0) location.replace(`${location.pathname}?page=ingame&component=overview`); else why(`messaggio non accettato: ${d.status || d.error || 'nessun motivo'}`); }).catch(() => why('la chat non ha risposto'));
     return 'via';
   }
+  // Bacino spaziale (36) e Deposito dell'alleanza (34): il dettaglio arriva poco dopo la pagina. Un ordine solo, poi la Panoramica; se qualcosa non torna non si manda niente.
+  function dockWork(t, need) {
+    const box = () => document.querySelector(`#technologydetails[data-technology-id="${t}"]`) || document.getElementById('technologydetails'), html = { 'X-Requested-With': 'XMLHttpRequest' };
+    const home = note => { if (note) why(note); location.replace(`${location.pathname}?page=ingame&component=overview`); }, safe = u => { const x = new URL(u, location.href); return x.origin === location.origin && x.pathname === location.pathname ? x : null; };
+    const odd = (el, tag) => { try { sessionStorage.coachOutline = outline(el, tag); } catch (e) { /* resta senza pagina */ } why('finestra del gioco diversa dal previsto: non ho mandato niente. In Automatico puoi mandarmi la struttura della pagina'); };
+    const dock = b => {
+      const q = (id, act) => fetch(`${location.pathname}?page=ajax&component=repairlayer&wreckfieldId=${id}&action=${act}&asJson=1`, { credentials: 'same-origin', headers: html }).then(x => x.json());
+      if (!b.querySelector('#wreckfield-btns')) return why('nessun relitto da riparare');
+      if (b.querySelector('.recomission')?.disabled) return why('riparazione ancora in corso');
+      if (b.querySelector('.wreckfield_norepairorder')) {
+        const id = b.querySelector('#wreckfield_information [data-overlay-class="repairlayer"]')?.getAttribute('href')?.match(/wreckfieldId=(\d+)/)?.[1]; if (!id) return odd(b, 'bacino');
+        const m = b.querySelector('.repair_order time')?.getAttribute('datetime')?.match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/), sec = m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : 0;
+        return q(id, 'startRepairs').then(r => r.success ? home(`RIPARA ${Math.max(1800, sec)}`) : why(r.reason || 'riparazione non accettata'));
+      }
+      if (b.querySelector('.nowreckfield_repairorder, .wreckfield_repairorder')) return q(0, 'reCommission').then(r => r.success ? home('RIPARA 0') : why(r.reason || 'le navi non sono ancora pronte'));
+      return odd(b, 'bacino');
+    };
+    const depot = b => {
+      const a = [...b.querySelectorAll('a[href]')].find(x => /depot/i.test(x.getAttribute('href'))), u = a && safe(a.getAttribute('href')); if (!u) return why('nessuna flotta alleata da rifornire');
+      if (!u.searchParams.has('ajax')) u.searchParams.set('ajax', '1');
+      return fetch(u, { credentials: 'same-origin', headers: html }).then(x => x.text()).then(txt => {
+        const d = new DOMParser().parseFromString(txt, 'text/html'), inp = d.querySelector('#supplyTimeInput'), form = inp?.closest('form'), sel = form?.querySelector('select');
+        const time = Object.fromEntries([...txt.matchAll(/supplyTimes\[["']?(\d+)["']?\]\s*=\s*(\d+)/g)].map(m => [m[1], +m[2]])), costs = Object.fromEntries([...txt.matchAll(/updateSupplyDetails\((\d+),\s*(\d+),\s*["']?(\d+)/g)].map(m => [m[3], +m[2]]));
+        const to = (txt.match(/ajaxFormSubmit\(\s*["'][\w-]+["']\s*,\s*["']([^"']+)["']\s*,\s*supplyFleet/)?.[1] || form?.getAttribute('action') || '').replace(/&amp;/g, '&'), post = /depot/i.test(to) && safe(to);
+        if (!Object.keys(time).length && !form) return why('nessuna flotta alleata da rifornire');
+        if (!inp?.name || !post) return odd(d.body, 'deposito');
+        // solo chi andrebbe via prima dell'attacco, per le ore che mancano, spendendo al massimo metà del deuterio
+        const late = Object.keys(time).filter(id => time[id] < need * 60); if (!late.length) return why('gli alleati restano già abbastanza');
+        const id = late.find(x => costs[x] > 0 && (!sel ? late.length === 1 : [...sel.options].some(o => o.value === x))); if (!id) return odd(d.body, 'deposito');
+        const h = Math.ceil((need * 60 - time[id]) / 3600), have = Number(document.getElementById('resources_deuterium')?.dataset.raw) || 0; if (h * costs[id] > have / 2) return why('deuterio insufficiente per rifornire gli alleati');
+        const body = new URLSearchParams(new FormData(form)); body.set(inp.name, h); if (sel?.name) body.set(sel.name, id);
+        return fetch(post, { method: 'POST', credentials: 'same-origin', headers: html, body }).then(x => x.json()).then(r => r.status ? home() : why('rifornimento non accettato'));
+      });
+    };
+    let tries = 0; const wait = setInterval(() => {
+      const b = box(), ready = b && (t === 36 ? b.querySelector('#wreckfield-btns, .costs, .information') : b.querySelector('.costs, .information')); if (!ready && ++tries < 20) return; clearInterval(wait);
+      if (!ready) return why('dettaglio dell\'edificio non caricato'); Promise.resolve().then(() => (t === 36 ? dock : depot)(b)).catch(() => why('il gioco non ha risposto'));
+    }, 400);
+  }
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
       const f = document.getElementById('fleet' + t), a = f && !/^(1|true)$/.test(f.dataset.returnFlight || '') && f.querySelector('.reversal a'); if (args.get('component') !== 'movement' || !a) { why('volo non trovato o non richiamabile'); return 'no'; }
       a.click(); return 'via';
     }
+    if (n === -1 && (t === 36 || t === 34)) { dockWork(t, l); return 'via'; }
     const li = document.querySelector(`li.technology[data-technology="${t}"]`), lv = Number(li?.querySelector('.level[data-value]')?.dataset.value);
     if (!li || li.dataset.status !== 'on' || window.planetMoveInProgress || (l > 0 && lv !== l - 1)) { why(!li ? `voce ${t} assente dalla pagina` : li.dataset.status !== 'on' ? `voce ${t} non avviabile (stato ${li.dataset.status})` : window.planetMoveInProgress ? 'spostamento del pianeta in corso' : `livello in pagina ${lv}, atteso ${l - 1}`); return 'no'; }
     if (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') { answer(); buildListActionBuild(t, n, 1); return 'via'; } // la stessa funzione del pulsante Migliora
@@ -93,7 +133,7 @@
   for (const d of document.querySelectorAll('#planetList .smallplanet')) {
     const a = d.querySelector('a.planetlink') || d.querySelector('a'), txt = a ? [...a.attributes].map(x => x.value).join(' ') : '';
     const t = txt.match(/(-?\d+)\s*°\s*C[^\d°-]*(-?\d+)\s*°\s*C/);
-    out.planets.push({ pid: d.id.replace('planet-', ''), name: d.querySelector('.planet-name')?.textContent.trim() || 'Pianeta', at: d.querySelector('.planet-koords')?.textContent.replace(/[^\d:]/g, '') || '', temp: t ? Number(t[2]) : null, fields: (f => f && { used: Number(f[1]), max: Number(f[2]) })(txt.match(/\((\d+)\s*\/\s*(\d+)\)/)) || null,
+    out.planets.push({ pid: d.id.replace('planet-', ''), name: d.querySelector('.planet-name')?.textContent.trim() || 'Pianeta', at: d.querySelector('.planet-koords')?.textContent.replace(/[^\d:]/g, '') || '', temp: t ? Number(t[2]) : null, wreck: !!d.querySelector('.wreckFieldIcon'), fields: (f => f && { used: Number(f[1]), max: Number(f[2]) })(txt.match(/\((\d+)\s*\/\s*(\d+)\)/)) || null,
       moon: (m => { if (!m) return null; const x = [...m.attributes].map(y => y.value).join(' '), id = x.match(/cp=(\d+)/), f = x.match(/\((\d+)\s*\/\s*(\d+)\)/); return id && { id: id[1], fields: f && { used: Number(f[1]), max: Number(f[2]) } }; })(d.querySelector('a.moonlink')) });
   }
 

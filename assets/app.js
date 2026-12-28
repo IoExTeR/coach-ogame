@@ -95,7 +95,8 @@ function tune(force) {
 const wealth = () => ({ prod: st.planets.map(p => production({ speed: st.speed, cls: st.cls, tech: st.tech, p })).reduce((a, b) => a.map((x, k) => x + b[k]), [0, 0, 0]), res: st.planets.reduce((a, p) => a.map((x, k) => x + p.res[k]), [0, 0, 0]) }); // tutto l'impero
 // 2 = hai già ricevuto missili nell'ultima settimana, 1 = vicino a questo pianeta c'è qualcuno molto più forte delle tue difese
 const missilesAt = i => (st.foes || []).some(f => f.m === 10 && Date.now() - f.at < 168 * H) ? 2 : guards[st.planets[i].pid]?.k >= 2 ? 1 : 0;
-const sim = (i, extra) => ({ ally: !!st.allyOn, missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? need : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
+const lostSats = p => (p.sl || []).filter(x => Date.now() - x.at < 14 * 24 * H).reduce((a, x) => a + x.f, 0) * 30 / 14; // perdite totali di satelliti attese in 30 giorni
+const sim = (i, extra) => ({ ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? need : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
 function accrue(i) { // aggiorna le risorse stimate con la produzione
   const p = st.planets[i], now = Date.now(), h = Math.max(0, now - p.at) / H, pr = production(sim(i)), cap = STORES.map(x => capacity(p.l[x]));
   p.res = p.res.map((x, k) => Math.max(0, x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * h))); p.at = now;
@@ -171,6 +172,7 @@ const JOBS = {
   exp: ['Spedizioni', 'Riempie i posti liberi.'], trans: ['Trasporti', 'Dal centro alle colonie quello che serve, dalle colonie al centro quello che avanza.'], deb: ['Detriti', 'Cerca detriti nei sistemi vicini e manda le Riciclatrici.'], col: ['Colonie', 'Fonda il nuovo pianeta nel posto migliore.'],
   spy: ['Spiate agli inattivi', 'Manda le sonde sui bersagli migliori e legge i rapporti.'], raid: ['Attacchi agli inattivi', 'Solo con un rapporto fresco, vittoria sicura e guadagno. Rispetta il limite di attacchi del tuo universo.'],
   pvp: ['Spiate e attacchi ai giocatori attivi', 'Solo bersagli permessi dal gioco, spiati due volte e con vittoria sicura. Possono rispondere: tieni accesa la protezione.'],
+  fix: ['Riparazioni e rifornimenti', 'Ripara le navi dal campo relitti e le rimette in servizio. Se ti attaccano, dà deuterio agli alleati che ti difendono perché restino fino all\'impatto.'],
   lf: ['Forme di vita', 'Edifici e ricerche, quando rendono quanto una miniera.'], moon: ['Luna', 'Edifici della luna, se ne hai una.'],
 };
 const part = id => I[id]?.q === 's' ? (I[id].d ? 'd' : 's') : I[id]?.q, minutes = (x, d) => { const [h, m] = (x || d).split(':'); return +h * 60 + +m; };
@@ -354,6 +356,21 @@ function side() {
   }
   return null;
 }
+// Bacino spaziale e Deposito: si apre il dettaglio dell'edificio, poi il lettore preme il pulsante giusto. n = -1 dice "usa l'edificio", non "costruiscilo".
+function yard() {
+  if (!does('fix')) return null; const now = Date.now();
+  for (const [i, p] of st.planets.entries()) {
+    const T = targeted(i, now).filter(f => [1, 2, 9].includes(f.m)), last = Math.max(0, ...T.map(f => f.at)), left = last - now, jobs = [];
+    if (p.l.depot > 0 && left > 3 * MINUTE && left < 90 * MINUTE) jobs.push([34, `Rifornimento alleati su ${p.name}`, Math.ceil(left / MINUTE) + 5]);
+    if (p.l.dock > 0 && !T.length && (p.rep ? p.rep < now : p.wreck)) jobs.push([36, `${p.rep ? 'Navi riparate di nuovo in servizio' : 'Riparazione delle navi'} su ${p.name}`, 0]);
+    for (const [t, n, l] of jobs) {
+      const key = `fix${t}.${p.pid}`; if (held(key)) continue;
+      if (tour.here !== key) { if (tour.seen[key]) continue; tour.seen[key] = 1; tour.here = key; return { fly: `&cp=${int(p.pid)}&type=7&type=2&type=${t}&type=0&type=${now % 1e9}&type=1&mission=3` }; }
+      tour.here = ''; tour.fixed = p.pid; tour.pend = { fix: true, t: n, key, pid: p.pid }; return { t, n: -1, l };
+    }
+  }
+  return null;
+}
 // Un passo alla volta: { go, cp } apre una pagina (in Galassia anche g e s), { t, n, l } avvia una voce, { fly } invia un volo, { end } chiude il giro e dice tra quanti minuti tornare.
 function pilotStep(first, done) { const s = pilotTurn(first, done); if (tour) tour.page = s.go || ''; return s; }
 // Dopo una spiata nemica di solito arriva l'attacco: per 20 minuti si guarda spesso.
@@ -398,6 +415,8 @@ function pilotTurn(first, done) {
     } else if (x.fly) {
       if (done) { tour.made++; pilotNote(`${x.t}: partito.`); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(y => Date.now() - y[1] < 24 * H)), [x.t]: Date.now() }; again(x.pid); if (x.spy) (tour.spied ||= {})[x.k] = (tour.spied[x.k] || 0) + 1; if (x.spy) st.pn = Object.fromEntries([...Object.entries(st.pn || {}).filter(y => y[0] !== x.spy[0]).slice(-40), x.spy]); if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 360); }
       else { pilotNote(`${x.t}: il gioco non l'ha accettato.`); hold('f.' + x.t, x.k === 'save' ? 5 : 30); if (x.k === 'col') { const at = x.t.match(/\d+:\d+:\d+/)[0], z = coord(at)[2]; (st.busy ||= []).push(at); if (z < 4 || z > 12) { const n = (st.noPosN ||= {})[z] = (st.noPosN[z] || 0) + 1; if (n % 2 === 0) { (st.noPos ||= {})[z] = st.tech.astro || 0; pilotNote(`La posizione ${z} chiede più Astrofisica: riprovo dal livello ${(st.tech.astro || 0) + 1}.`); } } } }
+    } else if (x.fix) {
+      if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'fatto' : 'non riuscito'}.`); hold(x.key, done ? 30 : 120); again(x.pid);
     } else if (x.side) {
       if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'avviato' : 'la coda è occupata o mancano requisiti'}.`); hold('f.' + x.t, done ? 60 : 180); again(x.pid);
     } else if (done) {
@@ -412,6 +431,7 @@ function pilotTurn(first, done) {
   if (autoOn() && ++tour.pages <= 80) { const w = watch(); if (w) { if (tour.pages === 1) tour.quick = true; return w; } } // prima di tutto i controlli a orario
   if (autoOn() && tour.pages <= 80 && tour.made < 20 && (!tour.quick || threats().some(assault) || st.planets.some((_, i) => exposed(i)))) { // dopo un controllo a orario il resto aspetta il giro normale
     if (Object.keys(tour.seen).length) { const f = fly(true); if (f) return f; } // prima di tutto la flotta sotto attacco
+    if (Object.keys(tour.seen).length) { const y = yard(); if (y) return y; }
     const brief = tour.quick && !threats().some(assault); // giro veloce per una spiata: solo i pianeti con risorse esposte
     for (const [i, p] of st.planets.entries()) {
       if (brief && !exposed(i)) continue;
@@ -548,7 +568,7 @@ function fromGame(json) {
   if (d.cls) st.cls = d.cls;
   st.directives = d.directives || 0; st.game = d.v;
   const old = st.planets, owner = st.jobs.map(j => old[j.pi]?.pid);
-  st.planets = d.planets.map(x => { const p = old.find(o => o.pid === x.pid) || { ...newPlanet(x.name, 40), pid: x.pid, res: [0, 0, 0] }; return Object.assign(p, { name: x.name, coord: x.at, temp: x.temp ?? p.temp, fields: x.fields || p.fields, moon: x.moon ? { ...(p.moon?.id === x.moon.id ? p.moon : {}), ...x.moon } : null }); });
+  st.planets = d.planets.map(x => { const p = old.find(o => o.pid === x.pid) || { ...newPlanet(x.name, 40), pid: x.pid, res: [0, 0, 0] }; return Object.assign(p, { name: x.name, coord: x.at, temp: x.temp ?? p.temp, fields: x.fields || p.fields, wreck: x.wreck, rep: p.rep > now - 80 * H ? p.rep : undefined, moon: x.moon ? { ...(p.moon?.id === x.moon.id ? p.moon : {}), ...x.moon } : null }); });
   if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-90); }
     const hs = (st.hist || []).filter(x => x.k === d.scan.key); if (!hs.length || d.scan.at - hs.at(-1).at > 20 * H) hs.push({ k: d.scan.key, at: d.scan.at, d: d.scan.dist }); st.hist = hs.slice(-20); }
   for (const x of d.events || []) if (!x.foe && !x.back && x.m === 1 && !(st.hits ||= []).some(h => h.id === x.id)) st.hits.push({ id: x.id, to: x.to, at: x.at });
@@ -562,7 +582,7 @@ function fromGame(json) {
   st.foes = (st.foes || []).filter(x => now - x.at < 72 * H);
   if (d.fleets) moves = d.fleets;
   for (const o of d.outline || []) { const k = o.match(/^\[(\w+)\]/)?.[1]; if (k && st.sent?.[k] !== d.v) (st.pages ||= {})[k] = o; } // una per tipo, finché non è stata mandata per questa versione del gioco
-  if (d.page) { seenPage = d; if (d.why?.startsWith('PROVA')) { if (st.check) st.check.fleet = d.why; } else if (d.why && tour) pilotNote(`Motivo del rifiuto: ${d.why}.`); }
+  if (d.page) { seenPage = d; if (d.why?.startsWith('PROVA')) { if (st.check) st.check.fleet = d.why; } else if (/^RIPARA \d+$/.test(d.why || '')) { const y = st.planets.find(x => x.pid === tour?.fixed), sec = +d.why.slice(7); if (y) { if (sec) y.rep = now + sec * 1000 + 60000; else delete y.rep; } } else if (d.why && tour) pilotNote(`Motivo del rifiuto: ${d.why}.`); }
   if (!tour && now - (st.last || 0) > 1800000) st.visits = [...(st.visits || []).filter(t => now - t < 7 * 24 * H), now]; // quante volte al giorno apri il gioco
   if (!tour) st.last = now;
   st.hits = (st.hits || []).filter(h => now - h.at < 86400000);
@@ -583,6 +603,8 @@ function fromGame(json) {
     if (I[id].q === 's' && p.l[id] < was && id !== 'colony' && !(ship && st.moves.some(x => x.from === p.coord))) gone[id] = was - p.l[id];
   }
   tune();
+  // i satelliti cadono solo negli attacchi: un calo piccolo senza attacchi visti è un conteggio in ritardo del Cantiere
+  if (gone.sat && p && (gone.sat >= p.l.sat || (st.foes || []).some(f => f.to === p.coord && [1, 2, 9].includes(f.m) && !f.gone && f.at < now))) p.sl = [...(p.sl || []).slice(-30), { at: now, f: gone.sat / (gone.sat + p.l.sat) }];
   if (total(gone)) st.loss = { at: now, on: p.name, items: gone };
   if (d.slots) st.slots = { ...d.slots, at: now };
   if (d.gal) {
@@ -1241,6 +1263,7 @@ const refresh = () => { if (st && !$('#dlg').open && !document.hidden) { if (tic
 setInterval(refresh, 30000); addEventListener('pointerdown', () => { lastTap = Date.now(); }, true); setInterval(() => { openRound(); const e = $('#pstate'); if (e && !document.hidden) { e.innerHTML = pilotNow(); if (st.check?.on && document.activeElement?.tagName !== 'SELECT') draw(); } }, 3000); document.addEventListener('visibilitychange', refresh);
 
 if (!st) { st = { speed: 1, rspeed: 1, cls: 'none', goal: 'guided', sleep: '23:00', daily: '18:07', tech: {}, planets: [newPlanet('Pianeta madre', 40)], jobs: [] }; tab = 'setup'; }
+if (st.pilot && !st.pilot.fix && st.pilot.save?.m) st.pilot.fix = { a: '23:00', z: '07:30', m: 1 }; // chi aveva già l'autopilota: riparazioni e rifornimenti partono accesi
 st.daily ??= '18:07';
 if (st.pilot?.save?.m && !st.pilot.msg) st.pilot.msg = { ...st.pilot.save }; // chi ha già la protezione accesa ha anche il messaggio: chiesto dal giocatore, si spegne in Autopilota
 tune(true); tick(); save(); draw();
