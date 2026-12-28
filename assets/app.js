@@ -611,7 +611,7 @@ function pilotTurn(first, done) {
   }
   // si torna quando si può avviare qualcosa, rientra una flotta o si avvicina l'ora di dormire: al massimo tra un'ora
   const now = Date.now(), sleep = ((minutes(st.sleep, '23:00') - new Date().getHours() * 60 - new Date().getMinutes() + 1440) % 1440) / 60;
-  const next = Math.min(Object.keys(JOBS).some(k => !GUARDS.includes(k) && does(k)) ? 1 : 2, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i, 60, 2)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
+  const next = Math.min(Object.keys(JOBS).some(k => !GUARDS.includes(k) && does(k)) ? 1 : 2, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i, 60, 2)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && !watched() && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
   const probes = does('raid') || does('pvp') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   if (does('pvp')) for (const r of st.reports || []) { const t = verdict(r, mainFleet()).v === 'go' ? recheck(r) : 0; if (t) probes.push(Math.max(1, (t - now) / 60000)); }
   const quick = tour.quick, plain = tour.pages >= 99 ? 2 : probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
@@ -1057,7 +1057,7 @@ function decide() {
     for (const [r, v] of good.slice(0, 3)) add(760, `Attacca ${r.at}`, `Vittoria ${Math.round(v.win * 100)}%, bottino ${num(v.take.reduce((a, b) => a + b, 0))}, volo ${dur(v.sec / 3600)}.`, prep('Prepara questo attacco', fi, r.at, 1, 1, v.fleet, 'Controlla Attacco e le navi|Poi premi Invia tu'));
     // 8. spedizione: una quota dei cargo, il resto serve ai raid
     const ex = expeditions(s), out15 = Math.max(ev.filter(x => x.m === 15 && x.back).length, st.slots && now - st.slots.at < 120000 ? st.slots.exp : 0), left = ex - out15;
-    if (left > 0 && toSleep > 2.5 && (l.largeCargo || l.smallCargo)) {
+    if (left > 0 && (toSleep > 2.5 || watched()) && (l.largeCargo || l.smallCargo)) {
       const x = expedition(s, u), id = l.largeCargo ? 'largeCargo' : 'smallCargo', k = good.length ? left + 1 : left, n = Math.max(1, Math.min(id === 'largeCargo' ? x.cargo : x.small, Math.floor(l[id] / k)));
       const sh = { [id]: n, probe: 1, ...(x.path ? { pathfinder: 1 } : {}), ...(x.escort && x.escort !== 'pathfinder' ? { [x.escort]: 1 } : {}) }, c = coord(s.p.coord), f = c && flight(s, sh, distance(c, [c[0], c[1], 16], u), 100, false, u);
       if (f && f.fuel <= s.p.res[2]) add(720, `Spedizione ${out15 + 1} di ${ex}`, 'Un posto spedizione vuoto è produzione persa.', prep('Prepara la spedizione', fi, `${String(s.p.coord).split(':').slice(0, 2).join(':')}:16`, 1, 15, sh, "Controlla Spedizione e un'ora di sosta|Poi premi Invia tu"));
@@ -1087,7 +1087,7 @@ function decide() {
     const wants = (i, n) => planFor(i, 8).filter(x => I[x.id]?.q === 'b').slice(0, n).reduce((a, x) => a.map((v, k) => v + x.cost[k]), [0, 0, 0]), sent = i => ev.some(x => !x.back && x.m === 3 && x.from === st.planets[i].coord);
     const next = planFor(h, 1)[0], keep = next?.cost || [0, 0, 0], spare = st.planets[h].res.map((x, k) => x - keep[k]);
     st.planets.forEach((p, i) => {
-      if (i === h || !p.seen?.metal || to(p.coord, 3) || toSleep < 1 || T.some(t => t.to === p.coord)) return;
+      if (i === h || !p.seen?.metal || to(p.coord, 3) || (toSleep < 1 && !watched()) || T.some(t => t.to === p.coord)) return;
       const young = (p.l.metal || 0) < 14, need = wants(i, young ? 6 : 2).map((v, k) => Math.max(0, Math.ceil(v - p.res[k]))), sum = need.reduce((a, b) => a + b, 0);
       const c = sum > (young ? 2000 : production(sim(i)).reduce((a, b) => a + b, 0)) && need.every((v, k) => v <= Math.max(0, spare[k])) && haul(h, need);
       if (c) { add(650, `Manda risorse a ${p.name}`, `${costText(need)}: bastano per le sue prossime costruzioni.`, prep('Prepara il trasporto', h, p.coord, 1, 3, c, 'Controlla Trasporto e il carico|Poi premi Invia tu', { res: need })); return; }
@@ -1100,14 +1100,14 @@ function decide() {
     });
   }
   // 12. costruzioni, ricerche e navi: la prima avviabile per ogni coda, su ogni pianeta
-  let labFree = true;
+  let labFree = true; const bed = toSleep < .75 && !(autoOn() && does('b', Date.now() + (toSleep + sleepHours() / 2) * H)); // se di notte costruisce l'automatico, si continua come di giorno
   st.planets.forEach((p, i) => {
     if (!p.seen?.metal || unread(i).length) return; const busy = busyOn(i), si = sim(i), P = planFor(i, 14);
-    const go = toSleep < .75 ? away(si, P, sleepHours(), busy) : startable(si, P, busy, i === h); // prima di dormire: lavori che coprono la notte
+    const go = bed ? away(si, P, sleepHours(), busy) : startable(si, P, busy, i === h); // prima di dormire: lavori che coprono la notte
     for (const q of ['b', 'r', 's']) {
       const x = go[q]; if (!x?.id || (q === 'r' && !labFree)) continue; if (q === 'r') labFree = false;
       const pg = PAGE(x.id), urgent = I[x.id].d && threatened(i);
-      add((urgent ? 790 : P[0].id === x.id ? 745 : { b: 740, r: 730, s: 680 }[q]) + (i === h ? 5 : 0) - i * .1 + (toSleep < .75 ? 100 : 0), // la notte prima si spende, poi la flotta porta via il resto
+      add((urgent ? 790 : P[0].id === x.id ? 745 : { b: 740, r: 730, s: 680 }[q]) + (i === h ? 5 : 0) - i * .1 + (bed ? 100 : 0), // la notte prima si spende, poi la flotta porta via il resto
         `${label(x)}${st.planets.length > 1 ? `, ${p.name}` : ''}`, `${x.why.replace(/\.$/, '')}. ${costText(x.cost)}.`, visit(`Apri ${pg}`, p.pid, COMP[pg], TID[x.id], q === 's' ? x.n : 0, q === 's' ? `${label(x)}: quantità già scritta|Controlla e premi Costruisci` : `${label(x)}|È evidenziata: premi Migliora`), `Apri ${pg}`);
     }
     // forme di vita e lune hanno code proprie
