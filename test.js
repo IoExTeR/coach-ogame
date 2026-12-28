@@ -82,6 +82,13 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.deepEqual([1000, 1e5, 1e6].map(x => E.protection(x, u)), [5, 10, 0]);
   const c = E.colonySpots(scan, ['1:100:8'], '1:100:8', 2, u); assert.equal(c.length, 3); for (const x of c) assert(!scan.ps.some(q => q.slice(0, 3).join(':') === x.at) && x.d >= 12);
   const pv = (max, l, coord, m) => E.planetView({ coord, fields: { used: 5, max }, l }, m).v; assert.equal(pv(95, {}, '1:1:8'), 'drop'); assert.equal(pv(95, { metal: 25, crystal: 20 }, '1:1:8'), 'small'); assert.equal(pv(95, {}, '1:1:8', true), 'keep'); assert.equal(pv(110, {}, '1:1:15'), 'keep'); assert.equal(pv(240, {}, '1:1:8'), 'keep');
+  { // fasce orarie e crescita degli altri
+    const band = (id, h) => h % 24 < 4 ? h : h + 24 - h % 24, C = S({ cls: 'collector', p: { main: true, temp: 67, l: {}, res: [500, 500, 0] } }), a = E.forecast(C, 0, [7, 30]), b = E.forecast(C, 0, [7, 30], band), n = E.forecast(C, 0, [7, 30], (id, h) => id === 'rocket' ? band(id, h) : h);
+    assert(b.length === 2 && b[0].pts < a[0].pts * .9 && b[1].pts < a[1].pts * .9 && b[1].pts > 0 && n[1].pts > b[1].pts);
+    const D = 864e5, now = { key: 'u', at: 40 * D, n: 900, dist: [[1, 10000], [100, 1000], [900, 0]] }, h = [{ k: 'altro', at: 30 * D, d: now.dist }, { k: 'u', at: 30 * D, d: [[1, 9000], [100, 900], [890, 0]] }], [x, y] = E.rivalsIn(now, h, 30);
+    assert(x.dist[0][1] === 13000 && x.dist[1][1] === 1300 && y.dist[1][1] > 1300 && y.dist[1][1] < 1400 && x.dist[2][1] === 0);
+    assert(E.rankAt(now, 1200) === 100 && E.rankAt(x, 1200) === 900 && E.rivalsIn(now, [{ k: 'u', at: 39.5 * D, d: now.dist }], 30) === null && E.rivalsIn(now, undefined, 7) === null);
+  }
   const f = E.forecast(S(), 0, [7, 30]); assert(f.length === 2 && f[1].pts > f[0].pts && f[0].pts > 0);
   const col = E.plan(S({ nPlanets: 3, p: { main: false, temp: 20, l: {}, res: [500, 500, 0] } }), 60); assert(col.some(x => x.id === 'robot') && !col.some(x => x.id === 'colonize'));
   const w = S({ speed: 10, rspeed: 10, p: { main: true, temp: 40, l: { metal: 8, crystal: 6, deut: 3, solar: 9, robot: 2 }, res: [3000, 2000, 500] } }), pl2 = E.plan(w, 60), t0 = pl2.find(x => x.id === 'probe').start; assert(pl2.some(x => /^Fa arrivare prima/.test(x.why)) && t0 < 12, 'non resta fermo ad aspettare il deuterio ' + t0); }

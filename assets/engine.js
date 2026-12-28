@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 33; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 34; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -478,16 +478,19 @@ function planetView(p, main) {
   return { role, v: 'keep', t: f.max >= 200 ? `${f.max} campi: ottimo, tienilo.` : f.max >= 160 ? `${f.max} campi: buono, basta per un impianto completo.` : `${f.max} campi: va bene, evita edifici inutili.` };
 }
 // Punti previsti seguendo il piano dal pianeta principale. Le colonie contano come nella strategia: 40% del principale. Senza raid né spedizioni.
-function forecast(s, pts, marks) {
+// open(id, h): prima ora, da h in poi, in cui quel lavoro si può avviare (fasce orarie, sonno)
+function forecast(s, pts, marks, open = (id, h) => h) {
   let h = 0, m = 0; const out = [];
   s = { ...s, p: { ...s.p } }; const own = s.p.k || [1, 1, 1], F = { ...s.free }, D = { ...s.done }, rel = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.max(0, v - h)]));
+  const shut = f => Object.fromEntries([['b', ['metal']], ['r', ['energy']], ['s', ['smallCargo', 'rocket']]].map(([q, ids]) => { const t = h + (f[q] || 0); return [q, Math.min(...ids.map(id => open(id, t))) - h]; }));
   for (let i = 0; i < 2500 && m < marks.length; i++) {
     s.emp = 1; s.p.k = own.map(k => k * (1 + .4 * (s.nPlanets - 1)));
-    const [st] = plan({ ...s, free: { b: 0, r: 0, s: 0, ...rel(F) }, done: rel(D) }, 1), pr = production(s), nh = h + st.start;
-    while (m < marks.length && nh >= marks[m] * 24) out.push({ days: marks[m++], pts, planets: s.nPlanets, l: { ...s.p.l }, tech: { ...s.tech } });
+    const [st] = plan({ ...s, free: shut(rel(F)), done: rel(D) }, 1), pr = production(s), cap = caps(s), nh = Math.max(h, open(st.id, h + st.start + 1e-6)), dt = nh - h;
+    const gain = st.cost.reduce((a, b) => a + b, 0) / 1000; // durante un'attesa lunga i punti salgono in proporzione, non a scatti
+    while (m < marks.length && nh >= marks[m] * 24) out.push({ days: marks[m], pts: pts + gain * (marks[m++] * 24 - h) / Math.max(1e-6, dt), planets: s.nPlanets, l: { ...s.p.l }, tech: { ...s.tech } });
     if (I[st.id]) { F[I[st.id].q] = D[st.id] = nh + st.dur; }
-    h = nh; pts += st.cost.reduce((a, b) => a + b, 0) / 1000;
-    s = apply(s, st); s.p = { ...s.p, res: s.p.res.map((x, k) => Math.max(0, x + pr[k] * st.start - st.cost[k])) };
+    h = nh; pts += gain;
+    s = apply(s, st); s.p = { ...s.p, res: s.p.res.map((x, k) => Math.max(0, (x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * dt)) - st.cost[k])) };
   }
   return out;
 }
@@ -543,6 +546,12 @@ function allies(scan, at, u = {}, count = 3) { // compagni attivi vicini, a cui 
   const h = coord(at), seen = {}; if (!scan?.me.al || !h) return [];
   for (const [g, sy, p, k] of scan.ps) { const x = scan.pl[k], d = ring(sy, h[1], u); if (g === h[0] && x[9] === scan.me.al && x[0] !== scan.me.id && x[7] > 0 && !/[iv]/i.test(x[2]) && (!seen[k] || d < seen[k].d)) seen[k] = { name: x[1], at: `${g}:${sy}:${p}`, d, mil: x[6], ships: x[7] }; }
   return Object.values(seen).sort((a, b) => a.d - b.d).slice(0, count);
+}
+// Classifica tra d giorni, dalla crescita vista posto per posto: [se crescono come ora, se accelerano]. null finché non c'è quasi un giorno di storia.
+function rivalsIn(scan, hist, d) {
+  const old = (hist || []).find(x => x.k === scan.key && scan.at - x.at < 15 * 864e5), days = old ? (scan.at - old.at) / 864e5 : 0; if (days < .8) return null;
+  const was = Object.fromEntries(old.d), go = f => { let top = Infinity; return { n: scan.n, dist: scan.dist.map(([r, p]) => [r, top = Math.min(top, was[r] > 0 && was[r] < p ? f(p, was[r]) : p)]) }; };
+  return [go((p, q) => p + (p - q) / days * d), go((p, q) => (Math.sqrt(p) + (Math.sqrt(p) - Math.sqrt(q)) / days * d) ** 2)];
 }
 const rankAt = (scan, pts) => { let r = scan.n; for (const [k, p] of scan.dist) if (pts >= p) { r = k; break; } return r; };
 
@@ -771,4 +780,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

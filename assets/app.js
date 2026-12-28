@@ -535,7 +535,8 @@ function fromGame(json) {
   st.directives = d.directives || 0; st.game = d.v;
   const old = st.planets, owner = st.jobs.map(j => old[j.pi]?.pid);
   st.planets = d.planets.map(x => { const p = old.find(o => o.pid === x.pid) || { ...newPlanet(x.name, 40), pid: x.pid, res: [0, 0, 0] }; return Object.assign(p, { name: x.name, coord: x.at, temp: x.temp ?? p.temp, fields: x.fields || p.fields, moon: x.moon ? { ...(p.moon?.id === x.moon.id ? p.moon : {}), ...x.moon } : null }); });
-  if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-90); } }
+  if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-90); }
+    const hs = (st.hist || []).filter(x => x.k === d.scan.key); if (!hs.length || d.scan.at - hs.at(-1).at > 20 * H) hs.push({ k: d.scan.key, at: d.scan.at, d: d.scan.dist }); st.hist = hs.slice(-20); }
   for (const x of d.events || []) if (!x.foe && !x.back && x.m === 1 && !(st.hits ||= []).some(h => h.id === x.id)) st.hits.push({ id: x.id, to: x.to, at: x.at });
   for (const x of d.events || []) if (x.foe && HOSTILE[x.m] && !(st.foes ||= []).some(f => f.id === x.id)) { st.foes.push({ id: x.id, m: x.m, to: x.to, from: x.from, at: x.at }); tuned = 0; const k = meet(x.from); if (k) x.m === 6 ? k.y++ : k.a++; }
   for (const x of d.events || []) if (x.foe && assault(x) && shipsOf(x)) meet(x.from, shipsOf(x));
@@ -640,6 +641,25 @@ const planetPick = () => st.planets.length < 2 ? '' : `<label>Pianeta<select dat
 const today = () => st.free?.day === new Date().toDateString() ? st.free.ids : [];
 let steps = [], focus = null, custom = {};
 let foreHtml = '';
+// Quando ogni lavoro si può avviare: l'autopilota nelle sue fasce, il resto a mano mentre sei sveglio.
+function openHours() {
+  const d = new Date(), t0 = d.getHours() + d.getMinutes() / 60, hour = (x, y) => minutes(x, y) / 60;
+  return (id, h) => {
+    const c = autoOn() && st.pilot[id === 'colonize' ? 'col' : part(id)], m = c ? c.m : 0; if (m === 1) return h;
+    const a = m === 2 ? hour(c.a, '23:00') : hour(st.wake, '07:30'), z = m === 2 ? hour(c.z, '07:30') : hour(st.sleep, '23:00'), t = (t0 + h) % 24;
+    return (a < z ? t >= a && t < z : t >= a || t < z) ? h : h + (a - t + 24) % 24;
+  };
+}
+function foreText() {
+  const s = sim(home()), S = { ...s, goal: s.goal === 'eco' ? 'eco' : 'guided' }, days = [7, 30, 90], pts = st.scan?.me.pts || 0, f = forecast(S, pts, days, openHours()), full = forecast(S, pts, days);
+  const near = x => { const k = 10 ** Math.max(0, Math.floor(Math.log10(x || 1)) - 1); return num(Math.round(x / k) * k); }, first = r => `primi ${num(r)}`; let known = false;
+  const rows = f.map((x, i) => {
+    const o = st.scan && rivalsIn(st.scan, st.hist, x.days), lost = Math.round((1 - (x.pts - pts) / Math.max(1, full[i].pts - pts)) * 100); if (o) known = true;
+    const [a, b] = o ? o.map(y => rankAt(y, x.pts)) : [], pos = o ? `Posizione stimata: <b>${a === b ? first(a) : `tra i ${first(a)} e i ${first(b)}`}</b>` : st.scan ? `Oggi varrebbero i ${first(rankAt(st.scan, x.pts))}` : '';
+    return `<div class="row"><div>Tra ${x.days} giorni</div><div><b>${near(x.pts)} punti</b><br><span class="mut">${x.planets} ${x.planets > 1 ? 'pianeti' : 'pianeta'}, miniera di metallo ${x.l.metal || 0}${pos ? `<br>${pos}` : ''}${lost >= 3 ? `<br>Gli orari ti costano circa il ${lost}% della crescita` : ''}</span></div></div>`;
+  }).join('');
+  return `${rows}<p class="mut">${autoOn() ? 'Conta le tue fasce orarie. Quello che è su Manuale lo conto fatto subito mentre sei sveglio.' : 'Autopilota spento: conto ogni lavoro fatto subito mentre sei sveglio, fermo mentre dormi.'} ${known ? 'La posizione conta quanto crescono gli altri: la prima se tengono il ritmo di adesso, la seconda se accelerano.' : st.scan ? '<b>La crescita degli altri manca ancora:</b> mi servono due letture della classifica a un giorno di distanza. Arrivano da sole usando l\'app.' : ''} Attacchi subiti, raid e spedizioni non sono contati.</p>`;
+}
 const hitsOn = at => (st.hits || []).filter(h => h.to === at).length;
 const threats = () => (st.events || []).filter(x => x.foe && HOSTILE[x.m] && x.at > Date.now()).sort((a, b) => (a.m === 6) - (b.m === 6) || a.at - b.at);
 const clock = t => new Date(t).toLocaleTimeString('it-IT');
@@ -1115,7 +1135,7 @@ function planetForm(i) {
 }
 const DO = {
   see1(d) { pi = +d.i; tab = 'plan'; draw(); scrollTo(0, 0); },
-  forecast() { const s = sim(home()), f = forecast({ ...s, goal: s.goal === 'eco' ? 'eco' : 'guided' }, st.scan?.me.pts || 0, [7, 30, 90]); foreHtml = f.map(x => `<div class="row"><div>Tra ${x.days} giorni</div><div><b>${num(Math.round(x.pts / 10 ** Math.max(0, Math.floor(Math.log10(x.pts || 1)) - 1)) * 10 ** Math.max(0, Math.floor(Math.log10(x.pts || 1)) - 1))} punti</b><br><span class="mut">${x.planets} pianeti, miniera di metallo ${x.l.metal || 0}${st.scan ? `<br>oggi varrebbero i primi ${num(rankAt(st.scan, x.pts))}` : ''}</span></div></div>`).join('') + '<p class="mut">Stima con le code sempre piene e senza perdite. Se entri poco sarà più bassa. Raid e spedizioni non sono contati e la alzano. Intanto crescono anche gli altri, quindi la posizione reale sarà più bassa di quella indicata.</p>'; $('#fore').innerHTML = foreHtml; },
+  forecast() { foreHtml = foreText(); $('#fore').innerHTML = foreHtml; },
   go(d) { const [t, s] = d.tip.split('|'); hint = { t, s, until: Date.now() + 60000 }; const a = (best || []).find(x => x.b.includes(`data-q="${esc(d.q)}"`)); if (a) { const now = Date.now(); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(x => now - x[1] < 480000)), [a.t]: now }; best = null; save(); } if (native?.go) native.go(d.q.replace('type=N', `type=${Date.now() % 1e9}`)); bar(); },
   tab(d) { tab = d.t; draw(); scrollTo(0, 0); },
   update() { native.update(); },
