@@ -177,6 +177,21 @@ const JOBS = {
 };
 const part = id => I[id]?.q === 's' ? (I[id].d ? 'd' : 's') : I[id]?.q, minutes = (x, d) => { const [h, m] = (x || d).split(':'); return +h * 60 + +m; };
 const nowIn = (a, z, t = Date.now()) => { const d = new Date(t), n = d.getHours() * 60 + d.getMinutes(), x = minutes(a, '23:00'), y = minutes(z, '07:30'); return x < y ? n >= x && n < y : n >= x || n < y; };
+// Fermo di notte: una sola scelta che scrive la fascia di tutte le attività accese. Protezione, messaggio e riparazioni restano attive, a meno che si chieda il fermo totale.
+const GUARDS = ['save', 'msg', 'fix'], NIGHT = { a: '00:00', z: '07:00' };
+const dayBand = () => ({ a: st.rest?.z || NIGHT.z, z: st.rest?.a || NIGHT.a }); // le ore in cui lavora sono quelle fuori dal riposo
+function setRest(o) {
+  const was = st.rest, on = o && { ...NIGHT, ...was, ...o }, all = k => !GUARDS.includes(k) || on?.all; st.rest = on || null;
+  for (const [k, c] of Object.entries(st.pilot || {})) if (c.m && JOBS[k]) st.pilot[k] = on && all(k) ? { ...c, ...dayBand(), m: 2 } : on ? (was?.all ? { ...c, m: 1 } : c) : { ...c, m: 1 };
+  st.full = 0; st.due = 0; native?.pilot?.(autoOn() ? 1 : -1); best = null; commit();
+}
+const spoken = t => t === '12:00' ? '12:00 (mezzogiorno)' : t === '00:00' ? '00:00 (mezzanotte)' : t;
+// Elenco al posto dell'orologio del telefono: con AM e PM mezzanotte e mezzogiorno si confondono.
+const pickTime = (attrs, v) => `<select ${attrs}>${[...new Set([...Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, '0')}:${i % 2 ? '30' : '00'}`), v])].sort().map(t => `<option value="${t}" ${t === v ? 'selected' : ''}>${spoken(t)}</option>`).join('')}</select>`;
+function bandText(c) {
+  const h = ((minutes(c.z) - minutes(c.a) + 1440) % 1440 || 1440) / 60;
+  return `Lavora dalle ${spoken(c.a)} alle ${spoken(c.z)}, ${+h.toFixed(1)} ore al giorno. Adesso ${nowIn(c.a, c.z) ? '<span class="ok">lavora</span>' : '<b>è fermo</b>'}.`;
+}
 const RAID = { spy: 1, raid: 1, pvp: 1 }, canRaid = () => !!native?.pilotRaids; // spiate, attacchi e Galassia: dal pacchetto 3.10
 const does = (k, t) => { const c = st.pilot?.[k]; return !st.pilotPause && !!c && (!RAID[k] || canRaid()) && (c.m === 1 || (c.m === 2 && nowIn(c.a, c.z, t))); };
 const auto = x => does(part(x.id)), autoOn = () => !st.pilotPause && Object.keys(JOBS).some(k => st.pilot?.[k]?.m && (!RAID[k] || canRaid()));
@@ -469,7 +484,7 @@ function pilotTurn(first, done) {
   }
   // si torna quando si può avviare qualcosa, rientra una flotta o si avvicina l'ora di dormire: al massimo tra un'ora
   const now = Date.now(), sleep = ((minutes(st.sleep, '23:00') - new Date().getHours() * 60 - new Date().getMinutes() + 1440) % 1440) / 60;
-  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
+  const next = Math.min(Object.keys(JOBS).some(k => !GUARDS.includes(k) && does(k)) ? 1 : 2, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i, 60, 2)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
   const probes = does('raid') || does('pvp') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   if (does('pvp')) for (const r of st.reports || []) { const t = verdict(r, mainFleet()).v === 'go' ? recheck(r) : 0; if (t) probes.push(Math.max(1, (t - now) / 60000)); }
   const quick = tour.quick, plain = tour.pages >= 99 ? 2 : probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
@@ -483,14 +498,14 @@ const pilotInfo = () => { try { return JSON.parse(native?.pilotState?.() || 'nul
 // Se stai guardando il coach (non il gioco) il giro parte lo stesso: quello automatico del telefono si ferma a ogni tocco, questo no.
 let kick = 0, kickDue = -1, look = 0;
 // Tra quante ore una qualsiasi coda del pianeta avrà qualcosa da avviare: le risorse crescono, le code si liberano. Guarda tutte le code, non solo il primo lavoro del piano.
-function soonest(i, max = 60) {
+function soonest(i, max = 60, none = 1) {
   const s = sim(i), pr = production(s), cap = caps(s), P = planFor(i, 20).filter(auto), busy = busyOn(i), pid = st.planets[i].pid, lab = labDue(i);
   for (let m = 0; m <= max; m += m < 10 ? 2 : 5) {
     const h = m / 60, b = Object.fromEntries(Object.entries(busy).map(([k, v]) => [k, typeof v === 'number' && !['lab', 'site'].includes(k) ? v - h : v]).filter(x => x[1] > 0)), x = { ...s, p: { ...s.p, res: s.p.res.map((v, k) => v >= cap[k] ? v : Math.min(cap[k], v + pr[k] * h)) } };
     const go = startable(x, P, b); if (go.r && lab) delete go.r;
     if (['b', 'r', 's'].some(q => go[q] && !((st.pilotSkip || {})[`${pid}.${go[q].id}`] > Date.now() + m * 60000))) return h;
   }
-  return 1;
+  return P.length ? 1 : none;
 }
 const ready = () => st.planets.some((p, i) => !unread(i).length && soonest(i, 0) === 0);
 function openRound() {
@@ -1085,8 +1100,11 @@ const V = {
     <section class="card"><p id="pstate">${pilotNow()}</p>${pilotInfo()?.battery === false ? '<p><b>Android può bloccare l\'autopilota per risparmiare batteria.</b></p><button data-do="battery">Permetti di lavorare sempre</button>' : ''}
     <div class="btns">${autoOn() ? '<button class="p" data-do="pilotnow">Fai un giro adesso</button>' : ''}${Object.keys(JOBS).some(k => c(k).m) ? `<button data-do="pilotpause">${st.pilotPause ? 'Riprendi' : 'Metti in pausa'}</button>` : ''}</div></section>
     ${waitCard()}
+    <section class="card"><label><b style="color:var(--fg,#e8eef6)">Fermo di notte</b><br>Vale per tutte le attività accese, senza impostare gli orari una per una.<select data-ch="rest"><option value="">No, seguo le scelte qui sotto</option><option value="1" ${st.rest ? 'selected' : ''}>Sì, si ferma ogni notte</option></select></label>
+    ${st.rest ? `<div class="two"><label>Fermo dalle${pickTime('data-ch="resttime" data-e="a"', st.rest.a)}</label><label>Riparte alle${pickTime('data-ch="resttime" data-e="z"', st.rest.z)}</label></div><p>Fermo dalle ${spoken(st.rest.a)} alle ${spoken(st.rest.z)}. Il resto del giorno lavora.</p>
+    <label>Se ti attaccano mentre è fermo<select data-ch="restall"><option value="">Salva comunque la flotta</option><option value="1" ${st.rest.all ? 'selected' : ''}>Resta fermo del tutto</option></select></label>` : ''}</section>
     <section class="card">${Object.entries(JOBS).map(([k, [t, d]]) => `<div class="auto"><label><b style="color:var(--fg,#e8eef6)">${t}</b><br>${d}${RAID[k] && !canRaid() ? '<br><b>Serve il pacchetto 3.10.</b>' : ''}<select data-ch="pilot" data-k="${k}" ${RAID[k] && !canRaid() ? 'disabled' : ''}>${['Manuale', 'Automatico, sempre', 'Automatico, in una fascia oraria'].map((x, m) => `<option value="${m}" ${c(k).m === m ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-      ${c(k).m === 2 ? `<div class="two"><label>Dalle<input type="time" data-ch="pilottime" data-k="${k}" data-e="a" value="${c(k).a || '23:00'}"></label><label>Alle<input type="time" data-ch="pilottime" data-k="${k}" data-e="z" value="${c(k).z || '07:30'}"></label></div>` : ''}${k === 'save' && c(k).m ? `<label>Ricerca di attacchi<select data-ch="fast"><option value="">Ogni 5 minuti, ogni 2 dopo una spiata</option><option value="1" ${st.fast ? 'selected' : ''}>Sempre ogni 2 minuti: più sicura, più batteria e più accessi</option></select></label>` : ''}${k === 'pvp' && canRaid() ? `<label>Chi attaccare<select data-ch="prey" data-k="ally">${[['none', 'Solo chi non ha un\'alleanza'], ['small', 'Anche alleanze fino a 5 membri'], ['any', 'Tutti, tranne i miei alleati']].map(([v, t]) => `<option value="${v}" ${(st.prey?.ally || 'none') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      ${c(k).m === 2 ? `<div class="two"><label>Dalle${pickTime(`data-ch="pilottime" data-k="${k}" data-e="a"`, c(k).a || '23:00')}</label><label>Alle${pickTime(`data-ch="pilottime" data-k="${k}" data-e="z"`, c(k).z || '07:30')}</label></div><p class="mut">${bandText({ a: c(k).a || '23:00', z: c(k).z || '07:30' })}</p>` : ''}${k === 'save' && c(k).m ? `<label>Ricerca di attacchi<select data-ch="fast"><option value="">Ogni 5 minuti, ogni 2 dopo una spiata</option><option value="1" ${st.fast ? 'selected' : ''}>Sempre ogni 2 minuti: più sicura, più batteria e più accessi</option></select></label>` : ''}${k === 'pvp' && canRaid() ? `<label>Chi attaccare<select data-ch="prey" data-k="ally">${[['none', 'Solo chi non ha un\'alleanza'], ['small', 'Anche alleanze fino a 5 membri'], ['any', 'Tutti, tranne i miei alleati']].map(([v, t]) => `<option value="${v}" ${(st.prey?.ally || 'none') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Quanto deboli<select data-ch="prey" data-k="str">${[[.25, 'Molto: fino a un quarto della mia forza militare'], [.5, 'Fino a metà della mia'], [1, 'Fino alla mia']].map(([v, t]) => `<option value="${v}" ${(st.prey?.str || .5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}</div>`).join('')}</section>
     <details class="card"><summary>Come attacca e come si protegge</summary><ul><li><b>Prima di partire:</b> spia e simula la battaglia. Un giocatore attivo lo spia due volte, ad almeno 17 minuti: se risulta collegato, ha speso le risorse o ha aggiunto difese, lascia perdere.</li><li><b>In volo:</b> rispia ${LEGS().length > 1 ? 'due volte, 2 minuti e mezzo e circa 50 secondi' : 'circa 4 minuti'} prima dell'impatto. Lo fa sempre con gli attivi, con gli inattivi se il volo supera 20 minuti.</li><li><b>Se qualcosa è cambiato:</b> richiama la flotta. Il carburante è perso, le navi no.</li><li><b>A casa:</b> se un attacco arriverebbe subito dopo il rientro della flotta, la richiama prima. Se la flotta fa in tempo a rientrare, la fa ripartire.</li><li><b>Se ti spiano:</b> per 20 minuti guarda ogni 2 minuti se parte un attacco.</li><li><b>Posti flotta:</b> ne tiene liberi per i ricontrolli e per il salvataggio.</li></ul><p class="mut">Resta scoperto ${LEGS().length > 1 ? 'circa l\'ultimo minuto' : 'qualche minuto'}: navi che arrivano sul bersaglio dopo il ricontrollo non si possono vedere.</p></details>
     ${st.ops?.length ? `<h2>Attacchi in volo</h2><section class="card">${st.ops.map(o => { const w = legsOf(o), t = w[0] && !o.s[w[0].j] && probeTime(o, w[0].lead); return `<div class="row"><div><b>${esc(o.to)}</b><div class="mut">${o.back ? `Da richiamare: ${esc(o.back)}` : o.r?.some(x => x) && !w.length ? 'Ricontrollato' : w.some(x => o.s[x.j] > 0) ? 'Aspetto il rapporto di controllo' : t && t.last > Date.now() ? `Ricontrollo alle ${clock(t.from)}` : 'Senza ricontrollo'}</div></div><div>${clock(o.hit)}</div></div>`; }).join('')}</section>` : ''}
@@ -1220,7 +1238,7 @@ const DO = {
   pilotnow() { st.full = 0; save(); native.pilotNow(); hint = { t: 'Autopilota al lavoro', s: 'Il giro dura da pochi secondi a qualche minuto', until: Date.now() + 15000 }; bar(); },
   pilotall() {
     ask('Tutto in automatico?', '<p>Il coach gioca al posto tuo per l\'obiettivo del Piano: costruisce, vola, spia e attacca, anche giocatori attivi. Chi viene attaccato può rispondere. Le fasce orarie che hai già scelto restano.</p>', 'Accendi tutto', () => {
-      st.pilot = Object.fromEntries(Object.keys(JOBS).map(k => [k, { a: '23:00', z: '07:30', ...st.pilot?.[k], m: st.pilot?.[k]?.m || 1 }])); st.pilotPause = false; st.full = 0;
+      st.pilot = Object.fromEntries(Object.keys(JOBS).map(k => [k, { ...dayBand(), ...st.pilot?.[k], ...(st.pilot?.[k]?.m ? {} : st.rest && (!GUARDS.includes(k) || st.rest.all) ? { ...dayBand(), m: 2 } : { m: 1 }) }])); st.pilotPause = false; st.full = 0;
       if (!st.guard) { st.guard = 5; native.guard(5); }
       st.due = 0; native.pilot(1); best = null; commit();
     });
@@ -1271,7 +1289,7 @@ const CH = {
   lvl(e) { const k = e.dataset.id, v = Math.min(int(e.value), I[k].q === 's' ? 1e9 : 60); accrue(pi); (I[k].q === 'r' ? st.tech : st.planets[pi].l)[k] = v; e.value = v; save(); },
   pilot(e) {
     st.full = 0; // una scelta nuova vale dal prossimo giro
-    const k = e.dataset.k; st.pilot = { ...st.pilot, [k]: { a: '23:00', z: '07:30', ...st.pilot?.[k], m: +e.value } }; if (+e.value) st.pilotPause = false;
+    const k = e.dataset.k, c = st.pilot?.[k], own = c?.a && !(c.a === '23:00' && c.z === '07:30'); st.pilot = { ...st.pilot, [k]: { ...(own ? { a: c.a, z: c.z } : dayBand()), m: st.rest && c?.m !== 1 && c?.m !== 2 && +e.value === 1 && !GUARDS.includes(k) ? 2 : +e.value } }; if (+e.value) st.pilotPause = false;
     if (k === 'save' && +e.value && !st.guard) { st.guard = 5; native.guard(5); } // senza guardia un attacco si scoprirebbe tardi
     st.due = 0; native.pilot(autoOn() ? 1 : -1); best = null; commit();
   },
@@ -1281,7 +1299,10 @@ const CH = {
   fast(e) { st.fast = !!e.value; if (autoOn()) native.pilot(1); save(); },
   prey(e) { st.prey = { ...st.prey, [e.dataset.k]: e.dataset.k === 'str' ? +e.value : e.value }; best = null; save(); },
   pace(e) { st.pace = +e.value; save(); },
-  pilottime(e) { if (/^\d\d:\d\d$/.test(e.value)) { st.pilot[e.dataset.k][e.dataset.e] = e.value; save(); } },
+  pilottime(e) { if (/^\d\d:\d\d$/.test(e.value)) { st.pilot[e.dataset.k][e.dataset.e] = e.value; st.full = 0; st.due = 0; native.pilot(autoOn() ? 1 : -1); best = null; commit(); } },
+  rest(e) { setRest(e.value ? {} : null); },
+  resttime(e) { if (/^\d\d:\d\d$/.test(e.value)) setRest({ [e.dataset.e]: e.value }); },
+  restall(e) { if (e.value) st.burn = false; else delete st.burn; setRest({ all: !!e.value }); },
   guard(e) { st.guard = +e.value; native.guard(st.guard); commit(); },
   set(e) { const k = e.dataset.k; st.planets.forEach((_, i) => accrue(i)); st[k] = /speed/.test(k) ? +e.value : e.value; save(); },
   goal(e) { st.goal = e.value === 'item' ? { id: 'cruiser', n: 10 } : e.value; commit(); },
