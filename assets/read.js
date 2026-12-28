@@ -61,10 +61,10 @@
   const goal = location.hash.match(/^#coach=(\d+)\.(\d+)\.(\d+)$/);
   if (goal && +goal[1]) showTech(...goal.slice(1).map(Number));
   if (away > 15000 && reload('back' + seen)) return null;
-  const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 33: 'terraformer', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
+  const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 33: 'terraformer', 44: 'silo', 34: 'depot', 36: 'dock', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
     106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 123: 'network', 124: 'astro', 199: 'graviton',
     202: 'smallCargo', 203: 'largeCargo', 204: 'lightFighter', 205: 'heavyFighter', 206: 'cruiser', 207: 'battleship', 208: 'colony', 209: 'recycler', 210: 'probe', 211: 'bomber', 212: 'sat', 213: 'destroyer', 214: 'deathstar', 215: 'battlecruiser', 217: 'crawler', 218: 'reaper', 219: 'pathfinder',
-    401: 'rocket', 402: 'lightLaser', 403: 'heavyLaser', 404: 'gauss', 405: 'ionCannon', 406: 'plasmaCannon', 407: 'smallDome', 408: 'largeDome' };
+    401: 'rocket', 402: 'lightLaser', 403: 'heavyLaser', 404: 'gauss', 405: 'ionCannon', 406: 'plasmaCannon', 407: 'smallDome', 408: 'largeDome', 502: 'abm' };
   const raw = id => { const e = document.getElementById(id); return e && e.dataset.raw !== undefined ? Number(e.dataset.raw) : null; };
   const out = { v: meta('version'), uni: meta('universe'), uniName: meta('universe-name'), speed: Number(meta('universe-speed')), pid: meta('planet-id'), moon: meta('planet-type') === 'moon',
     res: ['metal', 'crystal', 'deuterium'].map(x => raw('resources_' + x)), energy: raw('resources_energy'), levels: {}, queues: {}, planets: [] };

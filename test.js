@@ -108,6 +108,17 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
     const full = b({ nanite: 0, robot: 3 }, { tech: {}, p: { main: false, temp: 60, fields: { used: 232, max: 232 }, l: { ...b({}).p.l, nanite: 0, robot: 3 }, res: [1e8, 1e8, 1e8] } }); assert(E.plan(full, 1)[0].id !== 'metal' && E.I[E.plan(full, 1)[0].id].q === 's', 'senza campi niente edifici');
     const last = E.plan(b({}, { goal: { id: 'deathstar', n: 1 }, tech: { energy: 12, hyper: 8, hyperDrive: 7, shield: 6 } }), 60).map(x => x.id); assert(last.includes('sat') && last.includes('graviton') && last.indexOf('sat') < last.indexOf('graviton') && last.indexOf('graviton') < last.indexOf('deathstar'), last.join());
   }
+  { // edifici dell'alleanza: solo con il tasto acceso
+    const c = a => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 3, ally: a, tech: { energy: 8, astro: 5, laser: 6, computer: 8, spy: 6, combustion: 6, impulse: 5, armour: 3, weapon: 3, shield: 3 }, p: { main: true, temp: 50, fields: { used: 100, max: 230 }, l: { metal: 24, crystal: 21, deut: 18, solar: 25, robot: 10, shipyard: 6, lab: 8, mStore: 9, cStore: 9, dStore: 8 }, res: [2e6, 2e6, 1e6] } });
+    const on = E.plan(c(true), 14), ids = on.map(x => x.id); assert(ids.includes('dock') && ids.includes('depot'), ids.join()); assert(!E.plan(c(false), 14).some(x => ['dock', 'depot'].includes(x.id)));
+    let z = c(true), k = 0; for (const x of E.plan(z, 60)) { if (x.id === 'dock') { assert(E.energy(z).made - E.energy(z).used >= 50 * 2.5 ** (x.n - 1), 'energia per il Bacino'); k = x.n; } z = E.apply(z, x); } assert((z.p.l.dock || 0) <= 4 && (z.p.l.depot || 0) <= 3 && k >= 2);
+  }
+  { // missili e limiti delle posizioni imparati dal gioco
+    const c = m => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 5, tech: { energy: 8, astro: 7, laser: 6 }, missiles: m, p: { main: false, temp: 50, l: { metal: 24, crystal: 21, deut: 18, solar: 27, robot: 10, shipyard: 6, rocket: 80, lightLaser: 60, smallDome: 1, mStore: 9, cStore: 9, dStore: 8 }, res: [2e6, 2e6, 1e6] } });
+    const go = m => E.plan(c(m), 25), ids = go(2).map(x => x.id); assert(ids.includes('silo') && ids.includes('abm') && ids.indexOf('silo') < ids.indexOf('abm'), ids.join()); assert(!go(0).some(x => x.id === 'silo' || x.id === 'abm'));
+    let z = c(2); for (const x of E.plan(z, 40)) { z = E.apply(z, x); assert((z.p.l.abm || 0) <= 10 * (z.p.l.silo || 0), 'mai più missili dei posti'); }
+    assert.equal(E.nextRole([8, 8], 5), 'crystal'); assert.equal(E.nextRole([8, 8], 5, { 3: 5 }), 'metal'); assert.equal(E.nextRole([8, 8], 7, { 3: 5 }), 'crystal');
+  }
   { // fasce orarie e crescita degli altri
     const band = (id, h) => h % 24 < 4 ? h : h + 24 - h % 24, C = S({ cls: 'collector', p: { main: true, temp: 67, l: {}, res: [500, 500, 0] } }), a = E.forecast(C, 0, [7, 30]), b = E.forecast(C, 0, [7, 30], band), n = E.forecast(C, 0, [7, 30], (id, h) => id === 'rocket' ? band(id, h) : h);
     assert(b.length === 2 && b[0].pts < a[0].pts * .9 && b[1].pts < a[1].pts * .9 && b[1].pts > 0 && n[1].pts > b[1].pts);

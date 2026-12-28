@@ -93,7 +93,9 @@ function tune(force) {
   need = fleetNeed(s, { raids, exp: ex, each: expedition(s, u).find, debris, war });
 }
 const wealth = () => ({ prod: st.planets.map(p => production({ speed: st.speed, cls: st.cls, tech: st.tech, p })).reduce((a, b) => a.map((x, k) => x + b[k]), [0, 0, 0]), res: st.planets.reduce((a, p) => a.map((x, k) => x + p.res[k]), [0, 0, 0]) }); // tutto l'impero
-const sim = (i, extra) => ({ bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? need : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
+// 2 = hai già ricevuto missili nell'ultima settimana, 1 = vicino a questo pianeta c'è qualcuno molto più forte delle tue difese
+const missilesAt = i => (st.foes || []).some(f => f.m === 10 && Date.now() - f.at < 168 * H) ? 2 : guards[st.planets[i].pid]?.k >= 2 ? 1 : 0;
+const sim = (i, extra) => ({ ally: !!st.allyOn, missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? need : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
 function accrue(i) { // aggiorna le risorse stimate con la produzione
   const p = st.planets[i], now = Date.now(), h = Math.max(0, now - p.at) / H, pr = production(sim(i)), cap = STORES.map(x => capacity(p.l[x]));
   p.res = p.res.map((x, k) => Math.max(0, x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * h))); p.at = now;
@@ -395,7 +397,7 @@ function pilotTurn(first, done) {
       const o = (st.ops || []).find(o => o.id === x.op); if (o && !done) o.s[x.j] = -1; pilotNote(`${x.t}: ${done ? 'sonde partite' : 'sonde non partite'}.`);
     } else if (x.fly) {
       if (done) { tour.made++; pilotNote(`${x.t}: partito.`); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(y => Date.now() - y[1] < 24 * H)), [x.t]: Date.now() }; again(x.pid); if (x.spy) (tour.spied ||= {})[x.k] = (tour.spied[x.k] || 0) + 1; if (x.spy) st.pn = Object.fromEntries([...Object.entries(st.pn || {}).filter(y => y[0] !== x.spy[0]).slice(-40), x.spy]); if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 360); }
-      else { pilotNote(`${x.t}: il gioco non l'ha accettato.`); hold('f.' + x.t, x.k === 'save' ? 5 : 30); if (x.k === 'col') (st.busy ||= []).push(x.t.match(/\d+:\d+:\d+/)[0]); }
+      else { pilotNote(`${x.t}: il gioco non l'ha accettato.`); hold('f.' + x.t, x.k === 'save' ? 5 : 30); if (x.k === 'col') { const at = x.t.match(/\d+:\d+:\d+/)[0], z = coord(at)[2]; (st.busy ||= []).push(at); if (z < 4 || z > 12) { const n = (st.noPosN ||= {})[z] = (st.noPosN[z] || 0) + 1; if (n % 2 === 0) { (st.noPos ||= {})[z] = st.tech.astro || 0; pilotNote(`La posizione ${z} chiede più Astrofisica: riprovo dal livello ${(st.tech.astro || 0) + 1}.`); } } } }
     } else if (x.side) {
       if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'avviato' : 'la coda è occupata o mancano requisiti'}.`); hold('f.' + x.t, done ? 60 : 180); again(x.pid);
     } else if (done) {
@@ -690,7 +692,7 @@ function prep(text, i, at, type, mission, ships, tip, load) {
 }
 // Pulsante che apre un'altra pagina del gioco, con la voce giusta evidenziata e la quantità già scritta.
 const COMP = { Risorse: 1, Strutture: 2, Ricerca: 3, Cantiere: 4, Difesa: 5 };
-const TID = { ...GID, metal: 1, crystal: 2, deut: 3, solar: 4, fusion: 12, robot: 14, nanite: 15, shipyard: 21, mStore: 22, cStore: 23, dStore: 24, lab: 31, terraformer: 33, lunarBase: 41, phalanx: 42, jumpGate: 43, spy: 106, computer: 108, weapon: 109, shield: 110, armour: 111, energy: 113, hyper: 114, combustion: 115, impulse: 117, hyperDrive: 118, laser: 120, ion: 121, plasma: 122, network: 123, graviton: 199, astro: 124, sat: 212, crawler: 217, rocket: 401, lightLaser: 402, heavyLaser: 403, gauss: 404, ionCannon: 405, plasmaCannon: 406, smallDome: 407, largeDome: 408 };
+const TID = { ...GID, metal: 1, crystal: 2, deut: 3, solar: 4, fusion: 12, robot: 14, nanite: 15, shipyard: 21, mStore: 22, cStore: 23, dStore: 24, lab: 31, terraformer: 33, silo: 44, depot: 34, dock: 36, abm: 502, lunarBase: 41, phalanx: 42, jumpGate: 43, spy: 106, computer: 108, weapon: 109, shield: 110, armour: 111, energy: 113, hyper: 114, combustion: 115, impulse: 117, hyperDrive: 118, laser: 120, ion: 121, plasma: 122, network: 123, graviton: 199, astro: 124, sat: 212, crawler: 217, rocket: 401, lightLaser: 402, heavyLaser: 403, gauss: 404, ionCannon: 405, plasmaCannon: 406, smallDome: 407, largeDome: 408 };
 function visit(text, pid, page, tech = 0, n = 0, tip = '', at = '') {
   if (!st.auto || !pid || (native && !native.go)) return '';
   const [g, sy] = String(at).split(':').map(Number);
@@ -790,7 +792,7 @@ function whyCard() { // che cosa sta guidando il piano in questo momento
   l.push(`Economia x${st.speed}${u.speedFleetWar ? `, flotte da guerra x${u.speedFleetWar}` : ''}: costi, tempi e voli sono calcolati su questo universo.`);
   return `<details class="card"><summary>Perché queste mosse</summary><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul><p class="mut">Il piano si ricalcola a ogni lettura del gioco: livelli, risorse, code, attacchi, classe e universo.</p></details>`;
 }
-const freeSpots = () => { const busy = new Set(st.busy || []); return colonySpots(st.scan, st.planets.map(p => p.coord), st.planets[home()].coord, st.planets.length + 1, st.server || {}, 12, st.tech.astro || 0).filter(x => !busy.has(x.at)); };
+const freeSpots = () => { const busy = new Set(st.busy || []); return colonySpots(st.scan, st.planets.map(p => p.coord), st.planets[home()].coord, st.planets.length + 1, st.server || {}, 12, st.tech.astro || 0, st.noPos || {}).filter(x => !busy.has(x.at)); };
 const spotWhy = x => `${x.bunker ? 'Bunker: pianeta grande in una galassia confinante, nella zona più calma' : `Posizione ${x.pos}, ruolo ${ROLES[x.role].n.toLowerCase()}: ${ROLES[x.role].t}`}. ${x.bunker ? '' : `A ${x.d} sistemi da casa, i trasporti sono brevi. `}${x.crowd ? `${x.crowd} pianeti di giocatori attivi entro 25 sistemi` : 'Nessun giocatore attivo entro 25 sistemi'}, ${x.foe ? `${x.foe} molto più forti di te vicino` : 'nessuno molto più forte vicino'}.`;
 const bunkerAt = () => { const g = coord(st.planets[home()]?.coord)?.[0]; return st.planets.findIndex(p => { const c = coord(p.coord); return g && c && c[0] !== g && (p.l.metal || 0) >= 14; }); };
 const colonyBtn = (h, at) => prep('Prepara la colonizzazione', h, at, 1, 7, { colony: 1 }, 'Controlla Colonizzazione|Poi premi Invia tu. Le risorse a bordo restano alla colonia', { res: [4000, 2500, 500] });
@@ -1060,6 +1062,7 @@ const V = {
     ${sideCard()}
     ${awayCard()}
     ${pilotCard()}
+    ${st.goal === 'guided' ? `<section class="card"><b>Bacino spaziale e Deposito dell'alleanza</b><p class="mut">${st.allyOn ? 'Nel piano: si costruiscono sul pianeta centrale, un livello alla volta, quando costano al massimo 6 ore di produzione.' : `Fuori dal piano: non fanno crescere. ${st.scan?.me?.al ? '<b>Sei in un\'alleanza: adesso possono servirti.</b> ' : 'Servono se entri in un\'alleanza. '}Il Bacino recupera navi perse, il Deposito rifornisce gli alleati che ti difendono.`}</p><button data-do="allyon" ${!st.allyOn && st.scan?.me?.al ? 'class="p"' : ''}>${st.allyOn ? 'Togli dal piano' : 'Aggiungi al piano'}</button></section>` : ''}
     ${ringCard()}
     <button data-do="tab" data-t="free">Cose gratis di oggi</button>
     ${jobs.length ? `<h2>In corso</h2><section class="card">${jobs.map(j => `<div class="row"><div>${label(j)}<div class="mut">Finisce ${when(j.end)}</div></div>${st.auto ? '' : `<button data-do="cancel" data-k="${j.k}">Annulla</button>`}</div>`).join('')}</section>` : ''}
@@ -1170,6 +1173,7 @@ const DO = {
     });
   },
   battery() { native.askBattery(); },
+  allyon() { st.allyOn = !st.allyOn; best = null; commit(); },
   copy() {
     const x = document.createElement('textarea'); x.value = pagesText(); document.body.append(x); x.select(); const ok = document.execCommand('copy'); x.remove();
     ask(ok ? 'Copiato' : 'Copia non riuscita', ok ? '<p>Apri la chat con Claude, tieni premuto sul campo del messaggio e tocca Incolla.</p>' : '<p>Usa Manda le pagine e scegli Claude o un\'app per le note.</p>', 'Ok', () => {});
