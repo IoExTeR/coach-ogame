@@ -1375,22 +1375,23 @@ function worldData(i) {
     return { id: x.id, m: x.m, foe: x.foe, inb, at: x.at, ships, other: coord(other), fresh: true, label: () => `${x.foe ? `${HOSTILE[x.m] || 'Volo'} nemico da` : x.back ? 'Rientro da' : `${FLIGHT[x.m] || 'Volo'} ${inb ? 'in arrivo da' : 'verso'}`} ${other}<br><b>${x.back ? 'torna' : inb ? 'arriva' : 'lì'} tra ${dur((x.at - Date.now()) / H)}</b>` }; });
   const near = new Map(); for (const [g, s, q, k] of st.scan?.ps || []) if (g === c[0] && s === c[1]) { const w = st.scan.pl[k]; near.set(q, { p: q, t: `${q}. ${esc(w[1])}`, who: w }); }
   st.planets.forEach((x, k) => { const q = coord(x.coord); if (q && q[0] === c[0] && q[1] === c[1]) near.set(q[2], { p: q[2], t: esc(x.name), own: k, temp: x.temp }); });
-  return { i, pid: p.pid || i, name: esc(p.name), coord: p.coord || '1:1:8', sys: `${c[0]}:${c[1]}`, pos: c[2], temp: p.temp, seed: World.hashOf(`${p.coord}`), l: { ...p.l }, used: p.fields?.used, max: p.fields?.max, fill: STORES.map((k, n) => p.res[n] / capacity(p.l[k])), jobs: st.jobs.filter(j => j.pi === i && j.q !== 'r' && j.end > now).map(j => ({ id: j.id, n: j.n, end: j.end })), life: lf.reduce((a, x) => a + x.v, 0), race: lf[0] ? Math.floor(lf[0].t / 1000) % 10 - 1 : 0, moon: p.moon ? esc(p.moon.name || 'Luna') : null, flights, near: [...near.values()] };
+  return { i, pid: p.pid || i, name: esc(p.name), coord: p.coord || '1:1:8', sys: `${c[0]}:${c[1]}`, pos: c[2], temp: p.temp, seed: World.hashOf(`${p.coord}`), l: ground(i, p.l, true), used: p.fields?.used, max: p.fields?.max, fill: STORES.map((k, n) => p.res[n] / capacity(p.l[k])), jobs: st.jobs.filter(j => j.pi === i && j.q !== 'r' && j.end > now).map(j => ({ id: j.id, n: j.n, end: j.end })), life: lf.reduce((a, x) => a + x.v, 0), race: lf[0] ? Math.floor(lf[0].t / 1000) % 10 - 1 : 0, moon: p.moon ? esc(p.moon.name || 'Luna') : null, moonL: p.moon ? ground(i, p.moon.l || {}, false) : {}, flights, near: [...near.values()] };
 }
-const worldSig = d => JSON.stringify([d.l, d.used, d.max, d.jobs, d.life, d.moon, d.fill.map(x => Math.round(x * 10)), d.flights.map(x => x.id)]);
+const worldSig = d => JSON.stringify([d.l, d.used, d.max, d.jobs, d.life, d.moon, d.moonL, d.fill.map(x => Math.round(x * 10)), d.flights.map(x => x.id)]);
 const WORLD = {
   list: () => st.planets.map((p, i) => [i, esc(p.name)]), get: i => { pi = i; const d = worldData(i); worldLast = worldSig(d); return d; },
-  name: (i, k, n) => k === 'hq' ? 'Centro' : k === 'life' ? 'Forme di vita' : k === 'moon' ? 'Luna' : I[k]?.q === 's' ? `${I[k].max ? I[k].n : `${num(st.planets[i].l[k] || n || 0)} × ${I[k].n}`}` : `${I[k]?.n || k} <b>${n || 0}</b>`,
+  name: (i, k, n) => k === 'hq' ? 'Centro' : k === 'life' ? 'Forme di vita' : k === 'moon' ? 'Luna' : MOON[k] ? `${MOON[k].n} <b>${n || 0}</b>` : I[k]?.q === 's' ? `${I[k].max ? I[k].n : `${num(n ?? (st.planets[i].l[k] || 0))} × ${I[k].n}`}` : `${I[k]?.n || k} <b>${n || 0}</b>`,
   sum: i => { const p = st.planets[i], l = p.l, n = f => Object.keys(I).filter(k => f(I[k])).reduce((a, k) => a + (l[k] || 0), 0); return `${num(n(x => x.q === 'b'))} livelli di edifici, ${num(n(x => x.q === 's' && !x.d))} navi, ${num(n(x => x.d))} difese.`; },
   about(i, x) {
     if (x.flight) { const f = x.flight; return `<b>${f.label().replace('<br><b>', ', ').replace('</b>', '')}</b>${f.foe ? '' : `Flotta tua, missione ${(FLIGHT[f.m] || 'sconosciuta').toLowerCase()}. `}${f.ships.length ? f.ships.map(k => I[k].n).join(', ') : f.foe ? 'Non so con quali navi.' : ''}`; }
     if (x.who) return `<b>${x.who.t}</b>${x.who.who ? `Posizione ${x.who.p}, ${num(x.who.who[4])} punti${/i/i.test(x.who.who[2] || '') ? ', inattivo' : ''}.` : ''}`;
     const p = st.planets[i], k = x.k, j = st.jobs.find(j => j.pi === i && j.id === k && j.end > Date.now()), s = STORES.indexOf(k), m = MINES.indexOf(k), pr = production(sim(i));
-    if (k === 'hq') return `<b>${esc(p.name)} ${esc(p.coord || '')}</b>${p.fields ? `${p.fields.used} campi usati su ${p.fields.max}: ogni isolato è un campo, quelli tracciati a terra sono liberi. ` : ''}${WORLD.sum(i)}`;
+    if (k === 'hq') return `<b>${esc(p.name)} ${esc(p.coord || '')}</b>${p.fields ? `${p.fields.used} campi usati su ${p.fields.max}: ogni livello di un edificio ne occupa uno, quelli tracciati a terra sono liberi. ` : ''}${WORLD.sum(i)}`;
     if (k === 'moon') return `<b>${esc(p.moon?.name || 'Luna')}</b>${Object.entries(p.moon?.l || {}).filter(([q, v]) => MOON[q] && v).map(([q, v]) => `${MOON[q].n} ${v}`).join(', ') || 'Ancora senza edifici.'}`;
     if (k === 'life') return '<b>Forme di vita</b>Il quartiere cresce con i loro edifici.';
+    if (k === 'free') return `<b>Campo libero</b>Ne restano ${p.fields ? Math.max(0, p.fields.max - p.fields.used) : 0}: qui può crescere un edificio.`;
     if (!I[k]) return '';
-    return `<b>${WORLD.name(i, k, p.l[k]).replace(/<[^>]+>/g, '')}</b>${m >= 0 ? `Produce ${num(pr[m])} ogni ora. ` : ''}${s >= 0 ? `Pieno al ${Math.round(clampPct(p.res[s] / capacity(p.l[k])))}%. ` : ''}${j ? `In costruzione${I[k].q === 'b' ? ` il livello ${j.n}` : `: ${num(j.n)}`}, finisce ${when(j.end)}.` : ''}`;
+    return `<b>${WORLD.name(i, k, p.l[k]).replace(/<[^>]+>/g, '')}</b>${m >= 0 ? `Produce ${num(pr[m])} ogni ora. ` : ''}${I[k].q === 'b' && k !== 'dock' ? `Occupa ${num(p.l[k] || 0)} camp${p.l[k] === 1 ? 'o' : 'i'}. ` : ''}${s >= 0 ? `Pieno al ${Math.round(clampPct(p.res[s] / capacity(p.l[k])))}%. ` : ''}${j ? `In costruzione${I[k].q === 'b' ? ` il livello ${j.n}` : `: ${num(j.n)}`}, finisce ${when(j.end)}.` : ''}`;
   },
 };
 const clampPct = x => Math.min(100, Math.max(0, x * 100));
