@@ -173,6 +173,7 @@ const JOBS = {
   spy: ['Spiate agli inattivi', 'Manda le sonde sui bersagli migliori e legge i rapporti.'], raid: ['Attacchi agli inattivi', 'Solo con un rapporto fresco, vittoria sicura e guadagno. Rispetta il limite di attacchi del tuo universo.'],
   pvp: ['Spiate e attacchi ai giocatori attivi', 'Solo bersagli permessi dal gioco, spiati due volte e con vittoria sicura. Possono rispondere: tieni accesa la protezione.'],
   fix: ['Riparazioni e rifornimenti', 'Ripara le navi dal campo relitti e le rimette in servizio. Se ti attaccano, dà deuterio agli alleati che ti difendono perché restino fino all\'impatto.'],
+  rew: ['Premi', 'Ritira i premi delle Direttive appena li completi.'],
   lf: ['Forme di vita', 'Edifici e ricerche, quando rendono quanto una miniera.'], moon: ['Luna', 'Edifici della luna, se ne hai una.'],
 };
 const part = id => I[id]?.q === 's' ? (I[id].d ? 'd' : 's') : I[id]?.q, minutes = (x, d) => { const [h, m] = (x || d).split(':'); return +h * 60 + +m; };
@@ -386,6 +387,14 @@ function yard() {
   }
   return null;
 }
+// Premi delle Direttive, dalla Panoramica del pianeta principale perché le risorse arrivano lì. Con un attacco in arrivo si aspetta. Ogni 12 ore si guarda comunque: il premio di fine capitolo non ha un numero nel menu.
+function prizeWork() {
+  const now = Date.now(), p = st.planets[home()], at = p.pid + 'overview'; if (!does('rew') || tour.quick || threats().some(assault) || st.planets.some((_, i) => exposed(i))) return null;
+  if (st.prize && !st.pages?.rewarding && st.sent?.rewarding !== st.game && !tour.seen.event && !held('event')) { tour.seen.event = 1; tour.here = ''; hold('event', 720); return { fly: `&cp=${int(p.pid)}&type=7&type=13&type=0&type=1&type=${now % 1e9}&type=1&mission=3` }; }
+  if (held('rew') || !(st.directives > 0 || now - (st.prizeAt || 0) > 12 * H)) return null;
+  if (tour.here !== at) { if (tour.seen.rew) return null; tour.seen.rew = 1; tour.here = at; return { go: 'overview', cp: +p.pid }; }
+  tour.here = ''; tour.seen.rew = 1; tour.won = 0; tour.pend = { prize: true, t: 'Premi delle Direttive', pid: p.pid }; return { t: 0, n: -2, l: 0 };
+}
 // Un passo alla volta: { go, cp } apre una pagina (in Galassia anche g e s), { t, n, l } avvia una voce, { fly } invia un volo, { end } chiude il giro e dice tra quanti minuti tornare.
 function pilotStep(first, done) {
   if (first) { const now = Date.now(), late = st.due ? now - st.due : 0; st.live = []; st.late = late > 10 * MINUTE && st.round?.at < st.due ? { at: now, min: Math.round(late / MINUTE) } : null; }
@@ -446,6 +455,9 @@ function pilotTurn(first, done) {
       else { pilotNote(`${x.t}: il gioco non l'ha accettato.`); hold('f.' + x.t, x.k === 'save' ? 5 : 30); if (x.k === 'col') { const at = x.t.match(/\d+:\d+:\d+/)[0], z = coord(at)[2]; (st.busy ||= []).push(at); if (z < 4 || z > 12) { const n = (st.noPosN ||= {})[z] = (st.noPosN[z] || 0) + 1; if (n % 2 === 0) { (st.noPos ||= {})[z] = st.tech.astro || 0; pilotNote(`La posizione ${z} chiede più Astrofisica: riprovo dal livello ${(st.tech.astro || 0) + 1}.`); } } } }
     } else if (x.fix) {
       if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'fatto' : 'non riuscito'}.`); hold(x.key, done ? 30 : 120); again(x.pid);
+    } else if (x.prize) {
+      st.prizeAt = Date.now(); hold('rew', done ? 20 : 180); if (tour.won) { tour.made++; again(x.pid); }
+      if (tour.won || !done) pilotNote(`Premi delle Direttive: ${tour.won ? tour.won === 1 ? '1 ritirato' : `${tour.won} ritirati` : 'non riuscito'}.`);
     } else if (x.side) {
       if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'avviato' : 'la coda è occupata o mancano requisiti'}.`); hold('f.' + x.t, done ? 60 : 180); again(x.pid);
     } else if (done) {
@@ -460,7 +472,7 @@ function pilotTurn(first, done) {
   if (autoOn() && ++tour.pages <= 80) { const w = watch(); if (w) { if (tour.pages === 1) tour.quick = true; return w; } } // prima di tutto i controlli a orario
   if (autoOn() && tour.pages <= 80 && tour.made < 20 && (!tour.quick || threats().some(assault) || st.planets.some((_, i) => exposed(i)))) { // dopo un controllo a orario il resto aspetta il giro normale
     if (Object.keys(tour.seen).length) { const f = fly(true); if (f) return f; } // prima di tutto la flotta sotto attacco
-    if (Object.keys(tour.seen).length) { const y = yard(); if (y) return y; }
+    if (Object.keys(tour.seen).length) { const y = yard() || prizeWork(); if (y) return y; }
     const brief = tour.quick && !threats().some(assault); // giro veloce per una spiata: solo i pianeti con risorse esposte
     for (const [i, p] of st.planets.entries()) {
       if (brief && !exposed(i)) continue;
@@ -612,7 +624,7 @@ function fromGame(json) {
   st.speed = d.server?.speed || d.speed || st.speed;
   st.rspeed = st.speed * (d.server?.researchDurationDivisor || 1);
   if (d.cls) st.cls = d.cls;
-  st.directives = d.directives || 0; st.game = d.v;
+  st.directives = d.directives || 0; st.prize = !!d.prize; st.game = d.v;
   const old = st.planets, owner = st.jobs.map(j => old[j.pi]?.pid);
   st.planets = d.planets.map(x => { const p = old.find(o => o.pid === x.pid) || { ...newPlanet(x.name, 40), pid: x.pid, res: [0, 0, 0] }; return Object.assign(p, { name: x.name, coord: x.at, temp: x.temp ?? p.temp, fields: x.fields || p.fields, wreck: x.wreck, rep: p.rep > now - 80 * H ? p.rep : undefined, moon: x.moon ? { ...(p.moon?.id === x.moon.id ? p.moon : {}), ...x.moon } : null }); });
   if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-90); }
@@ -628,7 +640,7 @@ function fromGame(json) {
   st.foes = (st.foes || []).filter(x => now - x.at < 72 * H);
   if (d.fleets) moves = d.fleets;
   for (const o of d.outline || []) { const k = o.match(/^\[(\w+)\]/)?.[1]; if (k && st.sent?.[k] !== d.v) (st.pages ||= {})[k] = o; } // una per tipo, finché non è stata mandata per questa versione del gioco
-  if (d.page) { seenPage = d; if (d.why?.startsWith('PROVA')) { if (st.check) st.check.fleet = d.why; } else if (/^RIPARA \d+$/.test(d.why || '')) { const y = st.planets.find(x => x.pid === tour?.fixed), sec = +d.why.slice(7); if (y) { if (sec) y.rep = now + sec * 1000 + 60000; else delete y.rep; } } else if (d.why && tour) pilotNote(`Motivo del rifiuto: ${d.why}.`); }
+  if (d.page) { seenPage = d; if (d.why?.startsWith('PROVA')) { if (st.check) st.check.fleet = d.why; } else if (/^PREMI \d+$/.test(d.why || '')) { if (tour) tour.won = +d.why.slice(6); } else if (/^RIPARA \d+$/.test(d.why || '')) { const y = st.planets.find(x => x.pid === tour?.fixed), sec = +d.why.slice(7); if (y) { if (sec) y.rep = now + sec * 1000 + 60000; else delete y.rep; } } else if (d.why && tour) pilotNote(`Motivo del rifiuto: ${d.why}.`); }
   if (!tour && now - (st.last || 0) > 1800000) st.visits = [...(st.visits || []).filter(t => now - t < 7 * 24 * H), now]; // quante volte al giorno apri il gioco
   if (!tour) st.last = now;
   st.hits = (st.hits || []).filter(h => now - h.at < 86400000);
@@ -715,7 +727,7 @@ function bar() { // striscia sempre visibile sotto il gioco
   const miss = unread(pi), p = st.planets[pi];
   if (miss.includes('Risorse') || miss.includes('Strutture') || miss.includes('Ricerca')) { native.bar(`Apri una volta: ${miss.join(', ')}`, `Così leggo i livelli di ${p.name}`, ''); return; }
   const n = fresh(planFor(pi, 8), pi)[0], ready = n.start < 1 / 60;
-  if (!ready && st.directives) { native.bar(`Ritira ${st.directives} ${st.directives > 1 ? 'premi' : 'premio'} nelle Direttive`, `Poi: ${label(n)}, tra ${dur(n.start)}`, label(n)); return; }
+  if (!ready && st.directives && !does('rew')) { native.bar(`Ritira ${st.directives} ${st.directives > 1 ? 'premi' : 'premio'} nelle Direttive`, `Poi: ${label(n)}, tra ${dur(n.start)}`, label(n)); return; }
   native.bar(label(n), n.id === 'colonize' ? 'Tocca per sapere dove' : `${n.start < 1 / 720 ? 'Fallo ora' : ready ? 'Tra meno di un minuto' : `Tra ${dur(n.start)}`}, pagina ${PAGE(n.id)}. ${n.why}`, `${label(n)}${ready ? ', puoi farlo adesso' : `, dalle ${when(Date.now() + n.start * H)}`}`);
 }
 
@@ -1190,7 +1202,7 @@ const V = {
   },
   free() {
     const s = sim(pi), t = today(), ex = expeditions(s);
-    const extra = { dir: st.directives ? `<span class="ok">${st.directives} da ritirare adesso.</span>` : '', exp: ex ? `Puoi averne ${ex} insieme.` : 'Serve Astrofisica 1.' };
+    const extra = { dir: st.directives ? `<span class="ok">${st.directives} da ritirare adesso${does('rew') ? ': li prende il coach al prossimo giro' : ''}.</span>` : '', rew: st.prize ? '<span class="ok">Evento aperto adesso.</span>' : '', exp: ex ? `Puoi averne ${ex} insieme.` : 'Serve Astrofisica 1.' };
     return `<h1>Gratis oggi</h1><p class="mut">È una lista di promemoria: sono cose da ritirare o fare nel gioco, senza pagare. Tocca la casella quando ne hai fatta una. Ogni giorno le caselle si azzerano.</p>
     <section class="card">${DAILY.map(x => `<label class="row" style="margin:0;color:inherit;font-size:16px"><div>${x.n}<div class="mut">${extra[x.id] || ''} ${x.d}</div></div><input type="checkbox" style="width:28px;flex:none" data-ch="free" data-id="${x.id}" ${t.includes(x.id) ? 'checked' : ''}></label>`).join('')}</section>
     <h2>Da fare una volta</h2><section class="card"><ul>${st.auto && st.cls === 'none' ? '<li><b>Scegli la classe</b>: se apri il gioco più volte al giorno prendi <b>Esploratore</b> (spedizioni in più, crescita rapida all\'inizio); se entri una o due volte prendi <b>Collezionista</b> (+25% miniere). Controlla il costo prima di confermare.</li>' : ''}<li>Entra in un\'alleanza attiva: protezione, consigli e scambi.</li><li>In Impostazioni risorse tieni le miniere al 100% finché l\'energia basta.</li><li>La Materia Oscura trovata non sprecarla per dimezzare i tempi: tienila per scelte che durano.</li></ul></section>`;
@@ -1316,6 +1328,7 @@ setInterval(refresh, 30000); setInterval(() => { openRound(); showPilot(); if ($
 
 if (!st) { st = { speed: 1, rspeed: 1, cls: 'none', goal: 'guided', sleep: '23:00', daily: '18:07', tech: {}, planets: [newPlanet('Pianeta madre', 40)], jobs: [] }; tab = 'setup'; }
 if (st.pilot && !st.pilot.fix && st.pilot.save?.m) st.pilot.fix = { a: '23:00', z: '07:30', m: 1 }; // chi aveva già l'autopilota: riparazioni e rifornimenti partono accesi
+if (st.pilot && !st.pilot.rew && (st.pilot.b?.m || st.pilot.save?.m)) st.pilot.rew = st.pilot.b?.m ? { ...st.pilot.b } : { ...dayBand(), m: st.rest ? 2 : 1 }; // premi: accesi con gli stessi orari degli Edifici
 st.daily ??= '18:07';
 if (st.pilot?.save?.m && !st.pilot.msg) st.pilot.msg = { ...st.pilot.save }; // chi ha già la protezione accesa ha anche il messaggio: chiesto dal giocatore, si spegne in Autopilota
 tune(true); tick(); save(); draw();

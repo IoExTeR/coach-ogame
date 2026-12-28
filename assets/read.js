@@ -3,7 +3,7 @@
   // Il pulsante del coach apre sempre la pagina Flotta. I valori in più viaggiano come "type" ripetuti prima di quello vero: il gioco guarda solo l'ultimo.
   const args = new URLSearchParams(location.search), extra = args.get('component') === 'fleetdispatch' ? args.getAll('type').slice(0, -1).map(Number) : [];
   if (extra[0] === 7) { // la mossa non è un volo: vado alla pagina giusta
-    const page = ['', 'supplies', 'facilities', 'research', 'shipyard', 'defenses', 'lfbuildings', 'lfresearch', 'galaxy', 'characterclassselection', 'alliance', 'overview', 'messages'][extra[1]] || 'overview', n = k => Number(args.get(k)) || 0;
+    const page = ['', 'supplies', 'facilities', 'research', 'shipyard', 'defenses', 'lfbuildings', 'lfresearch', 'galaxy', 'characterclassselection', 'alliance', 'overview', 'messages', 'rewarding'][extra[1]] || 'overview', n = k => Number(args.get(k)) || 0;
     location.replace(`${location.pathname}?page=ingame&component=${page}${n('cp') ? `&cp=${n('cp')}` : ''}${extra[2] ? `&openTech=${extra[2]}` : ''}${page === 'galaxy' && n('galaxy') ? `&galaxy=${n('galaxy')}&system=${n('system')}` : ''}#coach=${[extra[2], extra[3], extra[4]].map(x => x || 0).join('.')}`);
     return null;
   }
@@ -68,6 +68,24 @@
       if (!ready) return why('dettaglio dell\'edificio non caricato'); Promise.resolve().then(() => (t === 36 ? dock : depot)(b)).catch(() => why('il gioco non ha risposto'));
     }, 400);
   }
+  // Premi delle Direttive: stesse richieste dei pulsanti "Ritira". Un capitolo completo si ritira intero, altrimenti missione per missione.
+  async function prizes() {
+    const start = Date.now(), ask = q => fetch(`${location.pathname}?page=ajax&component=ipioverview&ajax=1&${q}`, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }).then(x => x.text());
+    let won = 0, token = '', no = '';
+    const layer = async id => { const txt = await ask(`action=overviewLayer${id ? `&chapterId=${id}` : ''}`); token = txt.match(/\btoken\s*=\s*["'](\w+)["']/)?.[1] || token; return new DOMParser().parseFromString(txt, 'text/html'); };
+    const take = async q => { const x = JSON.parse(await ask(`${q}&asJson=1&token=${token}`)); token = x.newAjaxToken || token; if (x.success !== true) no = String(x.error || 'premio non accettato'); return x.success === true; };
+    const first = await layer(), items = [...first.querySelectorAll('.ipiChapterItem')];
+    if (!items.length || !token) { try { sessionStorage.coachOutline = outline(first.body, 'direttive'); } catch (e) { /* resta senza pagina */ } return why('Direttive diverse dal previsto: non ho ritirato niente. In Automatico puoi mandarmi la struttura della pagina'); }
+    const ids = items.filter(x => x.querySelector('.ipiHintCollect') || x.classList.contains('completed') && !x.classList.contains('claimed')).map(x => Number(x.querySelector('a[href]')?.getAttribute('href').match(/chapterId=(\d+)/)?.[1])).filter(Boolean);
+    for (const id of ids) {
+      if (Date.now() - start > 12000) break; // l'app aspetta 20 secondi: il resto al prossimo giro
+      const d = await layer(id), all = d.querySelector('a.claimRewards'), tasks = [...d.querySelectorAll('.ipiTaskItem[data-state="completed"]')].map(x => Number(x.dataset.taskid)).filter(Boolean);
+      if (all && !all.classList.contains('disabled') && Number(all.dataset.target) === id && await take(`action=collectChapter&chapterId=${id}`)) { won += tasks.length + 1; continue; }
+      for (const t of tasks) { if (Date.now() - start > 12000) break; if (await take(`action=collectTask&taskId=${t}`)) won++; }
+    }
+    if (!won && no) return why(no);
+    why(`PREMI ${won}`); location.replace(`${location.pathname}?page=ingame&component=overview`);
+  }
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
@@ -75,6 +93,7 @@
       a.click(); return 'via';
     }
     if (n === -1 && (t === 36 || t === 34)) { dockWork(t, l); return 'via'; }
+    if (n === -2) { prizes().catch(() => why('Direttive: il gioco non ha risposto')); return 'via'; }
     const li = document.querySelector(`li.technology[data-technology="${t}"]`), lv = Number(li?.querySelector('.level[data-value]')?.dataset.value);
     if (!li || li.dataset.status !== 'on' || window.planetMoveInProgress || (l > 0 && lv !== l - 1)) { why(!li ? `voce ${t} assente dalla pagina` : li.dataset.status !== 'on' ? `voce ${t} non avviabile (stato ${li.dataset.status})` : window.planetMoveInProgress ? 'spostamento del pianeta in corso' : `livello in pagina ${lv}, atteso ${l - 1}`); return 'no'; }
     if (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') { answer(); buildListActionBuild(t, n, 1); return 'via'; } // la stessa funzione del pulsante Migliora
@@ -126,6 +145,7 @@
   if (lf.length) out.lf = lf.map(li => ({ t: Number(li.dataset.technology), n: li.getAttribute('aria-label') || '', v: Number(li.querySelector('.level[data-value]')?.dataset.value || 0), on: li.dataset.status !== 'off' }));
   const dir = document.querySelector('.ipiHintCollect');
   out.directives = dir ? parseInt(dir.textContent, 10) || 0 : 0;
+  out.prize = !!document.querySelector('a[href*="component=rewarding"]'); // evento con ricompense aperto
 
   const cc = document.querySelector('#characterclass .characterclass');
   if (cc) out.cls = cc.classList.contains('miner') ? 'collector' : cc.classList.contains('warrior') ? 'general' : cc.classList.contains('explorer') ? 'explorer' : 'none';
@@ -170,7 +190,7 @@
   }
 
   // Pagine che chi sviluppa il coach non ha ancora: si raccolgono da sole quando si aprono, una volta per caricamento.
-  const box = [...document.querySelectorAll('.ui-dialog, .overlayDiv')].find(x => x.offsetParent && x.querySelector('[id*="missile" i], [class*="missile" i], [id*="rocket" i], [id*="phalanx" i], [class*="phalanx" i]')), tag = box ? /phalanx/i.test(box.innerHTML) ? 'falange' : 'missili' : ['characterclassselection', 'lfresearch', 'movement'].includes(comp) && comp;
+  const box = [...document.querySelectorAll('.ui-dialog, .overlayDiv')].find(x => x.offsetParent && x.querySelector('[id*="missile" i], [class*="missile" i], [id*="rocket" i], [id*="phalanx" i], [class*="phalanx" i]')), tag = box ? /phalanx/i.test(box.innerHTML) ? 'falange' : 'missili' : ['characterclassselection', 'lfresearch', 'movement', 'rewarding'].includes(comp) && comp;
   if (tag && !(window.coachTaken ||= {})[tag] && document.readyState === 'complete') { window.coachTaken[tag] = 1; try { (out.outline ||= []).push(outline(box, tag)); } catch (e) { /* pagina inattesa: si riprova al prossimo caricamento */ } }
   if (window.coachPilot) {
     try { if (sessionStorage.coachWhy) { out.why = sessionStorage.coachWhy; sessionStorage.removeItem('coachWhy'); } if (sessionStorage.coachOutline) { (out.outline ||= []).push(sessionStorage.coachOutline); sessionStorage.removeItem('coachOutline'); } } catch (e) { /* vedi sopra */ }
