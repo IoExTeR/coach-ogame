@@ -72,6 +72,9 @@ class Core {
         @JavascriptInterface public boolean lite() {
             return app.getPackageManager().resolveService(new Intent(app, Watcher.class), 0) == null;
         }
+        /** Autopilota: minuti al prossimo giro, negativo per spegnerlo. */
+        @JavascriptInterface public void pilot(int minutes) { Pilot.schedule(app, minutes); }
+        @JavascriptInterface public void pilotNow() { view.post(() -> Pilot.run(app, true)); }
         /** Guardia attacchi: minuti tra un controllo e l'altro, 0 per spegnerla. */
         @JavascriptInterface public void guard(int minutes) { Guard.start(app, minutes); }
         @JavascriptInterface public String guardState() { return p().getString("guardState", "null"); }

@@ -1,4 +1,4 @@
-// Eseguito nella pagina di OGame: legge i dati, adatta l'aspetto al telefono e compila i moduli chiesti dal coach. Non invia e non avvia mai nulla: la conferma è del giocatore.
+// Eseguito nella pagina di OGame: legge i dati, adatta l'aspetto al telefono e compila i moduli chiesti dal coach. Costruisce e invia voli solo se il giocatore ha acceso l'autopilota.
 (() => {
   // Il pulsante del coach apre sempre la pagina Flotta. I valori in più viaggiano come "type" ripetuti prima di quello vero: il gioco guarda solo l'ultimo.
   const args = new URLSearchParams(location.search), extra = args.get('component') === 'fleetdispatch' ? args.getAll('type').slice(0, -1).map(Number) : [];
@@ -6,6 +6,14 @@
     const page = ['', 'supplies', 'facilities', 'research', 'shipyard', 'defenses', 'lfbuildings', 'lfresearch', 'galaxy', 'characterclassselection', 'alliance', 'overview', 'messages'][extra[1]] || 'overview', n = k => Number(args.get(k)) || 0;
     location.replace(`${location.pathname}?page=ingame&component=${page}${n('cp') ? `&cp=${n('cp')}` : ''}${extra[2] ? `&openTech=${extra[2]}` : ''}${page === 'galaxy' && n('galaxy') ? `&galaxy=${n('galaxy')}&system=${n('system')}` : ''}#coach=${[extra[2], extra[3], extra[4]].map(x => x || 0).join('.')}`);
     return null;
+  }
+  if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
+    const { t, n, l } = window.coachDo; window.coachDo = null;
+    const li = document.querySelector(`li.technology[data-technology="${t}"]`), lv = Number(li?.querySelector('.level[data-value]')?.dataset.value);
+    if (!li || li.dataset.status !== 'on' || window.planetMoveInProgress || (l > 0 && lv !== l - 1)) return 'no';
+    if (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') { buildListActionBuild(t, n, 1); return 'via'; } // la stessa funzione del pulsante Migliora
+    const b = n === 1 && li.querySelector('button.upgrade'); if (!b || b.disabled) return 'no';
+    b.click(); return 'via';
   }
   phone(); ads();
   const meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
@@ -23,6 +31,7 @@
     return true;
   };
   if (extra[0] === 5) loadFleet(extra);
+  if (window.coachSend) { window.coachSend = false; sendFleet(); }
   const goal = location.hash.match(/^#coach=(\d+)\.(\d+)\.(\d+)$/);
   if (goal && +goal[1]) showTech(...goal.slice(1).map(Number));
   if (away > 15000 && reload('back' + seen)) return null;
@@ -168,9 +177,26 @@
         if (speed >= 1 && speed <= 10) { const bar = window.jQuery && jQuery('#speedPercentage').data('percentageBarInstance'); if (bar) bar.setValue(speed); f.setFleetPercent(speed); }
         if (mode === 1) f.selectMaxAll();
         if (mode === 2) { let free = f.getCargoCapacity(); const put = (want, have) => { const x = Math.max(0, Math.floor(Math.min(want || 0, have, free))); free -= x; return x; }; f.cargoDeuterium = put(d, f.getDeuteriumOnPlanetWithoutConsumption()); f.cargoCrystal = put(c, f.crystalOnPlanet); f.cargoMetal = put(m, f.metalOnPlanet); }
-        f.refresh();
+        f.refresh(); window.coachLoaded = true;
         for (const id of ['continueToFleet2', 'sendFleet']) document.getElementById(id)?.classList.add('coachHere');
       } catch (e) { clearInterval(t); } // il modulo del gioco è cambiato: velocità e carico si scrivono a mano, come dice la striscia
+    }, 300);
+  }
+
+  // Autopilota: preme Avanti e Invia come farebbe il giocatore, solo se la pagina mostra proprio il volo chiesto. Attacchi e spiate mai.
+  function sendFleet() {
+    const want = { m: Number(args.get('mission')), at: ['galaxy', 'system', 'position'].map(k => Number(args.get(k))).join(':') }; let k = 0, step = 0;
+    if (![3, 4, 7, 8, 15].includes(want.m)) return;
+    const t = setInterval(() => {
+      try {
+        const f = typeof fleetDispatcher === 'undefined' ? null : fleetDispatcher, b = id => document.getElementById(id);
+        if (++k > 50) return clearInterval(t);
+        if (!f || !f.shipsToSend.length || f.fetchTargetPlayerDataTimeout || (extra[0] === 5 && !window.coachLoaded)) return;
+        const at = [f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':');
+        if (step === 0 && f.currentPage === 'fleet1' && !b('continueToFleet2').classList.contains('off')) { step = 1; b('continueToFleet2').click(); return; }
+        if (step !== 1 || f.currentPage !== 'fleet2' || Number(f.mission) !== want.m || at !== want.at || b('sendFleet').classList.contains('off')) return;
+        clearInterval(t); b('sendFleet').click();
+      } catch (e) { clearInterval(t); }
     }, 300);
   }
 

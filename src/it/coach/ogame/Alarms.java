@@ -45,12 +45,13 @@ public class Alarms extends BroadcastReceiver {
 
     @Override public void onReceive(Context c, Intent in) {
         if ("guard".equals(in.getAction())) { Guard.run(c.getApplicationContext(), goAsync()); return; }
+        if ("pilot".equals(in.getAction())) { Pilot.run(c, false); return; }
         if ("now".equals(in.getAction())) { Ring.start(c, in.getStringExtra("title"), in.getStringExtra("text")); return; }
         synchronized (Alarms.class) {
             try {
                 JSONArray all = new JSONArray(prefs(c).getString("alarms", "[]"));
                 boolean ring = "ring".equals(in.getAction());
-                if (!ring) Guard.schedule(c, 0); // telefono riavviato o app aggiornata
+                if (!ring) { Guard.schedule(c, 0); if (Pilot.on(c)) Pilot.schedule(c, 2); } // telefono riavviato o app aggiornata
                 for (int i = 0; i < all.length(); i++) {
                     JSONObject a = all.getJSONObject(i);
                     if (ring && i != in.getIntExtra("id", -1)) continue;

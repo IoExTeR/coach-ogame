@@ -69,7 +69,8 @@ final class Guard {
         }
         p.edit().putString("guardRung", next.toString()).apply();
         state(c, true, seen.isEmpty() ? "Ti stanno spiando." : seen);
-        if (alarm != null) { Alarms.show(c, 903, new JSONObject().put("title", "Sei sotto attacco").put("text", alarm)); Alarms.now(c, "Sei sotto attacco", alarm); }
+        if (alarm != null) { if (Pilot.on(c)) Pilot.schedule(c, 0); // se il giocatore ha scelto la protezione automatica, la flotta parte subito
+            Alarms.show(c, 903, new JSONObject().put("title", "Sei sotto attacco").put("text", alarm)); Alarms.now(c, "Sei sotto attacco", alarm); }
         else if (spy != null) Alarms.show(c, 904, new JSONObject().put("title", "Ti stanno spiando").put("text", spy));
     }
 
@@ -97,6 +98,13 @@ final class Guard {
         try { Alarms.show(c, 905, new JSONObject().put("title", "Guardia attacchi ferma").put("text", why)); } catch (JSONException e) { return; }
         if (!night(p)) Alarms.now(c, "Guardia attacchi ferma", why);
     }
+    /** L'autopilota non riesce a entrare nel gioco: stesso avviso della guardia, una volta sola. */
+    static void lost(Context c, String why) {
+        SharedPreferences p = Alarms.prefs(c); if (p.getBoolean("lost", false)) return; p.edit().putBoolean("lost", true).apply();
+        try { Alarms.show(c, 906, new JSONObject().put("title", "Autopilota fermo").put("text", why)); } catch (JSONException e) { return; }
+        if (!night(p)) Alarms.now(c, "Autopilota fermo", why);
+    }
+    static void found(Context c) { Alarms.prefs(c).edit().remove("lost").apply(); }
     private static boolean night(SharedPreferences p) {
         String s = "", w = "";
         try { JSONObject j = new JSONObject(p.getString("state", "{}")); s = j.optString("sleep"); w = j.optString("wake"); } catch (JSONException e) { /* valgono gli orari predefiniti */ }
