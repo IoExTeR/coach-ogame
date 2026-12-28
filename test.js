@@ -82,6 +82,22 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.deepEqual([1000, 1e5, 1e6].map(x => E.protection(x, u)), [5, 10, 0]);
   const c = E.colonySpots(scan, ['1:100:8'], '1:100:8', 2, u); assert.equal(c.length, 3); for (const x of c) assert(!scan.ps.some(q => q.slice(0, 3).join(':') === x.at) && x.d >= 12);
   const pv = (max, l, coord, m) => E.planetView({ coord, fields: { used: 5, max }, l }, m).v; assert.equal(pv(95, {}, '1:1:8'), 'drop'); assert.equal(pv(95, { metal: 25, crystal: 20 }, '1:1:8'), 'small'); assert.equal(pv(95, {}, '1:1:8', true), 'keep'); assert.equal(pv(110, {}, '1:1:15'), 'keep'); assert.equal(pv(240, {}, '1:1:8'), 'keep');
+  { // tempi: si accorciano solo quando a frenare è la coda, non le risorse; nessuna attesa della colonia a cantieri liberi
+    const big = (o = {}, l = {}) => S({ speed: 8, rspeed: 8, nPlanets: 6, tech: { computer: 10, energy: 8 }, ...o, p: { main: true, temp: 40, l: { metal: 30, crystal: 27, deut: 25, solar: 28, robot: 10, shipyard: 8, lab: 8, ...l }, k: [4, 4, 4], res: [5e6, 3e6, 1e6] } });
+    assert.equal(E.quicker(big(), { id: 'metal', n: 31 }).id, 'nanite'); assert.equal(E.quicker(big({ tech: { computer: 9 } }), { id: 'metal', n: 31 }).id, 'computer');
+    const poor = big(); poor.p.k = [.01, .01, .01]; assert.equal(E.quicker(poor, { id: 'metal', n: 31 }), null, 'senza risorse la velocità non serve');
+    assert.equal(E.quicker(big({}, { lab: 3 }), { id: 'astro', n: 13 }).id, 'lab'); assert(!E.quicker(big({ skip: new Set(['b']) }), { id: 'metal', n: 31 }));
+    const far = big({ tech: { computer: 9 } }); far.p.main = false; assert((E.quicker(far, { id: 'metal', n: 31 }) || { id: 'robot' }).id === 'robot', 'la colonia non chiede ricerche');
+    const wait = E.plan(big({ nPlanets: 6, tech: { computer: 10, energy: 8, combustion: 6, impulse: 3, astro: 11 }, done: { astro: 400 }, free: { b: 0, r: 400, s: 0 } }, { colony: 1 }), 6); assert(wait[0].start < 100, 'non resta fermo ad aspettare la colonia');
+  }
+  { // Rete di ricerca: somma i laboratori migliori che da soli potrebbero fare quella ricerca
+    const h = (tech, labs) => S({ speed: 4, rspeed: 4, nPlanets: 5, labs, tech: { computer: 8, hyper: 8, energy: 8, shield: 5, laser: 10, ion: 5, plasma: 9, astro: 13, spy: 4, impulse: 3, ...tech }, p: { main: true, temp: 40, k: [3, 3, 3], l: { metal: 28, crystal: 25, deut: 23, solar: 27, robot: 10, shipyard: 8, lab: 10 }, res: [1e6, 1e6, 1e6] } });
+    const t = (n, labs, id = 'plasma') => E.duration(h({ network: n }, labs), id, 10); assert(Math.abs(t(0, [9, 8]) / t(1, [9, 8]) - 20 / 11) < 1e-9 && Math.abs(t(0, [9, 8]) / t(2, [9, 8]) - 28 / 11) < 1e-9 && t(1, [3, 0]) === t(0, [3, 0]), 'laboratorio 3 non basta per i plasma');
+    assert(t(1, [3], 'astro') < t(0, [3], 'astro')); assert.equal(E.quicker(h({ astro: 17 }, [10, 10, 9, 0]), { id: 'astro', n: 18 }).id, 'network'); assert.notEqual(E.quicker(h({}, [9, 8]), { id: 'plasma', n: 6 })?.id, 'network'); assert.notEqual(E.quicker(h({}, [0, 0]), { id: 'plasma', n: 10 })?.id, 'network');
+    const col = (at, lab) => ({ ...h({}, []), at, p: { main: false, temp: 30, l: { metal: 22, crystal: 19, deut: 16, solar: 22, robot: 8, lab }, res: [1e5, 1e5, 1e5] } });
+    const slow = o => ({ ...h({ network: 1, astro: 16, plasma: 11 }, [0, 0]), ...o }), n = E.linkLab(slow(), col(0, 0)); assert(n >= 3 && n <= 12, 'conviene ' + n); assert.equal(E.linkLab(slow({ rspeed: 4000 }), col(0, 0)), 0, 'ricerche già veloci');
+    const c = E.plan({ ...col(0, 0), link: n, goal: 'guided' }, 20); assert(c.some(x => x.id === 'lab')); assert(!E.plan({ ...col(0, 0), goal: 'guided' }, 20).some(x => x.id === 'lab')); console.log('laboratorio in colonia fino a', n);
+  }
   { // fasce orarie e crescita degli altri
     const band = (id, h) => h % 24 < 4 ? h : h + 24 - h % 24, C = S({ cls: 'collector', p: { main: true, temp: 67, l: {}, res: [500, 500, 0] } }), a = E.forecast(C, 0, [7, 30]), b = E.forecast(C, 0, [7, 30], band), n = E.forecast(C, 0, [7, 30], (id, h) => id === 'rocket' ? band(id, h) : h);
     assert(b.length === 2 && b[0].pts < a[0].pts * .9 && b[1].pts < a[1].pts * .9 && b[1].pts > 0 && n[1].pts > b[1].pts);

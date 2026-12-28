@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 34; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 35; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -26,6 +26,7 @@ const I = {
   spy: { n: 'Tecnologia per lo spionaggio', q: 'r', c: [200, 1000, 200], f: 2, p: { lab: 3 } },
   computer: { n: 'Tecnologia informatica', q: 'r', c: [0, 400, 600], f: 2, p: { lab: 1 } },
   astro: { n: 'Astrofisica', q: 'r', c: [4000, 8000, 4000], f: 1.75, p: { lab: 3, spy: 4, impulse: 3 } },
+  network: { n: 'Rete di ricerca intergalattica', q: 'r', c: [240000, 400000, 160000], f: 2, p: { lab: 10, computer: 8, hyper: 8 } },
   weapon: { n: 'Tecnologia delle armi', q: 'r', c: [800, 200, 0], f: 2, p: { lab: 4 } },
   shield: { n: 'Tecnologia degli scudi', q: 'r', c: [200, 600, 0], f: 2, p: { lab: 6, energy: 3 } },
   armour: { n: 'Tecnologia delle corazze', q: 'r', c: [1000, 0, 0], f: 2, p: { lab: 2 } },
@@ -113,9 +114,11 @@ function production(s, full) { // all'ora
 const capacity = n => 5000 * Math.floor(2.5 * Math.exp(20 * (n || 0) / 33));
 const caps = s => STORES.map(x => capacity(s.p.l[x]));
 
+// Rete di ricerca: a ogni livello si aggiunge il laboratorio migliore di un altro pianeta, se da solo potrebbe fare quella ricerca. s.labs = laboratori degli altri pianeti.
+const linked = (s, min) => !s.tech.network || !s.labs ? 0 : s.labs.filter(x => x >= min && x > 0).sort((a, b) => b - a).slice(0, s.tech.network).reduce((a, b) => a + b, 0);
 function duration(s, id, n) { // ore
   const i = I[id], c = cost(id, n), mc = c[0] + c[1], l = s.p.l;
-  if (i.q === 'r') return mc / (1000 * (1 + (l.lab || 0)) * s.rspeed) * (s.cls === 'explorer' ? 0.75 : 1);
+  if (i.q === 'r') return mc / (1000 * (1 + (l.lab || 0) + linked(s, i.p?.lab || 0)) * s.rspeed) * (s.cls === 'explorer' ? 0.75 : 1);
   const nan = 2 ** (l.nanite || 0) * s.speed;
   if (i.q === 's') return mc / (2500 * (1 + (l.shipyard || 0)) * nan);
   return mc / (2500 * (id === 'nanite' ? 1 : Math.max(4 - (n - 1) / 2, 1)) * (1 + (l.robot || 0)) * nan);
@@ -259,7 +262,7 @@ function currentGoal(s) {
     const at = phasesFor(s).findIndex(f => missing(s, f.t).length);
     if (missing(s, t).length) return { n: 'Difesa urgente', why: 'Ti hanno spiato o attaccato da poco: prima si rende il pianeta poco conveniente, poi si torna a crescere.', urgent: true, t, ...(s.p.main && at >= 0 ? { k: at } : {}) };
   }
-  if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); const d = !f && shield(s); if (f || d) return { ...(f || d) }; }
+  if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); if (s.link > lvl(s, 'lab') && f !== COLONY[0]) return { n: 'Laboratorio per la Rete', why: 'La Rete di ricerca intergalattica somma i laboratori dei pianeti: tutte le ricerche durano meno.', h: 48 * s.speed, t: { lab: s.link } }; const d = !f && shield(s); if (f || d) return { ...(f || d) }; }
   if (!s.p.main || s.goal === 'eco') return { n: s.p.main ? 'Crescita economica' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} };
   if (s.goal !== 'guided') return { n: s.goal.id === 'planets' ? `${s.goal.n} pianeti` : `${I[s.goal.id].n} ${s.goal.n}`, why: 'Obiettivo scelto da te.', t: { [s.goal.id]: s.goal.n } };
   const list = phasesFor(s), k = list.findIndex(f => missing(s, f.t).length), guard = (k < 0 || k > 3) && (shield(s) || ((k < 0 || k > 4) && growFleet(s))), eye = (k < 0 || k > 1) && scoutTech(s); // dopo la prima colonia: prima ogni ora di produzione serve a crescere
@@ -269,11 +272,44 @@ function currentGoal(s) {
 }
 
 const days = h => h < 48 ? `${Math.max(1, Math.round(h))} ore` : `${Math.round(h / 24)} giorni`;
+// Conviene accorciare i tempi? Confronta le ore per i prossimi lavori così come sei e con Robot, Naniti, Laboratorio o Cantiere in più, compresi il loro costo, la loro costruzione e i requisiti.
+// Un lavoro dura quanto la sua coda o quanto serve a raccogliere le risorse: se a frenare sono le risorse, andare più veloce non serve e non si spende.
+const AHEAD = 8; // lavori guardati in avanti
+const WORTH = 6; // ore risparmiate chieste per ogni ora investita. Coppia scelta tra 40 in simulazione: con valori più bassi si spende troppo in velocità, più alti e i naniti arrivano tardi
+const NET = 3; // ricerche guardate in avanti per la Rete: a 180 giorni rende l'11% in più a velocità 8, con 6 o 8 arriva troppo presto e si perde
+function quicker(s, st) {
+  const prod = msu(production(s)), skip = s.skip, q = I[st.id].q;
+  const hours = (x, jobs) => jobs.reduce((a, [id, n]) => a + Math.max(duration(x, id, n), msu(cost(id, n)) / prod), 0);
+  const next = q === 'r' ? Array.from({ length: AHEAD }, (_, k) => [st.id, st.n + (k >> 2)]) : q === 's' ? Array.from({ length: AHEAD }, () => [st.id, Math.max(1, Math.min(st.n, 4 * prod / msu(cost(st.id, 1))))]) : Array.from({ length: AHEAD }, (_, k) => [MINES[k % 3], lvl(s, MINES[k % 3]) + 1 + (k / 3 | 0)]);
+  const base = hours(s, next); let best = null;
+  for (const id of q === 'r' ? ['lab', 'network'] : q === 's' ? ['shipyard', 'nanite'] : ['robot', 'nanite']) {
+    if (id === 'network' && !(s.p.main && s.labs?.filter(Boolean).length > lvl(s, 'network'))) continue;
+    const chain = missing(s, { [id]: lvl(s, id) + 1 }); let x = s, b = 0, r = 0; if (!s.p.main && chain.some(y => I[y.id].q === 'r')) continue; // le ricerche le decide il pianeta principale
+    for (const y of chain) { const h = Math.max(duration(x, y.id, y.n), msu(cost(y.id, y.n)) / prod); if (I[y.id].q === 'r') r += h; else b += h; x = withLevel(x, y.id, y.n); }
+    const few = id === 'network' ? next.slice(0, NET) : next, cut = id === 'network' ? hours(s, next.slice(NET)) : 0; // la Rete costa molto: deve rendere presto
+    const all = WORTH * Math.max(b, r) + hours(x, few) + cut, first = chain.find(y => !(skip && (skip.has(I[y.id].q) || skip.has(y.id))) && !missing(s, I[y.id].p || {}).length);
+    if (first && all < (best ? best.all : base)) best = { all, first, id };
+  }
+  return best && { id: best.first.id, n: best.first.n, why: best.id === 'network' ? 'Unisce i laboratori dei tuoi pianeti: ogni ricerca dura meno' : best.id === 'lab' ? 'Accorcia tutte le ricerche successive' : best.id === 'shipyard' ? 'Accorcia navi e difese successive' : best.first.id === best.id ? 'Accorcia tutte le costruzioni successive' : `Serve per ${I[best.id].n}: accorcia tutte le costruzioni` };
+}
+// Fin dove portare il laboratorio di una colonia: conta solo in Rete, quindi il conto comprende anche i livelli di Rete che mancano. s = pianeta principale, c = colonia con c.at = suo posto in s.labs. 0 = non conviene.
+function linkLab(s, c) {
+  const prod = msu(production(s)), own = msu(production(c)), now = lvl(c, 'lab'), jobs = Array.from({ length: NET }, (_, k) => k % 2 ? ['plasma', lvl(s, 'plasma') + 1 + (k >> 1)] : ['astro', lvl(s, 'astro') + 1 + (k >> 1)]);
+  if (!(prod > 0 && own > 0)) return 0;
+  const hours = x => jobs.reduce((a, [id, n]) => a + Math.max(duration(x, id, n), msu(cost(id, n)) / prod), 0), base = hours(s); let spent = 0, best = 0, least = base, x = c;
+  for (let n = now + 1; n <= 12; n++) {
+    spent += Math.max(duration(x, 'lab', n), msu(cost('lab', n)) / own); x = withLevel(x, 'lab', n);
+    const labs = s.labs.map((v, i) => i === c.at ? n : v), rank = labs.filter((v, i) => v > n || (v === n && i < c.at)).length + 1; let h = s, net = 0;
+    for (const y of missing(s, { network: rank })) { net += Math.max(I[y.id].q === 'r' ? duration(h, y.id, y.n) : 0, msu(cost(y.id, y.n)) / prod); h = withLevel(h, y.id, y.n); }
+    const all = WORTH * (spent + net) + hours({ ...h, labs }); if (all < least) { least = all; best = n; }
+  }
+  return best;
+}
 function nextStep(s) {
   const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s);
   let miss = missing(s, goal.t);
   // code occupate: intanto si fa ciò che si può avviare adesso
-  if (skip) { const wait = miss.some(x => x.id === 'astro'); miss = miss.filter(x => x.id === 'colonize' ? !wait : !skip.has(I[x.id].q) && !skip.has(x.id) && !missing(s, I[x.id].p || {}).length); }
+  if (skip) { const wait = miss.some(x => x.id === 'astro'); miss = miss.filter(x => x.id === 'colonize' ? !wait && !skip.has('colonize') : !skip.has(I[x.id].q) && !skip.has(x.id) && !missing(s, I[x.id].p || {}).length); }
   let st;
   // Una miniera accorcia l'obiettivo solo se si ripaga prima del tempo che manca per finirlo.
   const left = miss.reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / msu(prod);
@@ -283,17 +319,9 @@ function nextStep(s) {
   else {
     st = { id: mine.id, n: mine.n, why: mine.why ? `${mine.why} si ripaga in ${days(mine.payback)}` : `Si ripaga in ${days(mine.payback)}` };
     if (st.id === 'colonize') return st;
-    const mc = msu(cost(mine.id, mine.n));
-    for (const [id, max, k] of [['robot', 10, 0.5], ['nanite', 6, 1]]) {
-      const n = lvl(s, id) + 1;
-      if (n <= max && !missing(s, I[id].p || {}).length && msu(cost(id, n)) < mc * k) st = { id, n, why: 'Accorcia tutte le costruzioni successive' };
-    }
   }
   if (st.id === 'colonize') return st;
-  if (I[st.id].q === 'r' && !skip?.has('lab') && lvl(s, 'lab') < 16) { // un laboratorio basso allunga ogni ricerca successiva
-    const n = lvl(s, 'lab') + 1;
-    if (duration(s, st.id, st.n) > 6 && msu(cost('lab', n)) < msu(cost(st.id, st.n)) * .3) st = { id: 'lab', n, why: 'Accorcia tutte le ricerche successive' };
-  }
+  if (!goal.urgent) st = quicker(s, st) || st;
 
   const after = [...MINES, 'crawler'].includes(st.id) ? energy(withLevel(s, st.id, st.id === 'crawler' ? lvl(s, 'crawler') + st.n : st.n)) : energy(s);
   if (after.made < after.used && st.id !== 'solar') {
@@ -780,4 +808,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

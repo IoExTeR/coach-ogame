@@ -63,8 +63,15 @@ function warnNext(now) { // il prossimo messaggio da mandare: uno per attacco, e
   return null;
 }
 let spyAim = 0;
+// Laboratori delle colonie che conviene alzare per la Rete di ricerca. Uno alla volta: il primo che rende.
+let links = {};
+function tuneLabs() {
+  links = {}; const h = home(); if (st.planets.length < 2 || !st.planets[h]?.seen?.metal) return; const s = sim(h);
+  const cs = st.planets.map((_, i) => i).filter(i => i !== h && st.planets[i].seen?.metal).sort((a, b) => (st.planets[b].l.lab || 0) - (st.planets[a].l.lab || 0) || mine(b) - mine(a));
+  for (const i of cs) { const n = linkLab(s, { ...sim(i), at: others(h).findIndex(p => p.pid === st.planets[i].pid) }); if (n > (st.planets[i].l.lab || 0)) { links[st.planets[i].pid] = n; return; } }
+}
 function tune(force) {
-  if (!st.scan || !st.planets.length || (!force && Date.now() - tuned < 600000)) return; tuned = Date.now();
+  if (!st.scan || !st.planets.length || (!force && Date.now() - tuned < 600000)) return; tuned = Date.now(); tuneLabs();
   const u = st.server || {}, fi = mainFleet(), s = seat(fi), idle = (st.pilot?.pvp?.m && canRaid()) || 0;
   guards = {}; need = null; let near = 0; const force4 = at => { const k = profile(at), units = freshShips(k); return units ? { units, m: techOf(at) } : {}; };
   st.planets.forEach((p, i) => {
@@ -85,7 +92,7 @@ function tune(force) {
   }
   need = fleetNeed(s, { raids, exp: ex, each: expedition(s, u).find, debris, war });
 }
-const sim = (i, extra) => ({ guard: guards[st.planets[i].pid], need: need && i === home() ? need : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
+const sim = (i, extra) => ({ link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? need : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
 function accrue(i) { // aggiorna le risorse stimate con la produzione
   const p = st.planets[i], now = Date.now(), h = Math.max(0, now - p.at) / H, pr = production(sim(i)), cap = STORES.map(x => capacity(p.l[x]));
   p.res = p.res.map((x, k) => Math.max(0, x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * h))); p.at = now;
@@ -147,7 +154,8 @@ function attackAlarm() {
 // Code occupate di un pianeta, in ore. La ricerca è una sola per tutto l'impero.
 function busyOn(i) {
   const busy = {}, now = Date.now();
-  for (const j of st.jobs) if (j.end > now && (j.q === 'r' || j.pi === i)) { busy[j.q] = (j.end - now) / H; if (j.id === 'lab') busy.lab = 1; if (['shipyard', 'nanite'].includes(j.id)) busy.site = 1; }
+  for (const j of st.jobs) if (j.end > now && j.id === 'lab') busy.lab = 1; // un laboratorio in ampliamento ferma le ricerche di tutto l'impero
+  for (const j of st.jobs) if (j.end > now && (j.q === 'r' || j.pi === i)) { busy[j.q] = (j.end - now) / H; if (['shipyard', 'nanite'].includes(j.id)) busy.site = 1; }
   return busy;
 }
 
@@ -296,8 +304,11 @@ function spendDown(i, e, may) {
   if (!may({ id: 'rocket' })) return null;
   return defence(s).list.filter(x => !I[x.id].max).map(x => lot(x.id, x.n * 3 - x.have)).filter(Boolean).sort((a, b) => msu(b.cost) - msu(a.cost))[0] || null; // fino a tre volte la misura normale
 }
+// Ricerca libera e laboratorio di una colonia pronto da pagare: prima quello, perché con una ricerca in corso il gioco non lo lascia ampliare.
+const labDue = i => i === home() && st.planets.some((p, k) => links[p.pid] && !unread(k).length && !held(`${p.pid}.lab`) && startable(sim(k), planFor(k, 20).filter(auto), busyOn(k)).b?.id === 'lab');
 function pilotPick(i) {
   const e = exposed(i), may = x => auto(x) || (!!e && banded(part(x.id))), busy = busyOn(i), free = x => x && !held(`${st.planets[i].pid}.${x.id}`), P = planFor(i, 20).filter(may), go = startable(sim(i), P, busy);
+  if (go.r && labDue(i)) delete go.r;
   // la fascia sta per finire: per ogni coda il lavoro del piano che copre meglio le ore di fermo
   for (const q of ['b', 'r']) if (go[q] && banded(q) && does(q) && minutesTo(st.pilot[q].z) < 45) { const x = away(sim(i), planFor(i, 40).filter(auto), minutesTo(st.pilot[q].a) / 60, busy)[q]; if (x?.id) go[q] = x; }
   const x = ['b', 'r', 's'].map(q => go[q]).find(free) || (e && spendDown(i, e, may)) || null;
@@ -678,7 +689,7 @@ function prep(text, i, at, type, mission, ships, tip, load) {
 }
 // Pulsante che apre un'altra pagina del gioco, con la voce giusta evidenziata e la quantità già scritta.
 const COMP = { Risorse: 1, Strutture: 2, Ricerca: 3, Cantiere: 4, Difesa: 5 };
-const TID = { ...GID, metal: 1, crystal: 2, deut: 3, solar: 4, fusion: 12, robot: 14, nanite: 15, shipyard: 21, mStore: 22, cStore: 23, dStore: 24, lab: 31, lunarBase: 41, phalanx: 42, jumpGate: 43, spy: 106, computer: 108, weapon: 109, shield: 110, armour: 111, energy: 113, hyper: 114, combustion: 115, impulse: 117, hyperDrive: 118, laser: 120, ion: 121, plasma: 122, astro: 124, sat: 212, crawler: 217, rocket: 401, lightLaser: 402, heavyLaser: 403, gauss: 404, ionCannon: 405, plasmaCannon: 406, smallDome: 407, largeDome: 408 };
+const TID = { ...GID, metal: 1, crystal: 2, deut: 3, solar: 4, fusion: 12, robot: 14, nanite: 15, shipyard: 21, mStore: 22, cStore: 23, dStore: 24, lab: 31, lunarBase: 41, phalanx: 42, jumpGate: 43, spy: 106, computer: 108, weapon: 109, shield: 110, armour: 111, energy: 113, hyper: 114, combustion: 115, impulse: 117, hyperDrive: 118, laser: 120, ion: 121, plasma: 122, network: 123, astro: 124, sat: 212, crawler: 217, rocket: 401, lightLaser: 402, heavyLaser: 403, gauss: 404, ionCannon: 405, plasmaCannon: 406, smallDome: 407, largeDome: 408 };
 function visit(text, pid, page, tech = 0, n = 0, tip = '', at = '') {
   if (!st.auto || !pid || (native && !native.go)) return '';
   const [g, sy] = String(at).split(':').map(Number);
@@ -751,7 +762,7 @@ function knownCard() {
 }
 function awayCard() {
   const h = st.away === 'night' || !st.away ? sleepHours() : +st.away, s = sim(pi), busy = {};
-  for (const j of st.jobs) if (j.q === 'r' || j.pi === pi) { const t = Math.max(0, j.end - Date.now()) / H; busy[j.q] = Math.max(busy[j.q] || 0, t); if (j.id === 'lab') busy.lab = t; }
+  for (const j of st.jobs) if (j.q === 'r' || j.pi === pi || j.id === 'lab') { const t = Math.max(0, j.end - Date.now()) / H; if (j.q === 'r' || j.pi === pi) busy[j.q] = Math.max(busy[j.q] || 0, t); if (j.id === 'lab') busy.lab = Math.max(busy.lab || 0, t); }
   const a = away(s, planFor(pi, 40), h, busy), n = night(pi), left = a.left.reduce((x, y) => x + y, 0), risk = a.grow.reduce((x, y) => x + y, 0), many = total(n.ships);
   const row = (q, t) => { const x = a[q]; return `<div class="row"><div><span class="mut">${t}</span><br>${x.busy ? `Occupata ancora per ${dur(x.busy)}${x.busy >= h ? ': a posto' : '. Quando finisce ti avviso'}` : x.id ? `<b>${label(x)}</b><div class="mut">Dura ${dur(x.dur)}${x.dur >= h ? ': copre tutta l\'assenza' : ''}. ${costText(x.cost)}</div>` : x.wait ? `Niente di avviabile ora. Prossima: ${label(x.wait)}` : 'Niente in programma'}</div></div>`; };
   const pr = production(s), full = STORES.map((x, i) => [x, pr[i] > 0 ? Math.max(0, capacity(s.p.l[x]) - a.left[i]) / pr[i] : Infinity]).filter(x => x[1] < h);
