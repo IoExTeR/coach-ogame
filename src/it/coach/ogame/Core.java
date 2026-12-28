@@ -61,6 +61,7 @@ class Core {
         }
         private boolean enabled(String key) { String on = Settings.Secure.getString(app.getContentResolver(), key); return on != null && on.contains(app.getPackageName() + "/"); }
         @JavascriptInterface public boolean canListen() { return enabled("enabled_notification_listeners"); }
+        @JavascriptInterface public void update() { view.post(() -> Updater.check(app, true, Core.this::load)); }
         @JavascriptInterface public boolean lite() {
             return app.getPackageManager().resolveService(new Intent(app, Watcher.class), 0) == null;
         }

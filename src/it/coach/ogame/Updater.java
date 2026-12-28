@@ -16,7 +16,7 @@ import org.json.*;
 /** Scarica le nuove versioni di pagine e strategia. Accetta solo pacchetti firmati con la stessa chiave dell'app. */
 class Updater {
     static final String URL = "https://raw.githubusercontent.com/IoExTeR/coach-ogame/main/bundle.json";
-    static final int BUILT_IN = 7, NATIVE = 3; // versione inclusa nell'APK e versione della parte Android
+    static final int BUILT_IN = 8, NATIVE = 3; // versione inclusa nell'APK e versione della parte Android
     private static final List<String> FILES = Arrays.asList("index.html", "engine.js", "app.js", "read.js");
     private static long last;
 
@@ -34,12 +34,21 @@ class Updater {
         return d;
     }
 
-    static void check(Context c, Runnable done) {
-        if (last != 0 && SystemClock.elapsedRealtime() - last < 3600000) return;
+    /** say = richiesta dall'utente: controlla sempre e dice com'è andata. */
+    static void check(Context c, boolean say, Runnable done) {
+        if (!say && last != 0 && SystemClock.elapsedRealtime() - last < 300000) return;
         last = SystemClock.elapsedRealtime();
         new Thread(() -> {
-            try { if (install(c, download())) new Handler(Looper.getMainLooper()).post(done); }
-            catch (IOException | JSONException | GeneralSecurityException | PackageManager.NameNotFoundException | IllegalArgumentException e) { Log.w("Coach", "nessun aggiornamento", e); }
+            Handler main = new Handler(Looper.getMainLooper());
+            String msg;
+            try {
+                boolean fresh = install(c, download());
+                if (fresh) main.post(done);
+                msg = fresh ? "Coach aggiornato" : "Nessuna novità: hai già l'ultima versione";
+            }
+            catch (IOException | JSONException | GeneralSecurityException | PackageManager.NameNotFoundException | IllegalArgumentException e) { Log.w("Coach", "nessun aggiornamento", e); msg = "Aggiornamento non riuscito: controlla internet e riprova"; }
+            String m = msg;
+            if (say) main.post(() -> android.widget.Toast.makeText(c, m, android.widget.Toast.LENGTH_LONG).show());
         }).start();
     }
 

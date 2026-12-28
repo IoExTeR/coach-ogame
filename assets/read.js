@@ -63,9 +63,13 @@
   // Le pubblicità sono colonne strette e alte, caricate anche in ritardo: le riconosco dalla forma, ovunque siano.
   function ads() {
     if (!document.getElementById('coachCss')?.textContent) return;
-    for (const e of document.querySelectorAll('#pageContent img, #pageContent iframe, #pageContent a, #pageContent div[style*="background"]')) {
-      const w = e.offsetWidth, h = e.offsetHeight;
-      if (h >= 380 && w >= 90 && w <= 320 && !e.querySelector('#planetList, .technology')) (e.closest('a') || e).classList.add('coachAd');
+    const keep = '#planetList, #links, #resources, #inhalt, .technology, table, form', root = ['right', 'left', 'middle', 'pageContent', 'top'];
+    for (const x of document.querySelectorAll('#pageContent *')) {
+      const w = x.offsetWidth, h = x.offsetHeight;
+      if (h < 380 || w < 90 || w > 320 || x.matches(keep) || x.querySelector(keep) || x.closest('#inhalt, #planetList, #links, .ui-dialog')) continue;
+      let e = x; // nascondo anche i contenitori che servono solo alla pubblicità, altrimenti resta il vuoto
+      while (e.parentElement && !root.includes(e.parentElement.id) && e.parentElement.children.length === 1) e = e.parentElement;
+      e.classList.add('coachAd');
     }
   }
 

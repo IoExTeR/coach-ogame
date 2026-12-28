@@ -190,7 +190,7 @@ const V = {
     <section class="card"><div ${st.auto ? 'hidden' : ''}><label>Velocità economia${sel('speed', sp)}</label><label>Velocità ricerca${sel('rspeed', [...sp, [12, 'x12'], [14, 'x14'], [16, 'x16'], [18, 'x18'], [20, 'x20']])}</label><label>Classe${sel('cls', [['none', 'Nessuna'], ['collector', 'Collezionista'], ['general', 'Generale'], ['explorer', 'Esploratore']])}</label></div>
     <label>Promemoria flotta ogni sera<input type="time" data-ch="set" data-k="sleep" value="${st.sleep}"></label><label>Promemoria cose gratis<input type="time" data-ch="set" data-k="daily" value="${st.daily ?? ''}"></label></section>
     <h2>Pianeti</h2><section class="card">${st.planets.map((p, i) => `<div class="row"><div>${esc(p.name)}<div class="mut">${esc(p.coord || '')} Massima ${p.temp} °C${i === home() ? ', principale' : ''}</div></div>${st.auto ? '' : `<button data-do="editp" data-i="${i}">Modifica</button>`}</div>`).join('')}${st.auto ? '' : '<button data-do="addp">Aggiungi pianeta</button>'}</section>
-    <p class="mut">Versione ${VERSION}. App non ufficiale. Legge le pagine di OGame che apri tu, non preme nulla e non invia dati ad altri. Le forme di vita non sono comprese nel piano.</p>`;
+    ${native?.update ? '<button data-do="update">Cerca aggiornamenti</button>' : ''}<p class="mut">Versione ${VERSION}. App non ufficiale. Legge le pagine di OGame che apri tu, non preme nulla e non invia dati ad altri. Le forme di vita non sono comprese nel piano.</p>`;
   },
 };
 function draw() {
@@ -214,6 +214,7 @@ function planetForm(i) {
 }
 const DO = {
   tab(d) { tab = d.t; draw(); scrollTo(0, 0); },
+  update() { native.update(); },
   see() { native.askSee(); },
   listen() { native.askListen(); },
   diag() { native.share(JSON.stringify({ ...st, planets: st.planets.map(p => ({ ...p, name: '', coord: '' })) })); },

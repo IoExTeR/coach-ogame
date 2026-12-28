@@ -118,7 +118,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); openFrom(i); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); game.saveState(b); }
-    @Override protected void onResume() { super.onResume(); resumed = true; for (WebView w : windows) w.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), core::load); }
+    @Override protected void onResume() { super.onResume(); resumed = true; for (WebView w : windows) w.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), false, core::load); }
     @Override protected void onPause() { resumed = false; main.removeCallbacks(poll); for (WebView w : windows) w.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
     @Override protected void onDestroy() { core.onBar.remove(bar); if (coach.getParent() == top) top.removeView(coach); core.detach(this); top.removeAllViews(); for (WebView w : windows) w.destroy(); super.onDestroy(); }
     @Override public void onBackPressed() {
