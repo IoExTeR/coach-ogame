@@ -51,6 +51,8 @@ public class Pilot extends Service {
         try { return new JSONObject().put("running", running).put("next", Alarms.prefs(c).getLong("pilotNext", 0)).put("battery", p.isIgnoringBatteryOptimizations(c.getPackageName())).toString(); }
         catch (JSONException e) { throw new IllegalStateException(e); }
     }
+    /** Acceso e non bloccato fuori dal gioco. */
+    static boolean live(SharedPreferences p) { return p.getBoolean("pilot", false) && !p.getBoolean("lost", false); }
     static boolean on(Context c) { return Alarms.prefs(c).getBoolean("pilot", false); }
 
     /** Il giro automatico aspetta se stai toccando lo schermo nell'app: non deve cambiare le cose mentre giochi. */
@@ -126,7 +128,7 @@ public class Pilot extends Service {
             if (over) return; first = false; acted = false;
             try {
                 JSONObject s = new JSONObject((String) new JSONTokener(r).nextValue());
-                if (s.has("end")) { sharpAt = s.optLong("at"); end("", s.getInt("end") > 0 ? s.getInt("end") + 2 : -1); return; }
+                if (s.has("end")) { Alarms.prefs(this).edit().putLong("pilotDone", System.currentTimeMillis()).apply(); sharpAt = s.optLong("at"); end("", s.getInt("end") > 0 ? s.getInt("end") + 2 : -1); return; }
                 if (s.has("go")) {
                     String c = s.getString("go"); if (!c.matches("overview|supplies|facilities|research|shipyard|defenses|messages|galaxy|movement")) throw new JSONException("pagina");
                     open(s.has("g") ? c + "&galaxy=" + s.getInt("g") + "&system=" + s.getInt("s") : c, s.getLong("cp")); return;

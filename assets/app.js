@@ -113,25 +113,29 @@ function planFor(i, count) {
 }
 function save() {
   if (!native) { localStorage.coach = JSON.stringify(st); return; }
+  st.calm = calm();
   native.save(JSON.stringify(st));
-  const now = Date.now(), a = [], next = [];
+  const now = Date.now(), a = [], next = [], on = autoOn();
+  // quello che fa l'autopilota non diventa mai un promemoria: qui restano solo le attività lasciate su Manuale, e senza suono finché l'automazione è accesa
   // suona solo quando la mossa successiva si può avviare davvero: coda libera e risorse sufficienti, con un minuto di margine sulla stima
   st.planets.forEach((p, i) => {
     if (st.auto && !p.seen?.metal) return;
-    const n = fresh(planFor(i, 8), i)[0], at = now + n.start * H + 60000;
-    if (n.start > 1 / 720 && Number.isFinite(at)) { next.push({ i, at }); a.push({ at, quiet: auto(n), title: `Puoi avviare: ${label(n)}`, text: `${p.name}. Hai tutto quello che serve.` }); }
+    const n = fresh(planFor(i, 8), i).find(x => !handled(part(x.id), now + x.start * H)); if (!n) return; const at = now + n.start * H + 60000;
+    if (n.start > 1 / 720 && Number.isFinite(at)) { next.push({ i, at }); a.push({ at, quiet: on, title: `Puoi avviare: ${label(n)}`, text: `${p.name}. Hai tutto quello che serve.` }); }
   });
   // fine di un lavoro quando non puoi ancora proseguire: solo notifica, senza suono
-  for (const j of st.jobs) if (j.end > now && !next.some(x => x.i === j.pi && Math.abs(x.at - j.end) < 120000)) a.push({ at: j.end, quiet: true, title: `${label(j)}: finito`, text: `${st.planets[j.pi].name}. Ti avviso quando puoi avviare la prossima mossa.` });
+  for (const j of st.jobs) if (j.end > now && !handled(part(j.id), j.end) && !next.some(x => x.i === j.pi && Math.abs(x.at - j.end) < 120000)) a.push({ at: j.end, quiet: true, title: `${label(j)}: finito`, text: `${st.planets[j.pi].name}. Ti avviso quando puoi avviare la prossima mossa.` });
   for (const t of (st.events || []).filter(x => x.at > now)) {
-    if (t.foe && HOSTILE[t.m] && t.m !== 6 && t.at - 600000 > now) a.push({ at: t.at - 600000, ring: 2, title: 'Attacco tra 10 minuti', text: `Su ${t.to}. Apri il coach: ti dico cosa salvare.` });
-    if (!t.foe && (t.back || t.m === 4)) a.push({ at: t.at, title: 'Flotta arrivata', text: `${t.back ? t.from : t.to}. Non lasciarla ferma: usala o falla ripartire.` });
+    if (t.foe && HOSTILE[t.m] && t.m !== 6 && t.at - 600000 > now) a.push({ at: t.at - 600000, ring: 2, calm: st.calm, title: 'Attacco tra 10 minuti', text: `Su ${t.to}. ${st.calm ? 'Ci pensa l\'autopilota.' : 'Apri il coach: ti dico cosa salvare.'}` });
+    if (!t.foe && (t.back || t.m === 4)) a.push({ at: t.at, quiet: on, title: 'Flotta arrivata', text: `${t.back ? t.from : t.to}.${on ? '' : ' Non lasciarla ferma: usala o falla ripartire.'}` });
   }
-  if (st.sleep) { const d = new Date(), [h, m] = st.sleep.split(':'); d.setHours(h, m, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); a.push({ at: +d, daily: true, ring: 1, title: 'Metti al sicuro la flotta', text: nightText() }); }
-  if (st.daily) { const d = new Date(), [h, m] = st.daily.split(':'); d.setHours(h, m, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); a.push({ at: +d, daily: true, title: 'Cose gratis di oggi', text: 'Direttive, spedizioni, premi e inattivi: apri il coach, Piano, Cose gratis di oggi.' }); }
+  if (st.sleep && !handled('save')) { const d = new Date(), [h, m] = st.sleep.split(':'); d.setHours(h, m, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); a.push({ at: +d, daily: true, ring: 1, quiet: on, title: 'Metti al sicuro la flotta', text: nightText() }); }
+  if (st.daily && !handled('rew')) { const d = new Date(), [h, m] = st.daily.split(':'); d.setHours(h, m, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); a.push({ at: +d, daily: true, quiet: on, title: 'Cose gratis di oggi', text: 'Direttive, spedizioni, premi e inattivi: apri il coach, Piano, Cose gratis di oggi.' }); }
   if (st.timer > now) a.push({ at: st.timer, ring: 2, always: true, title: 'Timer finito', text: st.auto && acts()[0] ? `Adesso: ${acts()[0].t}.` : 'Torna al gioco.' });
   if (st.test > now) a.push({ at: st.test, ring: 2, always: true, title: 'Prova sveglia', text: 'Se la senti anche con il telefono in silenzioso, è tutto a posto.' });
-  if (st.say > now - 1500 && st.pilotLog?.[0]) a.push({ at: st.say, quiet: true, title: `Autopilota: ${st.pilotLog[0].t}`, text: st.pilotLog.filter(x => now - x.at < H).slice(0, 6).map(x => `${clock(x.at).slice(0, 5)} ${x.t}`).join('\n') });
+  if (st.say > now - 1500 && st.pilotLog?.[0]) a.push({ at: st.say, nid: 907, quiet: true, title: `Autopilota: ${st.pilotLog[0].t}`, text: st.pilotLog.filter(x => now - x.at < H).slice(0, 6).map(x => `${clock(x.at).slice(0, 5)} ${x.t}`).join('\n') });
+  const post = (st.inbox || []).filter(x => x.at > now - 1500), who = [...new Set(post.map(x => x.who || 'Chat'))];
+  if (post.length && st.chat !== 'off') a.push({ at: Math.max(...post.map(x => x.at)), nid: 908, quiet: true, title: who.length > 1 ? `${post.length} messaggi da ${who.join(', ')}` : post[0].who ? `Messaggio da ${who[0]}` : 'Nuovi messaggi nel gioco', text: post.map(x => `${who.length > 1 && x.who ? `${x.who}: ` : ''}${x.t || 'Apri la chat del gioco per leggerli.'}`).join('\n') });
   native.alarms(JSON.stringify(rings(a)));
 }
 // Quali avvisi suonano come sveglia. Mentre dormi solo gli attacchi e il timer; almeno 10 minuti tra una sveglia e l'altra.
@@ -140,6 +144,7 @@ function rings(a) {
   const from = min(st.sleep, '23:00'), to = min(st.wake, '07:30'), asleep = t => from < to ? at(t) > from && at(t) < to : at(t) > from || at(t) < to; let last = 0;
   return a.sort((x, y) => x.at - y.at).map(x => {
     let ring = mode === 'off' && !x.always ? 0 : x.ring || (mode === 'all' || (mode === 'fleet' && x.title === 'Flotta arrivata') ? 1 : 0);
+    if (x.calm) ring = 0;
     if (ring === 1 && (asleep(x.at) || x.quiet || (!x.ring && x.at - last < 600000))) ring = 0;
     if (ring) last = x.at;
     return { ...x, ring };
@@ -195,6 +200,10 @@ function bandText(c) {
 }
 const RAID = { spy: 1, raid: 1, pvp: 1 }, canRaid = () => !!native?.pilotRaids; // spiate, attacchi e Galassia: dal pacchetto 3.10
 const does = (k, t) => { const c = st.pilot?.[k]; return !st.pilotPause && !!c && (!RAID[k] || canRaid()) && (c.m === 1 || (c.m === 2 && nowIn(c.a, c.z, t))); };
+// Se ne occupa l'autopilota, ora o alla ripresa dopo il riposo notturno
+const handled = (k, t) => autoOn() && !!st.pilot?.[k]?.m && (!!st.rest || does(k, t));
+// Protezione sempre accesa: un attacco lo gestisce l'autopilota, quindi basta una notifica muta. La guardia suona lo stesso se nessun giro è riuscito.
+const calm = () => autoOn() && st.pilot?.save?.m === 1 && !!st.guard && st.siren !== 'on';
 const auto = x => does(part(x.id)), autoOn = () => !st.pilotPause && Object.keys(JOBS).some(k => st.pilot?.[k]?.m && (!RAID[k] || canRaid()));
 // Inattivo secondo l'ultimo rapporto o, se manca, secondo i dati pubblici. Chi è in vacanza non conta.
 function idleAt(at) {
@@ -650,7 +659,7 @@ function fromGame(json) {
   const d = JSON.parse(json), now = Date.now();
   if (!d || !d.planets.length) return;
   if (tour && !d.page && pilotInfo()?.running) return; // durante un giro conta solo la pagina dell'autopilota: quella aperta sotto può essere vecchia
-  if (!st.auto || st.uni !== d.uni) st = { ...st, auto: true, uni: d.uni, uniName: d.uniName, tech: {}, seenTech: false, jobs: [], planets: [], server: null, scan: null, foes: [], hits: [], log: [], reports: [], events: [], known: {}, warned: {}, met: [] };
+  if (!st.auto || st.uni !== d.uni) st = { ...st, auto: true, uni: d.uni, uniName: d.uniName, tech: {}, seenTech: false, jobs: [], planets: [], server: null, scan: null, inbox: [], foes: [], hits: [], log: [], reports: [], events: [], known: {}, warned: {}, met: [] };
   if (d.server) st.server = d.server;
   st.speed = d.server?.speed || d.speed || st.speed;
   st.rspeed = st.speed * (d.server?.researchDurationDivisor || 1);
@@ -669,6 +678,7 @@ function fromGame(json) {
     f.gone = 1; const k = f.from && profile(f.from); if (k) k.r++; pilotNote(`Attacco a ${f.to}${k ? ` di ${k.n}` : ''} ritirato.`);
   }
   st.foes = (st.foes || []).filter(x => now - x.at < 72 * H);
+  const post = (d.chat || []).filter(x => !(st.inbox ||= []).some(y => y.id === x.id)); if (post.length) { st.inbox = [...post.map(x => ({ ...x, at: now + 3000 })), ...st.inbox].slice(0, 30); lastSig = ''; } // lastSig: salva subito, così parte la notifica
   if (d.fleets) moves = d.fleets;
   for (const o of d.outline || []) { const k = o.match(/^\[(\w+)\]/)?.[1]; if (k && st.sent?.[k] !== d.v) (st.pages ||= {})[k] = o; } // una per tipo, finché non è stata mandata per questa versione del gioco
   if (d.page) { seenPage = d; if (d.why?.startsWith('PROVA')) { if (st.check) st.check.fleet = d.why; } else if (/^PREMI \d+$/.test(d.why || '')) { if (tour) tour.won = +d.why.slice(6); } else if (/^RIPARA \d+$/.test(d.why || '')) { const y = st.planets.find(x => x.pid === tour?.fixed), sec = +d.why.slice(7); if (y) { if (sec) y.rep = now + sec * 1000 + 60000; else delete y.rep; } } else if (d.why && tour) pilotNote(`Motivo del rifiuto: ${d.why}.`); }
@@ -1156,9 +1166,10 @@ const V = {
     ${Object.keys(st.pages || {}).length ? `<section class="card"><b>Pagine raccolte: ${Object.keys(st.pages).length}</b><p class="mut">Servono per insegnare al coach le parti che non conosce. I tuoi nomi, le coordinate e i codici sono tolti.</p><button data-do="pages">Manda le pagine</button><button data-do="copy">Copia il testo</button></section>` : ''}
     ${Object.keys(JOBS).some(banded) ? `<section class="card"><label>Fuori dalle fasce orarie, se spiano o attaccano<select data-ch="burn"><option value="1">Usa le risorse che non riesce a portare via</option><option value="" ${st.burn === false ? 'selected' : ''}>Resta fermo</option></select></label><p class="mut">Segue il piano. Se non c'è niente da avviare fa difese, o cargo se mancano. Vale per le attività con una fascia oraria, non per quelle su Manuale.${does('save') ? '' : ' <b>Accendi anche Proteggi flotta e risorse</b>, altrimenti di notte controlla di rado.'}</p></section>` : ''}
     <section class="card"><label>Messaggio a chi ti attacca<select data-ch="msgtext">${Object.entries(SAY).map(([v, t]) => `<option value="${v}" ${String(st.msgText || 1) === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label></section>
-    <section class="card"><label>Notifiche di quello che fa<select data-ch="tell">${[['all', 'Ogni azione, appena la fa'], ['key', 'Solo voli, attacchi, richiami e problemi'], ['off', 'Nessuna']].map(([v, t]) => `<option value="${v}" ${(st.tell || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>Ritmo: tempo minimo tra un giro e l'altro (dopo una spiata, con gli attacchi accesi, torna prima)<select data-ch="pace">${[[5, '5 minuti: rende di più'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora: meno accessi al gioco']].map(([v, t]) => `<option value="${v}" ${(st.pace || 5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p>Obiettivo che segue: <b>${g}</b>.</p><button data-do="tab" data-t="setup">Cambia obiettivo e orari di sonno</button>
+    <section class="card"><label>Notifiche di quello che fa<select data-ch="tell">${[['all', 'Ogni azione, appena la fa'], ['key', 'Solo voli, attacchi, richiami e problemi'], ['off', 'Nessuna']].map(([v, t]) => `<option value="${v}" ${(st.tell || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>Se arriva un attacco<select data-ch="siren">${[['', 'Notifica silenziosa, ci pensa l\'autopilota'], ['on', 'Sveglia sempre']].map(([v, t]) => `<option value="${v}" ${(st.siren || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>Messaggi degli altri giocatori<select data-ch="chat">${[['on', 'Notifica silenziosa con anteprima'], ['off', 'Nessuna notifica']].map(([v, t]) => `<option value="${v}" ${(st.chat || 'on') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p class="mut">Con l'automazione accesa non arrivano sveglie né promemoria su cosa fare: restano, senza suono, solo per le attività su Manuale. La sveglia per un attacco suona se la protezione è su Manuale o a fascia oraria, o se l'autopilota non riesce a entrare.${native.hush ? '' : ' Per notifiche davvero mute serve il pacchetto <b>3.12</b>.'}</p><label>Ritmo: tempo minimo tra un giro e l'altro (dopo una spiata, con gli attacchi accesi, torna prima)<select data-ch="pace">${[[5, '5 minuti: rende di più'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora: meno accessi al gioco']].map(([v, t]) => `<option value="${v}" ${(st.pace || 5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p>Obiettivo che segue: <b>${g}</b>.</p><button data-do="tab" data-t="setup">Cambia obiettivo e orari di sonno</button>
     <p>${st.pilot?.save?.m ? st.guard ? `Controllo attacchi ogni ${st.guard} minuti: se ne arriva uno, la flotta parte da sola.` : '<b style="color:#ff9b9b">La guardia attacchi è spenta:</b> accendila nel Piano, altrimenti gli attacchi si scoprono solo ai giri dell\'autopilota.' : 'Con la protezione accesa parte anche la guardia attacchi.'}</p>
     <p class="mut">Restano a te la classe, la scelta delle ricerche delle forme di vita e l'alleanza. Il coach ti dice quando servono. Non usa mai Materia Oscura. OGame vieta l'automazione: puoi essere bannato.</p></section>
+    ${st.inbox?.length ? `<h2>Messaggi ricevuti</h2><section class="card">${st.inbox.slice(0, 10).map(x => `<div class="row"><div><b>${esc(x.who || 'Chat')}</b>${x.al ? ' (alleanza)' : ''}<br>${esc(x.t || 'Apri la chat del gioco per leggerlo.')}</div><div class="mut">${when(x.at)}</div></div>`).join('')}</section>` : ''}
     ${L.length ? `<h2>Cosa ha fatto</h2><section class="card">${L.slice(0, 15).map(x => `<div class="row"><div>${esc(x.t)}</div><div class="mut">${when(x.at)}</div></div>`).join('')}</section>` : ''}`;
   },
   plan() {
@@ -1346,6 +1357,8 @@ const CH = {
   msgtext(e) { st.msgText = +e.value; save(); },
   burn(e) { st.burn = !!e.value; save(); },
   tell(e) { st.tell = e.value; save(); },
+  siren(e) { st.siren = e.value; save(); },
+  chat(e) { st.chat = e.value; save(); },
   fast(e) { st.fast = !!e.value; if (autoOn()) native.pilot(1); save(); },
   prey(e) { st.prey = { ...st.prey, [e.dataset.k]: e.dataset.k === 'str' ? +e.value : e.value }; best = null; save(); },
   pace(e) { st.pace = +e.value; save(); },

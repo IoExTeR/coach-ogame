@@ -58,7 +58,7 @@ public class Alarms extends BroadcastReceiver {
                     if (a.optBoolean("done")) continue;
                     // dopo un riavvio gli avvisi scaduti suonano subito
                     if (a.getLong("at") <= System.currentTimeMillis() + 1000) {
-                        show(c, i, a);
+                        show(c, a.optInt("nid", i), a);
                         // 1: suona se non stai già usando l'app. 2: suona sempre. Mai per avvisi vecchi, per esempio dopo un riavvio
                         int r = a.optInt("ring"); boolean fresh = System.currentTimeMillis() - a.getLong("at") < 600000;
                         if (fresh && (r > 1 || (r == 1 && !MainActivity.visible))) Ring.start(c, a.getString("title"), a.getString("text"));
@@ -76,9 +76,10 @@ public class Alarms extends BroadcastReceiver {
 
     static void show(Context c, int id, JSONObject a) throws JSONException {
         NotificationManager m = c.getSystemService(NotificationManager.class);
-        m.createNotificationChannel(new NotificationChannel("coach", "Costruzioni e flotta", NotificationManager.IMPORTANCE_HIGH));
+        boolean mute = a.optBoolean("quiet") || a.optBoolean("calm");
+        m.createNotificationChannel(mute ? new NotificationChannel("quiet", "Cosa fa l'autopilota e messaggi", NotificationManager.IMPORTANCE_LOW) : new NotificationChannel("coach", "Costruzioni e flotta", NotificationManager.IMPORTANCE_HIGH));
         PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).putExtra("coach", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        m.notify(id, new Notification.Builder(c, "coach").setSmallIcon(R.drawable.icon).setContentTitle(a.getString("title"))
+        m.notify(id, new Notification.Builder(c, mute ? "quiet" : "coach").setSmallIcon(R.drawable.icon).setContentTitle(a.getString("title"))
                 .setContentText(a.getString("text")).setStyle(new Notification.BigTextStyle().bigText(a.getString("text"))).setContentIntent(open).setAutoCancel(true).build());
     }
 }

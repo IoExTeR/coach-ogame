@@ -244,8 +244,30 @@
       }).catch(() => {});
     }
   } catch (e) { /* memoria di sessione non disponibile: si usano i dati della pagina */ }
+  if (chat() && window.coachPilot && (window.coachChatWait = (window.coachChatWait || 0) + 1) < 7) return 'wait';
   scan();
   return JSON.stringify(out);
+
+  // Messaggi di altri giocatori non ancora letti: le stesse richieste della barra della chat, con updateUnread a 0 così per il gioco restano da leggere. true = sto aspettando la risposta.
+  function chat() {
+    if (window.coachChat) out.chat = window.coachChat;
+    if (window.coachChatAsked !== undefined) return window.coachChatAsked;
+    const num = e => Number(e?.dataset.newMessages) || 0, bar = document.querySelector('.chatIndicator'), count = bar || document.querySelector('.new_msg_count.totalChatMessages');
+    const total = num(bar) || Number(count?.textContent.replace(/\D/g, '')) || 0; window.coachChatAsked = false; if (!total) return false;
+    const ask = o => fetch(`${location.pathname}?page=ajaxChat`, { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: new URLSearchParams(o) }).then(x => x.json()), text = h => new DOMParser().parseFromString(String(h ?? ''), 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
+    const mine = meta('player-name'), got = []; window.coachChatAsked = true;
+    (async () => {
+      const d = new DOMParser().parseFromString((await ask({ action: 'showPlayerList' })).content || '', 'text/html'), seen = new Set();
+      for (const e of d.querySelectorAll('.new_msg_count')) {
+        const box = e.closest('[data-playerid], [data-associationid]'), n = num(e), id = Number(box?.dataset.playerid) || 0, al = id ? 0 : Number(box?.dataset.associationid) || 0;
+        if (!n || !(id || al) || seen.has(id || -al) || seen.size > 3) continue; seen.add(id || -al);
+        const h = await ask({ ...(id ? { playerId: id, mode: 2 } : { associationId: al, mode: 4 }), ajax: 1, updateUnread: 0 });
+        const list = (h.chatItemsByDateAsc || []).map(k => [k, h.chatItems?.[k]]).filter(x => x[1] && x[1].playerName !== mine).slice(-Math.min(n, 5));
+        for (const [k, m] of list) got.push({ id: `${id || 'a' + al}.${k}`, who: text(m.playerName || h.playerName).slice(0, 40), al: al ? 1 : 0, t: text(m.chatContent).slice(0, 300) });
+      }
+    })().catch(() => {}).then(() => { window.coachChat = got.length ? got : [{ id: 'n' + total, who: '', al: 0, t: '' }]; window.coachChatAsked = false; }); // elenco non leggibile: almeno si sa che c'è posta
+    return true;
+  }
 
   // Una volta per ogni pulsante premuto: se il giocatore corregge, non riscrivo sopra.
   function once(key) { try { if (sessionStorage.coachFill === String(key)) return false; sessionStorage.coachFill = key; return true; } catch (e) { return false; } }

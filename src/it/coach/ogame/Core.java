@@ -82,6 +82,8 @@ class Core {
         @JavascriptInterface public void pilotNow() { view.post(() -> Pilot.run(app, true)); }
         /** Guardia attacchi: minuti tra un controllo e l'altro, 0 per spegnerla. */
         @JavascriptInterface public void guard(int minutes) { Guard.start(app, minutes); }
+        /** Dal pacchetto 3.12 le notifiche dell'autopilota sono mute e un attacco gestito da lui non suona. */
+        @JavascriptInterface public boolean hush() { return true; }
         @JavascriptInterface public String guardState() { return p().getString("guardState", "null"); }
         @JavascriptInterface public boolean listens() { return app.getPackageManager().resolveService(new Intent(app, Listener.class), 0) != null; }
         @JavascriptInterface public boolean canSee() { return enabled("enabled_accessibility_services"); }

@@ -57,21 +57,28 @@ final class Guard {
         long now = System.currentTimeMillis();
         JSONObject rung = new JSONObject(p.getString("guardRung", "{}")), next = new JSONObject();
         if (all.isEmpty()) { Hostile h = new Hostile(); h.id = "?"; h.mission = 1; all.add(h); } // nemici segnalati ma lista non leggibile: nel dubbio suona
-        String alarm = null, spy = null, seen = "";
+        boolean calm = calm(p), late = false; String alarm = null, spy = null, seen = "";
         for (Hostile h : all) {
             // 1: appena scoperto. 2: seconda sveglia sotto i 10 minuti, se dalla prima ne sono passati almeno 3
             JSONObject was = rung.optJSONObject(h.id); int stage = was == null ? 0 : was.optInt("s"); long when = was == null ? 0 : was.optLong("t");
             boolean near = h.at > now && h.at - now < 10 * MIN, ring = stage == 0 || (stage == 1 && near && now - when > 3 * MIN && h.mission != 6);
             String where = (h.to.isEmpty() ? "" : " su " + h.to) + (h.clock.isEmpty() ? "" : " alle " + h.clock);
             if (h.mission == 6) { if (ring) spy = "Sonde in arrivo" + where + ". Spendi le risorse e fai partire la flotta."; }
-            else { seen = "Attacco" + where + "."; if (ring && alarm == null) alarm = "Attacco" + where + ". Apri il coach: ti prepara la fuga della flotta."; }
-            next.put(h.id, new JSONObject().put("s", ring ? (near ? 2 : 1) : stage).put("t", ring ? now : when));
+            else { seen = "Attacco" + where + "."; if (ring && stage == 1 && p.getLong("pilotDone", 0) < when) late = true; if (ring && (stage == 0 || !calm || late) && alarm == null) alarm = "Attacco" + where + ". Apri il coach: ti prepara la fuga della flotta."; }
+            next.put(h.id, new JSONObject().put("s", ring ? (near && !(calm && stage == 0) ? 2 : 1) : stage).put("t", ring ? now : when));
         }
         p.edit().putString("guardRung", next.toString()).apply();
         state(c, true, seen.isEmpty() ? "Ti stanno spiando." : seen);
         if (alarm != null) { if (Pilot.on(c)) Pilot.schedule(c, 0); // se il giocatore ha scelto la protezione automatica, la flotta parte subito
-            Alarms.show(c, 903, new JSONObject().put("title", "Sei sotto attacco").put("text", alarm)); Alarms.now(c, "Sei sotto attacco", alarm); }
-        else if (spy != null) Alarms.show(c, 904, new JSONObject().put("title", "Ti stanno spiando").put("text", spy));
+            boolean mute = calm && !late; // ci pensa l'autopilota: suona solo se dalla prima notifica nessun giro è riuscito
+            if (mute) alarm = alarm.replace("Apri il coach: ti prepara la fuga della flotta.", "Ci pensa l'autopilota.");
+            Alarms.show(c, 903, new JSONObject().put("title", "Sei sotto attacco").put("text", alarm).put("quiet", mute)); if (!mute) Alarms.now(c, "Sei sotto attacco", alarm); }
+        else if (spy != null) Alarms.show(c, 904, new JSONObject().put("title", "Ti stanno spiando").put("text", spy).put("quiet", calm));
+    }
+
+    /** Protezione automatica accesa: lo decide il coach e lo scrive nel suo stato. */
+    private static boolean calm(SharedPreferences p) {
+        try { return Pilot.live(p) && new JSONObject(p.getString("state", "{}")).optBoolean("calm"); } catch (JSONException e) { return false; } // nel dubbio suona
     }
 
     private static String get(String url, String agent) throws IOException {
