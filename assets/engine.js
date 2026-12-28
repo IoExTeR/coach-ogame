@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 9; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 10; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -44,6 +44,10 @@ const I = {
   bomber: { n: 'Bombardiere', q: 's', c: [50000, 25000, 15000], p: { shipyard: 8, impulse: 6, plasma: 5 } },
   destroyer: { n: 'Corazzata', q: 's', c: [60000, 50000, 15000], p: { shipyard: 9, hyperDrive: 6, hyper: 5 } },
 
+  pathfinder: { n: 'Pathfinder', q: 's', c: [8000, 15000, 8000], p: { shipyard: 5, hyperDrive: 2 } },
+  reaper: { n: 'Reaper', q: 's', c: [85000, 55000, 20000], p: { shipyard: 10, hyper: 6, hyperDrive: 7, shield: 6 } },
+  crawler: { n: 'Crawler', q: 's', c: [2000, 2000, 1000], p: { shipyard: 5, combustion: 4, armour: 4, laser: 4 } },
+
   rocket: { n: 'Lanciamissili', q: 's', d: 1, c: [2000, 0, 0], p: { shipyard: 1 } },
   lightLaser: { n: 'Laser leggero', q: 's', d: 1, c: [1500, 500, 0], p: { shipyard: 2, energy: 1, laser: 3 } },
   heavyLaser: { n: 'Laser pesante', q: 's', d: 1, c: [6000, 2000, 0], p: { shipyard: 4, energy: 3, laser: 6 } },
@@ -53,11 +57,12 @@ const I = {
   smallDome: { n: 'Cupola scudo piccola', q: 's', d: 1, max: 1, c: [10000, 10000, 0], p: { shipyard: 1, shield: 2 } },
   largeDome: { n: 'Cupola scudo potenziata', q: 's', d: 1, max: 1, c: [50000, 50000, 0], p: { shipyard: 6, shield: 6 } },
 };
+const FIXED = ['sat', 'crawler']; // unità del cantiere che non volano e si leggono in Risorse
 const MINES = ['metal', 'crystal', 'deut'], STORES = ['mStore', 'cStore', 'dStore'];
 
 const PHASES = [
   { n: 'Partenza', why: 'Miniere ed energia prima di tutto: ogni ora di produzione persa qui pesa dopo.', t: { metal: 6, crystal: 4, deut: 3, robot: 2 } },
-  { n: 'Primi cargo e sonde', why: 'Con cargo e sonde puoi raccogliere risorse dai giocatori inattivi: è la spinta più forte a inizio partita.', t: { smallCargo: 5, probe: 3 } },
+  { n: 'Primi cargo e sonde', why: 'Con cargo e sonde puoi raccogliere risorse dai giocatori inattivi: è la spinta più forte a inizio partita.', h: 48, t: { smallCargo: 5, probe: 3 } },
   { n: 'Difesa di base', why: 'Poche difese economiche bastano a scoraggiare chi cerca bersagli facili.', t: { rocket: 15, lightLaser: 10 } },
   { n: 'Prima colonia', why: 'Un secondo pianeta aumenta produzione e punti più di qualsiasi miniera avanzata.', t: { planets: 2 } },
   { n: 'Raccolta e spedizioni', why: 'Cargo pesanti per inattivi e spedizioni, riciclatrici per i detriti.', t: { spy: 6, computer: 4, largeCargo: 10, recycler: 3 } },
@@ -68,6 +73,8 @@ const PHASES = [
   { n: 'Livelli alti', why: 'Naniti per costruire in fretta, plasma e nuove colonie per crescere.', t: { nanite: 2, plasma: 9, planets: 8, destroyer: 10 } },
 ];
 
+const SLOW = 15; // più le miniere si ripagano lentamente, più spazio alla flotta
+const AFFORD = 12; // ore di produzione a velocità 1. Valore scelto confrontando 6, 12, 24, 48, 96 e 200 in simulazione
 const lvl = (s, id) => (I[id].q === 'r' ? s.tech[id] : s.p.l[id]) || 0;
 const msu = c => c[0] + c[1] * 1.5 + c[2] * 3; // cambio 3:2:1
 const curve = n => n * 1.1 ** n;
@@ -81,14 +88,16 @@ function cost(id, n) { // per navi e difese n = quantità, altrimenti livello da
 function energy(s) {
   const l = s.p.l, k = s.cls === 'collector' ? 1.1 : 1;
   const made = 20 * curve(l.solar || 0) + 30 * (l.fusion || 0) * (1.05 + 0.01 * (s.tech.energy || 0)) ** (l.fusion || 0) + (l.sat || 0) * satEnergy(s);
-  const used = Math.ceil(10 * curve(l.metal || 0)) + Math.ceil(10 * curve(l.crystal || 0)) + Math.ceil(20 * curve(l.deut || 0));
+  const used = Math.ceil(10 * curve(l.metal || 0)) + Math.ceil(10 * curve(l.crystal || 0)) + Math.ceil(20 * curve(l.deut || 0)) + 50 * crawlers(s);
   return { made: Math.floor(made * k), used };
 }
+const maxCrawlers = s => 8 * MINES.reduce((a, x) => a + (s.p.l[x] || 0), 0);
+const crawlers = s => Math.min(s.p.l.crawler || 0, maxCrawlers(s));
 const satEnergy = s => Math.max(1, Math.floor((s.p.temp + 140) / 6));
 function production(s, full) { // all'ora
   const l = s.p.l, e = energy(s), pl = s.tech.plasma || 0;
   const eff = full || !e.used ? 1 : Math.min(1, e.made / e.used);
-  const cl = s.cls === 'collector' ? 0.25 : 0;
+  const cl = (s.cls === 'collector' ? 0.25 : 0) + Math.min(0.5, crawlers(s) * (s.cls === 'collector' ? 0.0003 : 0.0002));
   const base = [30 * curve(l.metal || 0), 20 * curve(l.crystal || 0), 10 * curve(l.deut || 0) * (1.44 - 0.004 * s.p.temp)];
   const out = base.map((b, i) => b * eff * (1 + cl + pl * [0.01, 0.0066, 0.0033][i]));
   out[0] += 30; out[1] += 15; out[2] -= 10 * curve(l.fusion || 0);
@@ -145,10 +154,27 @@ function energyStep(s) {
 }
 function bestMine(s) {
   const now = msu(production(s, true)), e = energy(s), per = energyStep(s).per;
-  return MINES.map(id => {
+  const out = MINES.map(id => {
     const n = lvl(s, id) + 1, a = withLevel(s, id, n), short = Math.max(0, energy(a).used - e.used);
     return { id, n, payback: (msu(cost(id, n)) + short * per) / (msu(production(a, true)) - now) };
-  }).sort((a, b) => a.payback - b.payback)[0];
+  });
+  const free = maxCrawlers(s) - (s.p.l.crawler || 0);
+  if (free > 0 && !missing(s, I.crawler.p).length) {
+    const n = Math.min(20, free), gain = msu(production(withLevel(s, 'crawler', (s.p.l.crawler || 0) + n), true)) - now;
+    if (gain > 0) out.push({ id: 'crawler', n, payback: (msu(cost('crawler', n)) + n * 50 * per) / gain });
+  }
+  if (s.p.main) { // ricerche che rendono su tutto l'impero. Stimo le colonie simili al pianeta principale.
+    // il costo comprende i prerequisiti che mancano, e si parte dal primo di questi
+    const n = lvl(s, 'plasma') + 1, sum = m => m.reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0), chain = missing(s, { plasma: n });
+    out.push({ ...chain[0], payback: sum(chain) / (s.nPlanets * (msu(production(withLevel(s, 'plasma', n), true)) - now)), why: 'La Tecnologia dei plasma' });
+    if (s.nPlanets < 15) {
+      const grow = missing(s, { planets: s.nPlanets + 1 }); let c = sum(grow);
+      // una colonia nuova va portata due livelli sotto il pianeta principale per rendere circa il 70%
+      for (const id of [...MINES, 'solar']) for (let k = 1; k <= lvl(s, id) - 2; k++) c += msu(cost(id, k));
+      out.push({ ...grow[0], payback: c / (0.7 * now), why: 'Un altro pianeta' });
+    }
+  }
+  return out.sort((a, b) => a.payback - b.payback)[0];
 }
 
 function currentGoal(s) {
@@ -164,9 +190,12 @@ function nextStep(s) {
   let st;
   // Una miniera accorcia l'obiettivo solo se si ripaga prima del tempo che manca per finirlo.
   const left = miss.reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / msu(prod);
-  if (miss.length && (mine.payback >= left || miss[0].id === 'colonize')) st = { ...miss[0], why: `Serve per: ${goal.n}` };
+  // Percorso guidato: una tappa parte quando costa poche ore di produzione, altrimenti conviene prima ciò che rende (provato in simulazione: più punti a parità di giorni).
+  const now = s.goal === 'guided' && s.p.main ? left / (s.emp || 1 + 0.4 * (s.nPlanets - 1)) <= Math.max((goal.h || AFFORD) / s.speed, mine.payback / SLOW) : mine.payback >= left;
+  if (miss.length && (now || miss[0].id === 'colonize')) st = { ...miss[0], why: `Serve per: ${goal.n}` };
   else {
-    st = { id: mine.id, n: mine.n, why: `Si ripaga in ${days(mine.payback)}` };
+    st = { id: mine.id, n: mine.n, why: mine.why ? `${mine.why} si ripaga in ${days(mine.payback)}` : `Si ripaga in ${days(mine.payback)}` };
+    if (st.id === 'colonize') return st;
     const mc = msu(cost(mine.id, mine.n));
     for (const [id, max, k] of [['robot', 10, 0.5], ['nanite', 6, 1]]) {
       const n = lvl(s, id) + 1;
@@ -175,7 +204,7 @@ function nextStep(s) {
   }
   if (st.id === 'colonize') return st;
 
-  const after = MINES.includes(st.id) ? energy(withLevel(s, st.id, st.n)) : energy(s);
+  const after = [...MINES, 'crawler'].includes(st.id) ? energy(withLevel(s, st.id, st.id === 'crawler' ? lvl(s, 'crawler') + st.n : st.n)) : energy(s);
   if (after.made < after.used && st.id !== 'solar') {
     const e = energyStep(s);
     st = { id: e.id, n: e.n, why: 'Senza energia le miniere rallentano' };
@@ -255,7 +284,7 @@ const DAILY = [
   { id: 'auc', n: 'Asta', d: 'Oggetti pagati in risorse. Se ti superano, le risorse offerte non tornano: punta poco e solo verso la fine.' },
 ];
 
-const PAGE = id => I[id].d ? 'Difesa' : I[id].q === 'r' ? 'Ricerca' : I[id].q === 's' && id !== 'sat' ? 'Cantiere' : ['robot', 'nanite', 'shipyard', 'lab'].includes(id) ? 'Strutture' : 'Risorse';
+const PAGE = id => I[id].d ? 'Difesa' : I[id].q === 'r' ? 'Ricerca' : I[id].q === 's' && !FIXED.includes(id) ? 'Cantiere' : ['robot', 'nanite', 'shipyard', 'lab'].includes(id) ? 'Strutture' : 'Risorse';
 
 // Difesa pari al bottino di una notte: chi attacca deve perdere più di quanto ruba.
 function defence(s) {
@@ -273,4 +302,184 @@ function cargos(s, res, pct) {
   return { loot, small: Math.ceil(loot / (5000 * k)), large: Math.ceil(loot / (25000 * k)) };
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, expeditions, lifeform, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, missing, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+// ==== combattimento e voli ====
+// [corazza = metallo + cristallo, scudo, arma, stiva, velocità, consumo]
+const U = {
+  smallCargo: [4000, 10, 5, 5000, 5000, 10], largeCargo: [12000, 25, 5, 25000, 7500, 50], lightFighter: [4000, 10, 50, 50, 12500, 20], heavyFighter: [10000, 25, 150, 100, 10000, 75],
+  cruiser: [27000, 50, 400, 800, 15000, 300], battleship: [60000, 200, 1000, 1500, 10000, 500], colony: [30000, 100, 50, 7500, 2500, 1000], recycler: [16000, 10, 1, 20000, 2000, 300],
+  probe: [1000, 0, 0, 0, 1e8, 1], bomber: [75000, 500, 1000, 500, 4000, 700], sat: [2000, 1, 1, 0, 0, 0], destroyer: [110000, 500, 2000, 2000, 5000, 1000], deathstar: [9e6, 50000, 200000, 1e6, 100, 1],
+  battlecruiser: [70000, 400, 700, 750, 10000, 250], crawler: [4000, 1, 1, 0, 0, 0], reaper: [140000, 700, 2800, 10000, 7000, 1100], pathfinder: [23000, 100, 200, 10000, 12000, 300],
+  rocket: [2000, 20, 80], lightLaser: [2000, 25, 100], heavyLaser: [8000, 100, 250], gauss: [35000, 200, 1100], ionCannon: [8000, 500, 150], plasmaCannon: [100000, 300, 3000], smallDome: [20000, 2000, 1], largeDome: [100000, 10000, 1],
+};
+const PREY = { probe: 5, sat: 5, crawler: 5 }; // fuoco rapido comune a tutte le navi, sonde e satelliti esclusi
+const RF = {
+  smallCargo: PREY, largeCargo: PREY, colony: PREY, recycler: PREY, lightFighter: PREY, heavyFighter: { ...PREY, smallCargo: 3 }, cruiser: { ...PREY, lightFighter: 6, rocket: 10 }, battleship: { ...PREY, pathfinder: 5 },
+  battlecruiser: { ...PREY, smallCargo: 3, largeCargo: 3, heavyFighter: 4, cruiser: 4, battleship: 7 }, bomber: { ...PREY, rocket: 20, lightLaser: 20, heavyLaser: 10, ionCannon: 10 }, destroyer: { ...PREY, lightLaser: 10, battlecruiser: 2 },
+  pathfinder: { ...PREY, cruiser: 3, lightFighter: 3, heavyFighter: 2 }, reaper: { ...PREY, battleship: 7, battlecruiser: 7, bomber: 4, destroyer: 3 }, ionCannon: { reaper: 2 },
+  deathstar: { smallCargo: 250, largeCargo: 250, lightFighter: 200, heavyFighter: 100, cruiser: 33, battleship: 30, colony: 250, recycler: 250, probe: 1250, sat: 1250, bomber: 25, destroyer: 5, rocket: 200, lightLaser: 200, heavyLaser: 100, gauss: 50, ionCannon: 100, battlecruiser: 15, crawler: 1250, pathfinder: 30, reaper: 10 },
+};
+const TYPES = Object.keys(U), MAXU = 4000;
+const unitName = id => I[id]?.n || (id === 'deathstar' ? 'Morte Nera' : id);
+const total = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
+const known = o => Object.fromEntries(Object.entries(o || {}).filter(([k, n]) => U[k] && n > 0));
+
+// Una battaglia: 6 round, bersagli a caso, scudi che si ricaricano, esplosione sotto il 70% dello scafo.
+// shortcut: oltre MAXU unità riduco in proporzione i due schieramenti, il risultato resta una stima
+function battle(A, D) {
+  const f = Math.min(1, MAXU / (total(A.units) + total(D.units)));
+  const side = x => {
+    const t = [], q = TYPES.map(id => [U[id][0] / 10 * (1 + 0.1 * (x.a || 0)), U[id][1] * (1 + 0.1 * (x.s || 0)), U[id][2] * (1 + 0.1 * (x.w || 0))]);
+    for (const [id, n] of Object.entries(x.units)) { const k = n * f; for (let c = Math.floor(k) + (Math.random() < k % 1 ? 1 : 0); c > 0; c--) t.push(TYPES.indexOf(id)); }
+    return { t, q, h: t.map(i => q[i][0]), s: t.map(i => q[i][1]) };
+  };
+  const a = side(A), d = side(D);
+  const fire = (x, y) => {
+    for (const i of x.t) {
+      const w = x.q[i][2], rf = RF[TYPES[i]];
+      for (;;) {
+        const j = Math.floor(Math.random() * y.t.length), k = y.t[j], [hull, sh] = y.q[k];
+        if (y.h[j] > 0 && w >= sh / 100) {
+          if (w <= y.s[j]) y.s[j] -= w; else { y.h[j] -= w - y.s[j]; y.s[j] = 0; }
+          if (y.h[j] < 0.7 * hull && Math.random() < 1 - y.h[j] / hull) y.h[j] = 0;
+        }
+        const r = rf?.[TYPES[k]];
+        if (!r || Math.random() >= (r - 1) / r) break;
+      }
+    }
+  };
+  const clean = x => { const ok = x.h.map((h, i) => h > 0 ? i : -1).filter(i => i >= 0); x.h = ok.map(i => x.h[i]); x.t = ok.map(i => x.t[i]); x.s = x.t.map(i => x.q[i][1]); };
+  let round = 0;
+  for (; round < 6 && a.t.length && d.t.length; round++) { fire(a, d); fire(d, a); clean(a); clean(d); }
+  const left = (x, units) => { const o = {}; for (const i of x.t) o[TYPES[i]] = (o[TYPES[i]] || 0) + 1 / f; for (const k in o) o[k] = Math.min(units[k], o[k]); return o; };
+  return { a: left(a, A.units), d: left(d, D.units), win: !d.t.length && a.t.length ? 1 : 0, lose: !a.t.length ? 1 : 0, round };
+}
+function simulate(A, D, runs = 5) {
+  const r = { win: 0, lose: 0, lostA: {}, lostD: {} };
+  for (let i = 0; i < runs; i++) {
+    const b = battle(A, D); r.win += b.win / runs; r.lose += b.lose / runs;
+    for (const [k, u, x] of [['lostA', A.units, b.a], ['lostD', D.units, b.d]]) for (const id in u) r[k][id] = (r[k][id] || 0) + (u[id] - (x[id] || 0)) / runs;
+  }
+  return r;
+}
+const military = (tech, cls) => { const g = cls === 'general' ? 2 : 0; return { w: (tech.weapon || 0) + g, s: (tech.shield || 0) + g, a: (tech.armour || 0) + g }; };
+const worth = o => { const c = [0, 0, 0]; for (const [id, n] of Object.entries(o)) (I[id]?.c || [5e6, 4e6, 1e6]).forEach((x, i) => { c[i] += x * n; }); return c; };
+
+const DRIVE = { smallCargo: ['combustion', .1], largeCargo: ['combustion', .1], recycler: ['combustion', .1], probe: ['combustion', .1], lightFighter: ['combustion', .1], heavyFighter: ['impulse', .2], cruiser: ['impulse', .2], colony: ['impulse', .2], bomber: ['impulse', .2],
+  battleship: ['hyperDrive', .3], battlecruiser: ['hyperDrive', .3], destroyer: ['hyperDrive', .3], reaper: ['hyperDrive', .3], pathfinder: ['hyperDrive', .3], deathstar: ['hyperDrive', .3] };
+const CARGO = ['smallCargo', 'largeCargo'], FIGHT = ['lightFighter', 'heavyFighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'reaper', 'pathfinder'];
+const flies = id => !!DRIVE[id];
+function speedOf(s, id) {
+  const T = s.tech; let [t, f] = DRIVE[id], b = U[id][4], m = 1;
+  if (id === 'smallCargo' && T.impulse >= 5) { t = 'impulse'; f = .2; b = 10000; }
+  if (id === 'bomber' && T.hyperDrive >= 8) { t = 'hyperDrive'; f = .3; b = 5000; }
+  if (id === 'recycler') { if (T.hyperDrive >= 15) { t = 'hyperDrive'; f = .3; m = 3; } else if (T.impulse >= 17) { t = 'impulse'; f = .2; m = 2; } }
+  const cls = (s.cls === 'collector' && CARGO.includes(id)) || (s.cls === 'general' && (id === 'recycler' || FIGHT.includes(id))) ? 1 : 0;
+  return b * (1 + f * (T[t] || 0) + cls) * m;
+}
+function room(s, id) { // stiva di una nave
+  const extra = s.cls === 'collector' && CARGO.includes(id) ? .25 : s.cls === 'general' && id === 'recycler' ? .2 : 0;
+  return U[id][3] * (1 + .05 * (s.tech.hyper || 0) + extra);
+}
+const coord = x => { const m = String(x || '').match(/(\d+):(\d+):(\d+)/); return m && m.slice(1).map(Number); };
+function distance(a, b, u = {}) {
+  const ring = (x, y, n, on) => { const d = Math.abs(x - y); return on === 0 || !n ? d : Math.min(d, n - d); };
+  if (a[0] !== b[0]) return 20000 * ring(a[0], b[0], u.galaxies, u.donutGalaxy);
+  if (a[1] !== b[1]) return 2700 + 95 * ring(a[1], b[1], u.systems || 499, u.donutSystem);
+  return a[2] === b[2] ? 5 : 1000 + 5 * Math.abs(a[2] - b[2]);
+}
+// Sola andata. pct 10..100, war = attacco, raccolta detriti, spionaggio. Senza bonus delle forme di vita: il gioco mostra i valori esatti.
+function flight(s, ships, d, pct, war, u = {}) {
+  const ids = Object.keys(ships).filter(k => ships[k] > 0 && flies(k)); if (!ids.length) return null;
+  const k = Math.max(1, (war ? u.speedFleetWar : u.speedFleetPeaceful) || 1), v = Math.min(...ids.map(id => speedOf(s, id)));
+  const sec = Math.max(1, Math.round((350000 / pct * Math.sqrt(d * 10 / v) + 10) / k));
+  let fuel = 0;
+  for (const id of ids) {
+    let c = U[id][5];
+    if (id === 'smallCargo' && s.tech.impulse >= 5) c *= 2;
+    if (id === 'recycler') c *= s.tech.hyperDrive >= 15 ? 3 : s.tech.impulse >= 17 ? 2 : 1;
+    c = Math.max(1, Math.floor(c * (u.globalDeuteriumSaveFactor || 1) / (s.cls === 'general' ? 2 : 1)));
+    const x = 35000 / Math.max(.5, sec * k - 10) * Math.sqrt(d * 10 / speedOf(s, id));
+    fuel += Math.max(1, c * ships[id] * d / 35000 * (x / 10 + 1) ** 2);
+  }
+  return { sec, fuel: Math.round(fuel) + 1 };
+}
+const flyable = s => Object.fromEntries(Object.keys(DRIVE).filter(id => id !== 'probe' && s.p.l[id] > 0).map(id => [id, s.p.l[id]]));
+
+function takeCargo(s, load, fleet = {}) { // cargo che servono per portare via "load", pesanti per primi
+  let need = load - Object.entries(fleet).reduce((a, [id, n]) => a + n * room(s, id), 0); const out = {};
+  for (const id of ['largeCargo', 'smallCargo']) { const n = Math.min(s.p.l[id] || 0, Math.max(0, Math.ceil(need / room(s, id)))); if (n) { out[id] = n; need -= n * room(s, id); } }
+  return { ships: out, short: Math.max(0, need) };
+}
+// Valuta una flotta precisa contro un rapporto di spionaggio.
+function tryFleet(s, r, fleet, u = {}, runs = 5) {
+  const foe = known({ ...r.fleet, ...r.def }), a = coord(s.p.coord), b = coord(r.at), fl = a && b ? flight(s, fleet, distance(a, b, u), 100, true, u) : { sec: 0, fuel: 0 };
+  const sim = total(foe) ? simulate({ units: fleet, ...military(s.tech, s.cls) }, { units: foe, ...military(r.tech || {}, r.cls) }, runs) : { win: 1, lose: 0, lostA: {}, lostD: {} };
+  const hold = Object.entries(fleet).reduce((x, [id, n]) => x + (n - (sim.lostA[id] || 0)) * room(s, id), 0) - fl.fuel;
+  const loot = r.res.map(x => x * r.pct / 100), k = sim.win * Math.min(1, Math.max(0, hold) / Math.max(1, loot[0] + loot[1] + loot[2])), take = loot.map(x => x * k);
+  const deb = [0, 0]; for (const o of [sim.lostA, sim.lostD]) for (const [id, n] of Object.entries(o)) { const c = I[id]?.c || [5e6, 4e6], q = I[id]?.d ? (u.debrisFactorDef || 0) : (u.debrisFactor ?? .3); deb[0] += c[0] * n * q; deb[1] += c[1] * n * q; }
+  const lost = worth(sim.lostA), gain = msu(take) - msu(lost) - (fl.fuel * 3);
+  return { fleet, ...sim, take, lost, debris: deb, recyclers: Math.ceil((deb[0] + deb[1]) / room(s, 'recycler')), sec: fl.sec, fuel: fl.fuel, gain, perHour: gain / Math.max(1 / 60, fl.sec / 1800) };
+}
+// Decide se attaccare, con quali navi, oppure cosa manca.
+function raid(s, r, u = {}, now = Date.now()) {
+  const warn = [], foe = known({ ...r.fleet, ...r.def }), loot = r.res.reduce((a, b) => a + b, 0) * r.pct / 100, age = (now - r.time) / 60000;
+  if (age > 30) warn.push(`Il rapporto ha ${age < 120 ? `${Math.round(age)} minuti` : `${Math.round(age / 60)} ore`}: spia di nuovo prima di partire.`);
+  if (r.activity >= 0) warn.push(r.activity < 15 ? 'Attività negli ultimi 15 minuti: può essere online e spostare tutto, o prepararti una trappola.' : `Attività ${r.activity} minuti fa.`);
+  if (r.vac) return { v: 'no', t: 'È in modalità vacanza: non si può attaccare.', warn };
+  if (r.hidFleet || r.hidDef) return { v: 'spy', t: `Non vedi ${r.hidFleet && r.hidDef ? 'flotta e difese' : r.hidFleet ? 'la flotta' : 'le difese'}. Rimanda più sonde, circa il triplo: attaccare alla cieca è il modo più comune di perdere le navi.`, warn };
+  const own = Object.fromEntries(FIGHT.filter(id => s.p.l[id] > 0).map(id => [id, s.p.l[id]])), tries = [];
+  for (const k of total(foe) ? [0, .05, .1, .2, .35, .6, 1] : [0]) {
+    if (k && !total(own)) break;
+    const f = Object.fromEntries(Object.entries(own).map(([id, n]) => [id, Math.ceil(n * k)]).filter(x => x[1])), c = takeCargo(s, loot * 1.05, f), fleet = { ...f, ...c.ships };
+    if (!total(fleet)) continue;
+    const t = tryFleet(s, r, fleet, u, 5); t.short = c.short; tries.push(t);
+  }
+  const good = tries.filter(t => t.win >= .99).sort((a, b) => b.gain - a.gain)[0];
+  if (good && good.gain > 0) return { v: 'go', t: 'Attacco conveniente.', warn, ...good, foe };
+  if (good) return { v: 'no', t: msu(good.lost) ? 'Vinceresti, ma perderesti più di quello che guadagni.' : 'Bottino troppo piccolo rispetto al carburante.', warn, ...good, foe };
+  if (!total(foe)) return { v: 'build', t: 'Bersaglio senza flotta né difese. Ti mancano i cargo.', warn, foe, need: [{ id: 'largeCargo', n: Math.ceil(loot * 1.05 / room(s, 'largeCargo')) }, { id: 'smallCargo', n: Math.ceil(loot * 1.05 / room(s, 'smallCargo')) }] };
+  const need = [];
+  for (const id of ['lightFighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer']) {
+    const x = n => tryFleet(s, r, { ...own, [id]: (own[id] || 0) + n }, u, 2), ok = t => t.win === 1 && msu(t.lost) < msu(cost(id, 1)) * total(t.fleet) * .3;
+    let hi = 1; const cap = 3e8 / msu(cost(id, 1));
+    while (hi < cap && !ok(x(hi))) hi *= 2;
+    if (hi >= cap) continue;
+    let lo = hi / 2; for (let i = 0; i < 5 && hi - lo > Math.max(1, hi * .06); i++) { const m = Math.round((lo + hi) / 2); if (ok(x(m))) hi = m; else lo = m; }
+    const n = Math.ceil(hi * 1.1), t = x(n); need.push({ id, n, cost: msu(cost(id, n)), gain: msu(r.res) * r.pct / 100 - msu(t.lost) - t.fuel * 3, lost: t.lost });
+  }
+  need.sort((a, b) => a.cost - b.cost);
+  return { v: 'no', t: need.length ? 'Con le navi che hai non vinci in modo sicuro.' : 'Troppo forte per te adesso.', warn, foe, need: need.slice(0, 3), lose: tries.length ? Math.max(...tries.map(t => t.win)) : 0 };
+}
+
+// Richiamo: una flotta richiamata impiega a tornare quanto ha già volato.
+const recallAt = (start, impact, late = 60000) => start + (impact + late - start) / 2;
+// Fleetsave: schieramento verso un tuo pianeta che arriva quando sei sveglio, con il minor carburante.
+function fleetsave(s, others, hours, u = {}) {
+  const ships = flyable(s), a = coord(s.p.coord), need = hours * 3600, hold = Object.entries(ships).reduce((x, [id, n]) => x + n * room(s, id), 0);
+  if (!total(ships) || !a) return { ships, hold, list: [] };
+  const list = [];
+  for (const o of others) {
+    const b = coord(o.coord); if (!b) continue;
+    for (let pct = 10; pct <= 100; pct += 10) {
+      const f = flight(s, ships, distance(a, b, u), pct, false, u);
+      if (f.sec >= need) list.push({ to: o, pct, kind: 'deploy', ...f, total: f.sec });
+      else if (2 * f.sec >= need) list.push({ to: o, pct, kind: 'transport', ...f, total: 2 * f.sec });
+    }
+  }
+  list.sort((x, y) => (x.kind === 'deploy' ? 0 : 1) - (y.kind === 'deploy' ? 0 : 1) || x.fuel - y.fuel);
+  let far = null; // senza altri pianeti adatti: quanto lontano deve stare il bersaglio, andata e ritorno
+  for (let d = 0; !list.length && !far && d <= Math.floor((u.systems || 499) / 2); d++) {
+    const f = flight(s, ships, d ? 2700 + 95 * d : 1020, 10, true, u);
+    if (2 * f.sec >= need) far = { d, ...f, total: 2 * f.sec };
+  }
+  return { ships, hold, list, far };
+}
+// Limiti di una spedizione secondo i punti del primo in classifica.
+function expedition(s, u = {}) {
+  const top = u.topScore || 0, max = [[1e4, 4e4], [1e5, 5e5], [1e6, 12e5], [5e6, 18e5], [25e6, 24e5], [5e7, 3e6], [75e6, 36e5], [1e8, 42e5]].find(x => top < x[0])?.[1] || 5e6;
+  const path = (s.p.l.pathfinder || 0) > 0, find = max * (s.cls === 'explorer' ? 1.5 * (u.speed || s.speed) : 1) * (path ? 2 : 1), points = max / 200;
+  const n = Math.max(Math.ceil(points / 60), Math.ceil(find / room(s, 'largeCargo'))), escort = [...FIGHT].reverse().find(id => id !== 'pathfinder' && s.p.l[id] > 0);
+  return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
+}
+
+if (typeof module !== 'undefined') module.exports = { VERSION, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, lifeform, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

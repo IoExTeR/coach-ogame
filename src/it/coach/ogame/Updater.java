@@ -16,7 +16,7 @@ import org.json.*;
 /** Scarica le nuove versioni di pagine e strategia. Accetta solo pacchetti firmati con la stessa chiave dell'app. */
 class Updater {
     static final String URL = "https://raw.githubusercontent.com/IoExTeR/coach-ogame/main/bundle.json";
-    static final int BUILT_IN = 9, NATIVE = 3; // versione inclusa nell'APK e versione della parte Android
+    static final int BUILT_IN = 10, NATIVE = 3; // versione inclusa nell'APK e versione della parte Android
     private static final List<String> FILES = Arrays.asList("index.html", "engine.js", "app.js", "read.js");
     private static long last;
 
@@ -44,7 +44,7 @@ class Updater {
             try {
                 boolean fresh = install(c, download());
                 if (fresh) main.post(done);
-                msg = fresh ? "Coach aggiornato" : "Nessuna novità: hai già l'ultima versione";
+                msg = fresh ? "Coach aggiornato" : "Nessuna novità per ora. Se ne è appena uscita una, riprova tra 5 minuti";
             }
             catch (IOException | JSONException | GeneralSecurityException | PackageManager.NameNotFoundException | IllegalArgumentException e) { Log.w("Coach", "nessun aggiornamento", e); msg = "Aggiornamento non riuscito: controlla internet e riprova"; }
             String m = msg;

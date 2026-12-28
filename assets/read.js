@@ -5,7 +5,7 @@
   if (!meta('planet-id')) return null;
   const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab',
     106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 124: 'astro',
-    202: 'smallCargo', 203: 'largeCargo', 204: 'lightFighter', 205: 'heavyFighter', 206: 'cruiser', 207: 'battleship', 208: 'colony', 209: 'recycler', 210: 'probe', 211: 'bomber', 212: 'sat', 213: 'destroyer', 215: 'battlecruiser',
+    202: 'smallCargo', 203: 'largeCargo', 204: 'lightFighter', 205: 'heavyFighter', 206: 'cruiser', 207: 'battleship', 208: 'colony', 209: 'recycler', 210: 'probe', 211: 'bomber', 212: 'sat', 213: 'destroyer', 214: 'deathstar', 215: 'battlecruiser', 217: 'crawler', 218: 'reaper', 219: 'pathfinder',
     401: 'rocket', 402: 'lightLaser', 403: 'heavyLaser', 404: 'gauss', 405: 'ionCannon', 406: 'plasmaCannon', 407: 'smallDome', 408: 'largeDome' };
   const raw = id => { const e = document.getElementById(id); return e && e.dataset.raw !== undefined ? Number(e.dataset.raw) : null; };
   const out = { v: meta('version'), uni: meta('universe'), uniName: meta('universe-name'), speed: Number(meta('universe-speed')), pid: meta('planet-id'), moon: meta('planet-type') === 'moon',
@@ -45,6 +45,27 @@
     out.queues[q] = end && id && n && IDS[id[1]] ? { id: IDS[id[1]], n: Number(n[0]), left: Number(end[1]) - sNow } : null;
   }
 
+  // rapporti di spionaggio aperti nei messaggi
+  const parse = x => { try { return JSON.parse(x || '{}'); } catch (e) { return {}; } };
+  const pick = x => Object.fromEntries(Object.entries(parse(x)).filter(([k, n]) => IDS[k] && Number(n) > 0).map(([k, n]) => [IDS[k], Number(n)]));
+  out.reports = [...document.querySelectorAll('.rawMessageData[data-raw-targetplanetid][data-raw-coordinates]')].slice(0, 30).map(e => {
+    const g = k => e.getAttribute('data-raw-' + k), box = e.closest('[data-msg-id]') || e.parentElement, flag = v => !!v && v !== '0' && v !== 'false';
+    const icon = parse(g('characterclass')).icon, st = box.querySelector('[class*="status_abbr_"]')?.className || '';
+    return { id: g('hashcode') || g('coordinates') + g('datetime'), at: g('coordinates'), moon: g('targetplanettype') === '3', name: g('playername') || '', time: Number(g('datetime')) * 1000, res: ['metal', 'crystal', 'deuterium'].map(k => Number(g(k)) || 0),
+      pct: Number(g('loot')) || 50, activity: Number(g('activity') ?? -1), fleet: pick(g('fleet')), def: pick(g('defense')), tech: pick(g('research')), hidFleet: flag(g('hiddenships')), hidDef: flag(g('hiddendef')),
+      cls: { miner: 'collector', warrior: 'general', explorer: 'explorer' }[icon] || 'none', vac: /vacation/.test(st), idle: /inactive/.test(st) };
+  });
+
+  // eventi: attacchi in arrivo e flotte proprie. Esistono solo se l'elenco Eventi è caricato nella pagina.
+  if (document.getElementById('eventListWrap')) out.events = [...document.querySelectorAll('#eventListWrap tr.eventFleet, #eventListWrap tr.allianceAttack')].map(r => {
+    const xy = c => r.querySelector(c)?.textContent.match(/\d+:\d+:\d+/)?.[0] || '', ships = {}; let n = parseInt((r.querySelector('.detailsFleet')?.textContent || '').replace(/\D/g, ''), 10) || 0;
+    const tip = [...(r.querySelector('.icon_movement span, .icon_movement_reserve span')?.attributes || [])].map(a => a.value).find(v => v.includes('fleetinfo'));
+    if (tip) for (const t of new DOMParser().parseFromString(tip, 'text/html').querySelectorAll('tr')) { const c = t.querySelectorAll('td'); if (c.length === 2) ships[c[0].textContent.replace(':', '').trim()] = /\d/.test(c[1].textContent) ? parseInt(c[1].textContent.replace(/\D/g, ''), 10) : null; }
+    return { id: r.id, m: Number(r.dataset.missionType), back: r.dataset.returnFlight === 'true', at: Number(r.dataset.arrivalTime) * 1000, foe: !!r.querySelector('.countDown.hostile, .countDown .hostile'), from: xy('.coordsOrigin'), to: xy('.destCoords'), n, ships };
+  }).filter(x => x.at > 0);
+  const alarm = document.getElementById('attack_alert');
+  if (alarm) out.alert = !alarm.classList.contains('noAttack');
+
   // dati pubblici ufficiali dell'universo, una volta per sessione
   try {
     const c = sessionStorage.getItem('coachServer');
@@ -53,7 +74,7 @@
       window.coachAsked = true;
       fetch('/api/serverData.xml').then(r => r.text()).then(t => {
         const x = new DOMParser().parseFromString(t, 'text/xml'), o = {};
-        for (const k of ['speed', 'researchDurationDivisor', 'speedFleetWar', 'speedFleetPeaceful', 'galaxies', 'systems', 'debrisFactor', 'debrisFactorDef', 'defToTF', 'globalDeuteriumSaveFactor', 'bashlimit', 'topScore']) { const e = x.querySelector(k); if (e) o[k] = Number(e.textContent); }
+        for (const k of ['speed', 'researchDurationDivisor', 'speedFleetWar', 'speedFleetPeaceful', 'galaxies', 'systems', 'debrisFactor', 'debrisFactorDef', 'defToTF', 'globalDeuteriumSaveFactor', 'bashlimit', 'topScore', 'donutGalaxy', 'donutSystem']) { const e = x.querySelector(k); if (e) o[k] = Number(e.textContent); }
         if (o.speed) sessionStorage.setItem('coachServer', JSON.stringify(o));
       }).catch(() => {});
     }
