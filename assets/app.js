@@ -69,7 +69,12 @@ function rings(a) {
 const listens = () => native?.listens ? native.listens() : !!native?.lite && !lite; // il pacchetto sa leggere le notifiche dell'app ufficiale?
 // L'app ufficiale Android non ha il permesso di mandare notifiche (scheda Play Store, dicembre 2026): da lì un attacco non si può sapere.
 function attackAlarm() {
-  return `<p><b>Attacchi:</b> se l'attacco è già partito quando apri il gioco qui dentro, la sveglia suona 10 minuti prima dell'impatto, anche ad app chiusa. Se parte dopo che hai chiuso, nessuno può avvisarti: prima di staccare fai partire la flotta e spendi le risorse.</p>`;
+  const base = 'Prima di staccare fai comunque partire la flotta e spendi le risorse.';
+  if (!native?.guard) return `<p><b>Attacchi:</b> se l'attacco è già partito quando apri il gioco qui dentro, la sveglia suona 10 minuti prima dell'impatto, anche ad app chiusa. Per scoprire anche quelli che partono dopo serve il pacchetto <b>3.8</b>. ${base}</p>`;
+  let g = null; try { g = JSON.parse(native.guardState() || 'null'); } catch (e) { /* mai partita */ }
+  const late = g && Date.now() - g.at > Math.max(30, st.guard * 3) * 60000;
+  return `<label>Guardia attacchi ad app chiusa<select data-ch="guard">${[[0, 'Spenta'], [5, 'Controlla ogni 5 minuti'], [10, 'Controlla ogni 10 minuti'], [15, 'Controlla ogni 15 minuti']].map(([v, t]) => `<option value="${v}" ${(st.guard || 0) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  ${st.guard ? `<p>${!g ? 'Primo controllo tra pochi secondi.' : `<b style="color:${g.ok && !late ? '#7bd88f' : '#ff9b9b'}">${late ? 'Il telefono la sta bloccando.' : g.ok ? 'Attiva.' : 'Ferma.'}</b> ${esc(g.msg)} Ultimo controllo ${when(g.at)}.`}</p>${late ? '<p>Impostazioni, App, Coach OGame, Batteria: scegli Senza restrizioni.</p>' : ''}<p class="mut">Suona appena scopre un attacco e di nuovo sotto i 10 minuti, anche di notte. Le spiate danno solo una notifica. Con lo schermo spento Android può allungare gli intervalli.</p>` : '<p class="mut">Legge i tuoi eventi anche ad app chiusa. OGame vieta questi controlli automatici: puoi essere bannato.</p>'}`;
 }
 function ringCard() {
   if (!native) return '';
@@ -693,6 +698,7 @@ const CH = {
   free(e) { const t = today().filter(x => x !== e.dataset.id); if (e.checked) t.push(e.dataset.id); st.free = { day: new Date().toDateString(), ids: t }; save(); },
   planet(e) { pi = +e.value; draw(); },
   lvl(e) { const k = e.dataset.id, v = Math.min(int(e.value), I[k].q === 's' ? 1e9 : 60); accrue(pi); (I[k].q === 'r' ? st.tech : st.planets[pi].l)[k] = v; e.value = v; save(); },
+  guard(e) { st.guard = +e.value; native.guard(st.guard); commit(); },
   set(e) { const k = e.dataset.k; st.planets.forEach((_, i) => accrue(i)); st[k] = /speed/.test(k) ? +e.value : e.value; save(); },
   goal(e) { st.goal = e.value === 'item' ? { id: 'cruiser', n: 10 } : e.value; commit(); },
   gid(e) { st.goal = { id: e.value, n: e.value !== 'planets' && I[e.value].q === 's' && !I[e.value].max ? 10 : 1 }; if (e.value === 'planets') st.goal.n = st.planets.length + 1; commit(); },

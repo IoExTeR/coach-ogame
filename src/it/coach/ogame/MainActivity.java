@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
     private void read() {
         String url = game.getUrl(), host = url == null ? null : Uri.parse(url).getHost();
         if (host == null || !host.matches(GAME_HOST)) return;
+        Guard.host(getApplicationContext(), host);
         game.evaluateJavascript(core.reader, r -> { if (r != null && r.startsWith("\"")) coach.evaluateJavascript("fromGame(" + r + ")", null); });
     }
 

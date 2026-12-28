@@ -72,6 +72,9 @@ class Core {
         @JavascriptInterface public boolean lite() {
             return app.getPackageManager().resolveService(new Intent(app, Watcher.class), 0) == null;
         }
+        /** Guardia attacchi: minuti tra un controllo e l'altro, 0 per spegnerla. */
+        @JavascriptInterface public void guard(int minutes) { Guard.start(app, minutes); }
+        @JavascriptInterface public String guardState() { return p().getString("guardState", "null"); }
         @JavascriptInterface public boolean listens() { return app.getPackageManager().resolveService(new Intent(app, Listener.class), 0) != null; }
         @JavascriptInterface public boolean canSee() { return enabled("enabled_accessibility_services"); }
         @JavascriptInterface public void askListen() { open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
