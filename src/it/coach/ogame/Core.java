@@ -17,6 +17,7 @@ class Core {
     final Set<Runnable> onBar = new HashSet<>();
     String title = "Coach OGame", sub = "", reader = "";
     Runnable onGame = () -> {};
+    java.util.function.Consumer<String> onGo = q -> {};
     private final MutableContextWrapper wrap;
     private final Context app;
 
@@ -45,7 +46,7 @@ class Core {
     }
 
     void attach(Activity a) { wrap.setBaseContext(a); }
-    void detach(Activity a) { if (wrap.getBaseContext() == a) { wrap.setBaseContext(app); onGame = () -> {}; } }
+    void detach(Activity a) { if (wrap.getBaseContext() == a) { wrap.setBaseContext(app); onGame = () -> {}; onGo = q -> {}; } }
     void js(String code) { view.evaluateJavascript(code, null); }
 
     class Bridge {
@@ -55,6 +56,10 @@ class Core {
         @JavascriptInterface public String event() { return p().getString("event", "null"); }
         @JavascriptInterface public void alarms(String json) { Alarms.replace(app, json); }
         @JavascriptInterface public void openGame() { view.post(() -> onGame.run()); }
+        /** Apre nel gioco la pagina Flotta con bersaglio e navi gia' scritti, come fanno i link del gioco. Non invia mai: solo questi parametri, solo numeri. */
+        @JavascriptInterface public void go(String q) {
+            if (q != null && q.length() < 600 && q.matches("(&(cp|galaxy|system|position|type|mission|am2\\d\\d)=\\d{1,10})+")) view.post(() -> onGo.accept(q));
+        }
         @JavascriptInterface public void bar(String t, String s, String next) {
             p().edit().putString("next", next).remove("trial").apply(); // la pagina è partita: l'aggiornamento funziona
             view.post(() -> { title = t; sub = s; for (Runnable r : new ArrayList<>(onBar)) r.run(); });

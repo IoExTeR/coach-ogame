@@ -28,7 +28,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         game = window();
 
-        core = Core.get(this); core.attach(this); core.onGame = () -> panel(false);
+        core = Core.get(this); core.attach(this); core.onGame = () -> panel(false); core.onGo = this::prepare;
         coach = core.view;
         if (coach.getParent() != null) ((ViewGroup) coach.getParent()).removeView(coach);
         coach.setVisibility(View.INVISIBLE);
@@ -106,6 +106,13 @@ public class MainActivity extends Activity {
     private void panel(boolean open) {
         coach.setVisibility(open ? View.VISIBLE : View.INVISIBLE);
         if (open) coach.evaluateJavascript("tab='plan';draw();scrollTo(0,0)", null);
+    }
+
+    private void prepare(String q) {
+        String url = game.getUrl(), host = url == null ? null : Uri.parse(url).getHost();
+        if (host == null || !host.matches(GAME_HOST)) { Toast.makeText(this, "Entra prima nel tuo universo", Toast.LENGTH_LONG).show(); return; }
+        panel(false);
+        game.loadUrl("https://" + host + "/game/index.php?page=ingame&component=fleetdispatch" + q);
     }
 
     private void openFrom(Intent i) { if (i.getBooleanExtra("coach", false)) coach.postDelayed(() -> panel(true), 600); }
