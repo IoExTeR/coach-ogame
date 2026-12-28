@@ -3,6 +3,19 @@
   phone(); ads();
   const meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
   if (!meta('planet-id')) return null;
+  // La pagina si aggiorna da sola quando il giocatore torna nell'app (la lettura, ogni 3 s, si era fermata) o quando finisce una coda. Mai a tempo.
+  const seen = window.coachSeen, away = seen ? Date.now() - seen : 0;
+  window.coachSeen = Date.now();
+  const reload = why => {
+    const a = document.activeElement, u = new URL(location.href), flt = u.searchParams.get('component') === 'fleetdispatch';
+    if (u.searchParams.has('action') || u.searchParams.has('token')) return false;
+    if (flt && away < 600000) return false; // invio in preparazione
+    if (a && a.matches('input:not([type=checkbox]):not([type=button]), textarea') && a.value && away < 600000) return false;
+    try { if (sessionStorage.coachReload === why) return false; sessionStorage.coachReload = why; } catch (e) { return false; } // una volta sola per motivo
+    u.hash = ''; location.replace(u.href);
+    return true;
+  };
+  if (away > 15000 && reload('back' + seen)) return null;
   const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab',
     106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 124: 'astro',
     202: 'smallCargo', 203: 'largeCargo', 204: 'lightFighter', 205: 'heavyFighter', 206: 'cruiser', 207: 'battleship', 208: 'colony', 209: 'recycler', 210: 'probe', 211: 'bomber', 212: 'sat', 213: 'destroyer', 214: 'deathstar', 215: 'battlecruiser', 217: 'crawler', 218: 'reaper', 219: 'pathfinder',
@@ -42,6 +55,7 @@
     if (!box) continue; // questa pagina non mostra la coda: non so nulla
     const end = box.innerHTML.match(new RegExp(`var restTime${name} = (\\d+) -`)), id = box.innerHTML.match(new RegExp(`cancel${name}\\((\\d+),`));
     const n = box.querySelector('.level')?.textContent.match(/\d+/);
+    if (end && Number(end[1]) + 2 < sNow && reload(q + end[1])) return null;
     out.queues[q] = end && id && n && IDS[id[1]] ? { id: IDS[id[1]], n: Number(n[0]), left: Number(end[1]) - sNow } : null;
   }
 
