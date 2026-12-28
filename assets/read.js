@@ -61,8 +61,8 @@
   const goal = location.hash.match(/^#coach=(\d+)\.(\d+)\.(\d+)$/);
   if (goal && +goal[1]) showTech(...goal.slice(1).map(Number));
   if (away > 15000 && reload('back' + seen)) return null;
-  const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
-    106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 123: 'network', 124: 'astro',
+  const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 33: 'terraformer', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
+    106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 123: 'network', 124: 'astro', 199: 'graviton',
     202: 'smallCargo', 203: 'largeCargo', 204: 'lightFighter', 205: 'heavyFighter', 206: 'cruiser', 207: 'battleship', 208: 'colony', 209: 'recycler', 210: 'probe', 211: 'bomber', 212: 'sat', 213: 'destroyer', 214: 'deathstar', 215: 'battlecruiser', 217: 'crawler', 218: 'reaper', 219: 'pathfinder',
     401: 'rocket', 402: 'lightLaser', 403: 'heavyLaser', 404: 'gauss', 405: 'ionCannon', 406: 'plasmaCannon', 407: 'smallDome', 408: 'largeDome' };
   const raw = id => { const e = document.getElementById(id); return e && e.dataset.raw !== undefined ? Number(e.dataset.raw) : null; };
@@ -249,7 +249,7 @@
   // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Al massimo una lettura ogni 12 ore.
   function scan() {
     try {
-      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|2', me = Number(meta('player-id'));
+      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|3', me = Number(meta('player-id'));
       if (!own.length || !me || !/^s\d+-[a-z]+\.ogame\.gameforge\.com$/.test(location.host)) return;
       const old = JSON.parse(localStorage.getItem('coachScan') || 'null');
       if (old && old.key === key && Date.now() - old.at < 43200000) { if (!window.coachScanSent) { window.coachScanSent = true; out.scan = old; } return; }
@@ -267,11 +267,14 @@
           if (idx[id] === undefined) idx[id] = pl.push([id, P.get(id)?.('name') || '', P.get(id)?.('status') || '', n(T, id, 'position'), n(T, id, 'score'), n(E, id, 'score'), n(M, id, 'score'), n(M, id, 'ships'), cnt[id], n(P, id, 'alliance')]) - 1;
           ps.push([g, s, p, idx[id]]);
         }
+        // galassie confinanti in forma ridotta, solo per scegliere il posto del bunker: [galassia, sistema, posizione, attivo, punti militari]
+        const G = out.server?.galaxies || 9, wrap = out.server?.donutGalaxy !== 0, sides = new Set(homes.flatMap(h => [h[0] - 1, h[0] + 1]).map(g => wrap ? (g - 1 + G) % G + 1 : g)), far = [];
+        for (const x of planets) { const [g, s, p] = x('coords').split(':').map(Number), id = Number(x('player')); if (sides.has(g)) far.push([g, s, p, /[ivab]/i.test(P.get(id)?.('status') || '') ? 0 : 1, id === me ? 0 : Math.round(n(M, id, 'score'))]); }
         const size2 = {}, idle = {}, AR = by(allRank); // membri e inattivi di ogni alleanza
         for (const x of players) { const a = x('alliance'); if (a) { size2[a] = (size2[a] || 0) + 1; if (/i/i.test(x('status') || '')) idle[a] = (idle[a] || 0) + 1; } }
         const mineAl = n(P, me, 'alliance'), al = allis.map(x => [Number(x('id')), x('tag') || '', x('name') || '', x('open') === '1' ? 1 : 0, n(AR, Number(x('id')), 'position'), n(AR, Number(x('id')), 'score'), size2[x('id')] || 0, idle[x('id')] || 0]).filter(x => x[6]).sort((a, b) => a[4] - b[4]).filter((x, i) => i < 150 || x[0] === mineAl);
         const pts = tot.map(x => Number(x('score'))), dist = [...new Set([1, 2, 3, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000, pts.length])].filter(r => r <= pts.length).map(r => [r, pts[r - 1]]);
-        localStorage.setItem('coachScan', JSON.stringify({ key, at: Date.now(), me: { id: me, rank: n(T, me, 'position'), pts: n(T, me, 'score'), eco: n(E, me, 'score'), mil: n(M, me, 'score'), al: mineAl }, n: pts.length, dist, pl, ps, al }));
+        localStorage.setItem('coachScan', JSON.stringify({ key, at: Date.now(), me: { id: me, rank: n(T, me, 'position'), pts: n(T, me, 'score'), eco: n(E, me, 'score'), mil: n(M, me, 'score'), al: mineAl }, n: pts.length, dist, pl, ps, al, far }));
       }).catch(() => {});
     } catch (e) { /* senza questi dati il resto del coach funziona lo stesso */ }
   }

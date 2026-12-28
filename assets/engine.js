@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 35; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 36; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -10,6 +10,7 @@ const I = {
   robot: { n: 'Fabbrica dei robot', q: 'b', c: [400, 120, 200], f: 2 },
   nanite: { n: 'Fabbrica dei naniti', q: 'b', c: [1e6, 5e5, 1e5], f: 2, p: { robot: 10, computer: 10 } },
   shipyard: { n: 'Cantiere spaziale', q: 'b', c: [400, 200, 100], f: 2, p: { robot: 2 } },
+  terraformer: { n: 'Terraformatore', q: 'b', c: [0, 50000, 100000], f: 2, p: { nanite: 1, energy: 12 } },
   lab: { n: 'Laboratorio di ricerca', q: 'b', c: [200, 400, 200], f: 2 },
   mStore: { n: 'Deposito di metallo', q: 'b', c: [1000, 0, 0], f: 2 },
   cStore: { n: 'Deposito di cristallo', q: 'b', c: [1000, 500, 0], f: 2 },
@@ -27,6 +28,7 @@ const I = {
   computer: { n: 'Tecnologia informatica', q: 'r', c: [0, 400, 600], f: 2, p: { lab: 1 } },
   astro: { n: 'Astrofisica', q: 'r', c: [4000, 8000, 4000], f: 1.75, p: { lab: 3, spy: 4, impulse: 3 } },
   network: { n: 'Rete di ricerca intergalattica', q: 'r', c: [240000, 400000, 160000], f: 2, p: { lab: 10, computer: 8, hyper: 8 } },
+  graviton: { n: 'Tecnologia gravitonica', q: 'r', c: [0, 0, 0], f: 3, p: { lab: 12 } }, // non costa risorse: chiede 300.000 di energia libera
   weapon: { n: 'Tecnologia delle armi', q: 'r', c: [800, 200, 0], f: 2, p: { lab: 4 } },
   shield: { n: 'Tecnologia degli scudi', q: 'r', c: [200, 600, 0], f: 2, p: { lab: 6, energy: 3 } },
   armour: { n: 'Tecnologia delle corazze', q: 'r', c: [1000, 0, 0], f: 2, p: { lab: 2 } },
@@ -47,6 +49,7 @@ const I = {
 
   pathfinder: { n: 'Pathfinder', q: 's', c: [8000, 15000, 8000], p: { shipyard: 5, hyperDrive: 2 } },
   reaper: { n: 'Reaper', q: 's', c: [85000, 55000, 20000], p: { shipyard: 10, hyper: 6, hyperDrive: 7, shield: 6 } },
+  deathstar: { n: 'Morte Nera', q: 's', c: [5e6, 4e6, 1e6], p: { shipyard: 12, hyper: 6, hyperDrive: 7, graviton: 1 } },
   crawler: { n: 'Crawler', q: 's', c: [2000, 2000, 1000], p: { shipyard: 5, combustion: 4, armour: 4, laser: 4 } },
 
   rocket: { n: 'Lanciamissili', q: 's', d: 1, c: [2000, 0, 0], p: { shipyard: 1 } },
@@ -73,6 +76,7 @@ const PHASES = [
   { n: 'Flotta pesante', why: 'Le navi da battaglia sono la spina dorsale della flotta. Da qui salvarla ogni notte è obbligatorio.', t: { weapon: 9, shield: 9, armour: 9, largeCargo: 40, recycler: 15, battleship: 25, battlecruiser: 10 } },
   { n: 'Livelli alti', why: 'Naniti per costruire in fretta, plasma e nuove colonie per crescere.', t: { nanite: 2, plasma: 9, planets: 8, destroyer: 10 } },
   { n: 'Account completo', why: 'Dieci pianeti, tecnologie alte e una flotta che può affrontare quasi tutti. Da qui si cresce sempre, senza un punto finale.', t: { planets: 10, plasma: 12, nanite: 4, weapon: 14, shield: 14, armour: 14, largeCargo: 150, recycler: 60, battleship: 150, destroyer: 40 } },
+  { n: 'Morte Nera', why: 'La nave più potente. Serve la Tecnologia gravitonica: non costa risorse ma chiede 300.000 di energia, che si raggiunge con molti satelliti solari.', t: { deathstar: 1 } },
 ];
 // Tappe di ogni colonia: senza robot e difese minime una colonia resta indietro e diventa un bersaglio facile.
 const COLONY = [
@@ -124,7 +128,10 @@ function duration(s, id, n) { // ore
   return mc / (2500 * (id === 'nanite' ? 1 : Math.max(4 - (n - 1) / 2, 1)) * (1 + (l.robot || 0)) * nan);
 }
 
-const withLevel = (s, id, n) => I[id].q === 'r' ? { ...s, tech: { ...s.tech, [id]: n } } : { ...s, p: { ...s.p, l: { ...s.p.l, [id]: n } } };
+// Ogni livello di edificio occupa un campo; il Terraformatore ne dà 5, uno in più ai livelli pari.
+const grown = (f, id, a, b) => f?.max && I[id].q === 'b' && b > a ? { ...f, used: f.used + b - a, max: f.max + (id === 'terraformer' ? Math.floor(5.5 * b) - Math.floor(5.5 * a) : 0) } : f;
+const withLevel = (s, id, n) => I[id].q === 'r' ? { ...s, tech: { ...s.tech, [id]: n } } : { ...s, p: { ...s.p, fields: grown(s.p.fields, id, s.p.l[id] || 0, n), l: { ...s.p.l, [id]: n } } };
+const roomLeft = s => s.p.fields?.max ? s.p.fields.max - s.p.fields.used : Infinity;
 function apply(s, st) {
   if (st.id === 'colonize') return { ...s, nPlanets: s.nPlanets + 1, p: { ...s.p, l: { ...s.p.l, colony: Math.max(0, (s.p.l.colony || 0) - 1) } } };
   return withLevel(s, st.id, I[st.id].q === 's' ? lvl(s, st.id) + st.n : st.n);
@@ -151,10 +158,10 @@ function missing(s, targets) { // passi mancanti, prerequisiti per primi
   return out;
 }
 
-function energyStep(s) {
+function energyStep(s, v = msu) {
   const n = (s.p.l.solar || 0) + 1, k = s.cls === 'collector' ? 1.1 : 1;
-  const solarPer = msu(cost('solar', n)) / (20 * (curve(n) - curve(n - 1)) * k);
-  const satPer = msu(cost('sat', 1)) / satEnergy(s);
+  const solarPer = v(cost('solar', n)) / (20 * (curve(n) - curve(n - 1)) * k);
+  const satPer = v(cost('sat', 1)) / satEnergy(s);
   // I satelliti si perdono negli attacchi: li preferisco solo se costano molto meno.
   if ((s.p.l.shipyard || 0) >= 1 && solarPer > 3 * satPer) {
     const e = energy(s);
@@ -162,26 +169,42 @@ function energyStep(s) {
   }
   return { id: 'solar', n, per: solarPer };
 }
+// Che cosa rende un pianeta nuovo in ogni posizione. Il bonus del cristallo arriva dai dati dell'universo, quello del metallo e le temperature medie sono regole fisse del gioco.
+const POSM = { 6: .17, 7: .23, 8: .35, 9: .23, 10: .17 }, POSC = { 1: .4, 2: .3, 3: .2 }, POST = [0, 240, 190, 140, 90, 80, 70, 60, 50, 40, 30, 20, 10, -30, -70, -110];
+function positions(s, u = {}) { // dalla migliore; v = valore rispetto alla posizione 8
+  const w = prices(s), l = { metal: Math.max(22, lvl(s, 'metal')), crystal: Math.max(19, lvl(s, 'crystal')), deut: Math.max(17, lvl(s, 'deut')) };
+  const at = pos => { const c = u[`resourceProductionIncreaseCrystalPos${pos}`]; return 30 * curve(l.metal) * (1 + (POSM[pos] || 0)) * w[0] + 20 * curve(l.crystal) * (1 + Number(c ?? POSC[pos] ?? 0)) * w[1] + 10 * curve(l.deut) * (1.44 - .004 * POST[pos]) * w[2]; };
+  const ref = at(8); return Array.from({ length: 15 }, (_, i) => ({ pos: i + 1, v: at(i + 1) / ref })).sort((a, b) => b.v - a.v);
+}
+// Quanto vale oggi ogni risorsa: quella che manca per i prossimi acquisti vale di più, quella che avanza di meno. s.pool = produzione e scorte di tutto l'impero.
+const PULL = 1; // 0 = valori fissi
+function prices(s) {
+  const base = [1, 1.5, 3], prod = (s.pool?.prod || production(s)).map(x => Math.max(1, x)), res = s.pool?.res || s.p.res || [0, 0, 0], want = [0, 0, 0];
+  for (const id of [...MINES, 'astro', 'plasma']) cost(id, lvl(s, id) + 1).forEach((x, i) => { want[i] += x; });
+  const hours = want.map((x, i) => Math.max(0, x - res[i] * .5) / prod[i] + x * .02 / prod[i]), mean = Math.max(1e-9, (hours[0] + hours[1] + hours[2]) / 3);
+  return base.map((b, i) => b * Math.min(3, Math.max(.25, hours[i] / mean)) ** PULL);
+}
 function bestMine(s) {
-  const now = msu(production(s, true)), e = energy(s), per = energyStep(s).per;
+  const w = prices(s), v = c => c[0] * w[0] + c[1] * w[1] + c[2] * w[2];
+  const now = v(production(s, true)), e = energy(s), per = energyStep(s, v).per;
   const out = MINES.map(id => {
     const n = lvl(s, id) + 1, a = withLevel(s, id, n), short = Math.max(0, energy(a).used - e.used);
-    return { id, n, payback: (msu(cost(id, n)) + short * per) / (msu(production(a, true)) - now) };
+    return { id, n, payback: (v(cost(id, n)) + short * per) / (v(production(a, true)) - now) };
   });
-  const free = maxCrawlers(s) - (s.p.l.crawler || 0), sum = m => m.reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0);
+  const free = maxCrawlers(s) - (s.p.l.crawler || 0), sum = m => m.reduce((a, x) => a + (I[x.id] ? v(cost(x.id, x.n)) : 0), 0);
   if (free > 0) { // i Crawler si valutano anche quando mancano i requisiti: in simulazione rendono quasi un quinto in più a partita avanzata
-    const chain = missing(s, I.crawler.p), n = chain.length ? free : Math.min(20, free), gain = msu(production(withLevel(s, 'crawler', (s.p.l.crawler || 0) + n), true)) - now;
-    const payback = (sum(chain) + msu(cost('crawler', n)) + n * 50 * per) / gain;
+    const chain = missing(s, I.crawler.p), n = chain.length ? free : Math.min(20, free), gain = v(production(withLevel(s, 'crawler', (s.p.l.crawler || 0) + n), true)) - now;
+    const payback = (sum(chain) + v(cost('crawler', n)) + n * 50 * per) / gain;
     if (gain > 0 && (!chain.length || s.p.main)) out.push(chain.length ? { ...chain[0], payback, why: 'Sbloccare i Crawler' } : { id: 'crawler', n, payback });
   }
   if (s.p.main) { // ricerche che rendono su tutto l'impero. Stimo le colonie simili al pianeta principale.
     // il costo comprende i prerequisiti che mancano, e si parte dal primo di questi
     const n = lvl(s, 'plasma') + 1, chain = missing(s, { plasma: n });
-    out.push({ ...chain[0], payback: sum(chain) / (s.nPlanets * (msu(production(withLevel(s, 'plasma', n), true)) - now)), why: 'La Tecnologia dei plasma' });
+    out.push({ ...chain[0], payback: sum(chain) / (s.nPlanets * (v(production(withLevel(s, 'plasma', n), true)) - now)), why: 'La Tecnologia dei plasma' });
     if (s.nPlanets < 15) {
       const grow = missing(s, { planets: s.nPlanets + 1 }); let c = sum(grow);
       // una colonia nuova va portata due livelli sotto il pianeta principale per rendere circa il 70%
-      for (const id of [...MINES, 'solar']) for (let k = 1; k <= lvl(s, id) - 2; k++) c += msu(cost(id, k));
+      for (const id of [...MINES, 'solar']) for (let k = 1; k <= lvl(s, id) - 2; k++) c += v(cost(id, k));
       out.push({ ...grow[0], payback: c / (0.7 * now), why: 'Un altro pianeta' });
     }
   }
@@ -192,9 +215,11 @@ function bestMine(s) {
 // Difesa che cresce con la produzione: vale quanto il bottino di circa 10 ore, metà di ciò che c'è a terra, quindi la spesa totale resta intorno a 5 ore di produzione.
 // Solo ciò che è già sbloccato. Le quantità salgono a scatti di un quarto, altrimenti ogni livello di miniera chiederebbe qualche pezzo in più.
 const step = n => { if (n < 5) return Math.ceil(n); let k = 5; while (k * 1.25 <= n) k = Math.ceil(k * 1.25); return k; };
+// Il pianeta centrale è la cassaforte: ci passano le risorse di tutti, quindi va difeso di più delle colonie.
+const vault = s => s.bunker ? 2 : s.p.main && s.pool ? Math.min(3, Math.max(1, msu(s.pool.prod) / 3 / Math.max(1, msu(production(s))))) : 1;
 function shield(s) {
   if ((s.p.l.rocket || 0) < 15) return null; // prima le difese di base delle tappe
-  const t = Object.fromEntries(defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list.map(x => [x.id, I[x.id].max || step(x.n * (s.guard?.k ?? 1))]));
+  const t = Object.fromEntries(defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list.map(x => [x.id, I[x.id].max || step(x.n * (s.guard?.k ?? 1) * vault(s))]));
   return missing(s, t).length ? { n: 'Difesa in proporzione', why: 'Produci di più, quindi c\'è più da rubare: le difese salgono insieme, con una spesa di poche ore di produzione.', h: AFFORD * s.speed, t } : null; // la notte dura uguale a ogni velocità
 }
 // Quanto difendere, da 0,5 a 3 volte la misura base: si simula l'attacco di chi può davvero arrivare e si sceglie la spesa che in un mese costa meno, tra difese e furti.
@@ -262,6 +287,7 @@ function currentGoal(s) {
     const at = phasesFor(s).findIndex(f => missing(s, f.t).length);
     if (missing(s, t).length) return { n: 'Difesa urgente', why: 'Ti hanno spiato o attaccato da poco: prima si rende il pianeta poco conveniente, poi si torna a crescere.', urgent: true, t, ...(s.p.main && at >= 0 ? { k: at } : {}) };
   }
+  if (!s.p.main && s.pool && s.goal === 'guided' && !missing(s, COLONY[1].t).length && s.tech.combustion >= 6) { const n = Math.min(400, Math.ceil(3 * production(s).reduce((a, b) => a + b, 0) / room(s, 'largeCargo'))); if (lvl(s, 'largeCargo') < n * .7) return { n: 'Cargo della colonia', why: 'Portano al pianeta centrale quello che qui avanza: così ogni pianeta può fare solo ciò che gli riesce meglio.', h: 24 * s.speed, t: { largeCargo: n } }; }
   if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); if (s.link > lvl(s, 'lab') && f !== COLONY[0]) return { n: 'Laboratorio per la Rete', why: 'La Rete di ricerca intergalattica somma i laboratori dei pianeti: tutte le ricerche durano meno.', h: 48 * s.speed, t: { lab: s.link } }; const d = !f && shield(s); if (f || d) return { ...(f || d) }; }
   if (!s.p.main || s.goal === 'eco') return { n: s.p.main ? 'Crescita economica' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} };
   if (s.goal !== 'guided') return { n: s.goal.id === 'planets' ? `${s.goal.n} pianeti` : `${I[s.goal.id].n} ${s.goal.n}`, why: 'Obiettivo scelto da te.', t: { [s.goal.id]: s.goal.n } };
@@ -305,6 +331,18 @@ function linkLab(s, c) {
   }
   return best;
 }
+// Campi quasi finiti: prima il Terraformatore. Se non si può ancora fare si restituisce un lavoro che non occupa campi.
+function makeRoom(s, st) {
+  const left = roomLeft(s); if (left > 4 || I[st.id].q !== 'b' || st.id === 'terraformer') return st;
+  const n = lvl(s, 'terraformer') + 1, chain = missing(s, { terraformer: n }).filter(x => s.p.main || I[x.id].q !== 'r'), fits = chain.filter(x => I[x.id].q === 'b').length <= left, spare = energy(s).made - energy(s).used, need = 1000 * 2 ** (n - 1) - spare;
+  const why = `Restano ${Math.max(0, left)} campi: il Terraformatore ne aggiunge`, can = x => !(s.skip && (s.skip.has(I[x.id].q) || s.skip.has(x.id))) && !missing(s, I[x.id].p || {}).length;
+  if (fits && chain.length) {
+    if (chain[0].id === 'terraformer' && need > 0 && !s.skip?.has('s') && lvl(s, 'shipyard')) return { id: 'sat', n: Math.ceil(need / satEnergy(s)), why: 'Il Terraformatore chiede energia libera per partire' };
+    const x = chain.find(can); if (x && !(x.id === 'terraformer' && need > 0)) return { ...x, why };
+  }
+  if (left > 1) return st; // l'ultimo campo resta per quando il Terraformatore sarà possibile
+  const d = defence(s).list.find(x => !I[x.id].max && !s.skip?.has('s')); return d ? { id: d.id, n: Math.max(10, d.n - d.have), why: 'Campi finiti: qui le risorse vanno in difese o ad altri pianeti' } : st;
+}
 function nextStep(s) {
   const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s);
   let miss = missing(s, goal.t);
@@ -322,6 +360,8 @@ function nextStep(s) {
   }
   if (st.id === 'colonize') return st;
   if (!goal.urgent) st = quicker(s, st) || st;
+  st = makeRoom(s, st);
+  if (st.id === 'graviton') { const e = energy(s), gap = 300000 * 3 ** (st.n - 1) - (e.made - e.used); if (gap > 0) st = { id: 'sat', n: Math.ceil(gap / satEnergy(s)), why: 'La Tecnologia gravitonica chiede 300.000 di energia libera' }; }
 
   const after = [...MINES, 'crawler'].includes(st.id) ? energy(withLevel(s, st.id, st.id === 'crawler' ? lvl(s, 'crawler') + st.n : st.n)) : energy(s);
   if (after.made < after.used && st.id !== 'solar') {
@@ -476,28 +516,43 @@ function dangers(s, scan, u = {}, count = 4) {
   }
   return Object.values(seen).filter(x => x.mil > scan.me.mil).sort((a, b) => b.mil / (b.d + 5) - a.mil / (a.d + 5)).slice(0, count);
 }
-const COLPOS = [8, 9, 7, 8, 14, 10, 6, 15, 9]; // posizione consigliata per il 2o, 3o, ... pianeta
+// Ruoli delle colonie, nell'ordine in cui conviene fondarle. Provato con le regole dell'universo Dawn, pianeta per pianeta: unire metallo e cristallo rende circa il 20% in più che tutte in posizione 8.
+const ROLES = { metal: { n: 'Metallo e spazio', pos: [8, 9, 7], t: 'più metallo e più campi' }, crystal: { n: 'Cristallo ed energia', pos: [1, 2, 3], t: 'più cristallo, e i satelliti rendono quasi il doppio' }, deut: { n: 'Deuterio', pos: [15, 14, 13], t: 'il carburante della flotta' } };
+const ORDER = ['metal', 'metal', 'crystal', 'crystal', 'crystal', 'metal', 'crystal', 'metal', 'deut', 'metal', 'crystal', 'deut'];
+const reach = (pos, astro) => astro >= ({ 1: 8, 2: 6, 3: 4, 13: 4, 14: 6, 15: 8 }[pos] || 1); // le posizioni estreme chiedono più Astrofisica
+const roleAt = pos => Object.keys(ROLES).find(k => ROLES[k].pos.includes(pos)) || null;
+function nextRole(own, astro = 99) { // own = posizioni delle colonie che hai già
+  const have = {}; for (const p of own) { const k = roleAt(p); if (k) have[k] = (have[k] || 0) + 1; }
+  for (const k of ORDER) { if (have[k]) have[k]--; else if (ROLES[k].pos.some(p => reach(p, astro))) return k; } return 'metal';
+}
+// Bunker: il pianeta grande lontano dalla folla. Dal sesto pianeta in poi, uno solo, in una galassia confinante (l'universo può essere circolare: la 7 tocca la 1).
+const needsBunker = (scan, own, home, n, u) => n >= 6 && scan.far && (u.galaxies || 1) > 1 && !own.some(x => coord(x) && coord(x)[0] !== coord(home)[0]);
 // Sistemi con il posto libero: vicini abbastanza per trasporti economici, lontani abbastanza per un fleetsave lungo, con inattivi intorno e pochi giocatori forti.
-function colonySpots(scan, own, home, n, u = {}, count = 3) {
+function colonySpots(scan, own, home, n, u = {}, count = 3, astro = 99) {
   const h = coord(home); if (!scan || !h) return [];
-  const N = u.systems || 499, pos = COLPOS[n - 2] || 8, taken = new Set(scan.ps.map(x => `${x[1]}:${x[2]}|${x[0]}`)), mine = own.map(coord).filter(Boolean), out = [];
-  const far = n <= 3 ? [12, 45] : n <= 6 ? [25, 80] : [40, 95], near = scan.ps.filter(x => x[0] === h[0]);
-  for (let sy = 1; sy <= N; sy++) {
-    const d = ring(sy, h[1], u); if (d < far[0] || d > far[1]) continue;
-    if (mine.some(m => m[0] === h[0] && ring(m[1], sy, u) < 8)) continue;
-    const p = [pos, pos === 14 ? 15 : pos === 15 ? 14 : pos + 1, pos === 15 ? 13 : pos - 1].find(x => !taken.has(`${sy}:${x}|${h[0]}`)); if (!p) continue;
-    let prey = 0, full = 0; const strong = new Set();
-    for (const x of near) { const q = ring(x[1], sy, u), pl = scan.pl[x[3]]; if (q > 15) continue; if (q === 0) full++; if (/i/i.test(pl[2]) && !/[vb]/.test(pl[2])) prey++; else if (q <= 8 && pl[0] !== scan.me.id && pl[6] > Math.max(500, scan.me.mil * 3)) strong.add(pl[0]); }
-    out.push({ at: `${h[0]}:${sy}:${p}`, pos: p, d, prey, foe: strong.size, score: prey * .5 - strong.size * .6 - Math.abs(p - pos) * 1.5 - full * .15 - d * .02 });
+  const N = u.systems || 499, G = u.galaxies || 1, role = nextRole(own.filter(x => x !== home).map(x => coord(x)?.[2]), Math.max(astro, 2 * n - 3)), group = ROLES[role].pos.filter(p => reach(p, Math.max(astro, 2 * n - 3)));
+  const taken = new Set([...scan.ps, ...(scan.far || []), ...own.map(coord).filter(Boolean)].map(x => `${x[0]}:${x[1]}:${x[2]}`)), mine = own.map(coord).filter(Boolean), out = [], bunker = role === 'metal' && needsBunker(scan, own, home, n, u);
+  const side = g => ((g - 1 + G) % G) + 1, gals = !bunker ? [h[0]] : u.donutGalaxy === 0 ? [h[0] - 1, h[0] + 1].filter(g => g > 0 && g <= G) : [...new Set([side(h[0] - 1), side(h[0] + 1)])];
+  for (const g of gals) {
+    const near = bunker ? scan.far.filter(x => x[0] === g).map(x => [x[1], [0, '', x[3] ? '' : 'v', 0, 0, 0, x[4]]]) : scan.ps.filter(x => x[0] === g).map(x => [x[1], scan.pl[x[3]]]);
+    for (let sy = 1; sy <= N; sy++) {
+      const d = ring(sy, h[1], u); if (!bunker && d > 60) continue; if (mine.filter(m => m[0] === g && m[1] === sy).length >= 2) continue; // al massimo due per sistema: uno solo scoperto non li espone tutti
+      const p = group.find(x => !taken.has(`${g}:${sy}:${x}`)); if (!p) continue;
+      let prey = 0, full = 0, crowd = 0; const strong = new Set(), wide = bunker ? 25 : 8;
+      for (const [y, pl] of near) { const q = ring(y, sy, u); if (q > 25) continue; if (q === 0) full++; const idle = /i/i.test(pl[2]) && !/[vb]/.test(pl[2]); if (idle && q <= 15) prey++; else if (!idle && !/v/.test(pl[2]) && pl[0] !== scan.me.id) { crowd++; if (q <= wide && pl[6] > Math.max(500, scan.me.mil * 3)) strong.add(pl[0]); } }
+      // vicino a casa: i cargo fanno la spola. I satelliti dei pianeti di cristallo si perdono negli attacchi, quindi lì i vicini forti pesano di più. Il bunker cerca solo la calma.
+      const score = bunker ? -strong.size * 2 - crowd * .3 - full * .15 : prey * .1 - strong.size * (role === 'crystal' ? 1.2 : .6) - group.indexOf(p) * 1.5 - full * .15 - d * .08;
+      out.push({ at: `${g}:${sy}:${p}`, pos: p, role, bunker, d, prey, foe: strong.size, crowd, score });
+    }
   }
   out.sort((a, b) => b.score - a.score);
   const pick = [];
-  for (const x of out) if (pick.length < count && !pick.some(y => ring(coord(y.at)[1], coord(x.at)[1], u) < 5)) pick.push(x);
+  for (const x of out) if (pick.length < count && !pick.some(y => coord(y.at)[0] === coord(x.at)[0] && ring(coord(y.at)[1], coord(x.at)[1], u) < 5)) pick.push(x);
   return pick;
 }
 // Il pianeta vale il posto che occupa? Un impianto completo (miniere, energia, depositi, fabbriche) riempie circa 160-180 campi.
-function planetView(p, main) {
-  const pos = coord(p.coord)?.[2], f = p.fields, role = main ? 'Centro: ricerca, cantiere e flotta' : pos >= 13 ? 'Deuterio' : pos >= 7 && pos <= 9 ? 'Metallo e produzione generale' : pos <= 3 ? 'Cristallo ed energia dai satelliti' : 'Produzione equilibrata';
+function planetView(p, main, bunker) {
+  const pos = coord(p.coord)?.[2], f = p.fields, kind = roleAt(pos), role = main ? 'Centro e cassaforte: ricerca, cantiere, flotta e difese più alte' : bunker ? 'Bunker: grande, in una zona tranquilla, difese doppie. Tiene le risorse quando il centro è sotto tiro' : kind ? `${ROLES[kind].n}: ${ROLES[kind].t}` : 'Produzione equilibrata';
   if (!f?.max) return { role };
   const built = Object.entries(p.l).reduce((a, [id, n]) => a + (I[id]?.q === 'b' ? n : 0), 0) || f.used, left = f.max - f.used, low = pos >= 13 ? 100 : 130;
   if (main) return { role, v: left <= 8 && f.used > 60 ? 'full' : 'keep', t: left <= 8 && f.used > 60 ? `Restano ${left} campi: costruisci il Terraformatore (serve Naniti 1).` : `${f.max} campi: non si abbandona, qui hai già investito.` };
@@ -610,7 +665,7 @@ const DAILY = [
   { id: 'auc', n: 'Asta', d: 'Oggetti pagati in risorse. Se ti superano, le risorse offerte non tornano: punta poco e solo verso la fine.' },
 ];
 
-const PAGE = id => I[id].d ? 'Difesa' : I[id].q === 'r' ? 'Ricerca' : I[id].q === 's' && !FIXED.includes(id) ? 'Cantiere' : ['robot', 'nanite', 'shipyard', 'lab'].includes(id) ? 'Strutture' : 'Risorse';
+const PAGE = id => I[id].d ? 'Difesa' : I[id].q === 'r' ? 'Ricerca' : I[id].q === 's' && !FIXED.includes(id) ? 'Cantiere' : ['robot', 'nanite', 'shipyard', 'lab', 'terraformer'].includes(id) ? 'Strutture' : 'Risorse';
 
 // Difesa pari al bottino di una notte: chi attacca deve perdere più di quanto ruba.
 function defence(s) {
@@ -645,7 +700,7 @@ const RF = {
   deathstar: { smallCargo: 250, largeCargo: 250, lightFighter: 200, heavyFighter: 100, cruiser: 33, battleship: 30, colony: 250, recycler: 250, probe: 1250, sat: 1250, bomber: 25, destroyer: 5, rocket: 200, lightLaser: 200, heavyLaser: 100, gauss: 50, ionCannon: 100, battlecruiser: 15, crawler: 1250, pathfinder: 30, reaper: 10 },
 };
 const TYPES = Object.keys(U), MAXU = 4000;
-const unitName = id => I[id]?.n || (id === 'deathstar' ? 'Morte Nera' : id);
+const unitName = id => I[id]?.n || id;
 const total = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
 const known = o => Object.fromEntries(Object.entries(o || {}).filter(([k, n]) => U[k] && n > 0));
 
@@ -808,4 +863,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

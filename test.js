@@ -80,7 +80,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert(!E.targets(s, scan, u, new Set(['1:105:4'])).some(x => x.at === '1:105:4'));
   assert.deepEqual(E.dangers(s, scan, u).map(x => x.name), ['attivo'], 'il gigante è fermato dalla protezione');
   assert.deepEqual([1000, 1e5, 1e6].map(x => E.protection(x, u)), [5, 10, 0]);
-  const c = E.colonySpots(scan, ['1:100:8'], '1:100:8', 2, u); assert.equal(c.length, 3); for (const x of c) assert(!scan.ps.some(q => q.slice(0, 3).join(':') === x.at) && x.d >= 12);
+  const c = E.colonySpots(scan, ['1:100:8'], '1:100:8', 2, u); assert.equal(c.length, 3); for (const x of c) assert(!scan.ps.some(q => q.slice(0, 3).join(':') === x.at) && x.d <= 60 && x.pos >= 7 && x.pos <= 9);
   const pv = (max, l, coord, m) => E.planetView({ coord, fields: { used: 5, max }, l }, m).v; assert.equal(pv(95, {}, '1:1:8'), 'drop'); assert.equal(pv(95, { metal: 25, crystal: 20 }, '1:1:8'), 'small'); assert.equal(pv(95, {}, '1:1:8', true), 'keep'); assert.equal(pv(110, {}, '1:1:15'), 'keep'); assert.equal(pv(240, {}, '1:1:8'), 'keep');
   { // tempi: si accorciano solo quando a frenare è la coda, non le risorse; nessuna attesa della colonia a cantieri liberi
     const big = (o = {}, l = {}) => S({ speed: 8, rspeed: 8, nPlanets: 6, tech: { computer: 10, energy: 8 }, ...o, p: { main: true, temp: 40, l: { metal: 30, crystal: 27, deut: 25, solar: 28, robot: 10, shipyard: 8, lab: 8, ...l }, k: [4, 4, 4], res: [5e6, 3e6, 1e6] } });
@@ -97,6 +97,16 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
     const col = (at, lab) => ({ ...h({}, []), at, p: { main: false, temp: 30, l: { metal: 22, crystal: 19, deut: 16, solar: 22, robot: 8, lab }, res: [1e5, 1e5, 1e5] } });
     const slow = o => ({ ...h({ network: 1, astro: 16, plasma: 11 }, [0, 0]), ...o }), n = E.linkLab(slow(), col(0, 0)); assert(n >= 3 && n <= 12, 'conviene ' + n); assert.equal(E.linkLab(slow({ rspeed: 4000 }), col(0, 0)), 0, 'ricerche già veloci');
     const c = E.plan({ ...col(0, 0), link: n, goal: 'guided' }, 20); assert(c.some(x => x.id === 'lab')); assert(!E.plan({ ...col(0, 0), goal: 'guided' }, 20).some(x => x.id === 'lab')); console.log('laboratorio in colonia fino a', n);
+  }
+  { // ruoli dei pianeti, valore delle risorse, campi, Morte Nera
+    assert.deepEqual([[], [8], [8, 1], [8, 8], [8, 3, 7, 2, 9, 1, 8, 1], [5]].map(x => E.nextRole(x)), ['metal', 'metal', 'metal', 'crystal', 'deut', 'metal']); const far = [[7, 100, 8, 1, 99999], [7, 101, 9, 1, 5], [2, 300, 8, 1, 10]], bk = E.colonySpots({ me: { id: 1, mil: 100 }, ps: [], pl: [], far }, ['1:10:6', '1:11:8', '1:12:8', '1:12:3', '1:13:2'].concat('1:14:1'), '1:10:6', 7, { systems: 499, galaxies: 7, donutGalaxy: 1 }, 5, 11);
+    assert(bk.length && bk.every(x => x.bunker && /^[72]:/.test(x.at) && x.pos === 8 && x.crowd === 0), JSON.stringify(bk[0])); const cr = E.colonySpots({ me: { id: 1, mil: 100 }, ps: [], pl: [], far }, ['1:499:6', '1:1:8', '1:2:8'], '1:499:6', 4, { systems: 499, galaxies: 7 }, 1, 5); assert(cr[0].role === 'crystal' && cr[0].pos === 3 && cr[0].d <= 6, JSON.stringify(cr[0]));
+    assert.equal(E.nextRole([8, 8], 3), 'metal', 'senza Astrofisica 4 niente posizione 3');
+    const b = (l, x = {}) => S({ speed: 10, rspeed: 20, cls: 'collector', nPlanets: 5, tech: { energy: 12, computer: 10, astro: 9, plasma: 6 }, ...x, p: { main: true, temp: 60, l: { metal: 30, crystal: 27, deut: 25, solar: 31, robot: 10, shipyard: 12, lab: 12, nanite: 2, mStore: 14, cStore: 14, dStore: 14, ...l }, res: [1e7, 1e7, 1e7], ...x.p } });
+    const pool = res => ({ prod: [4e6, 1e6, 5e5], res }), w = E.prices(b({}, { pool: pool([5e8, 0, 1e7]) })), z = E.prices(b({}, { pool: pool([0, 5e8, 1e7]) })); assert(w[1] / w[0] > 3 && z[1] / z[0] < 1.5, 'la risorsa che manca vale di più');
+    const tight = b({}, { p: { main: true, temp: 60, fields: { used: 230, max: 232 }, l: b({}).p.l, res: [1e8, 1e8, 1e8] } }), p = E.plan(tight, 25); assert(p.some(x => x.id === 'terraformer'), 'campi quasi finiti'); let f = tight; for (const x of p) { f = E.apply(f, x); assert(f.p.fields.used <= f.p.fields.max, 'mai oltre i campi'); }
+    const full = b({ nanite: 0, robot: 3 }, { tech: {}, p: { main: false, temp: 60, fields: { used: 232, max: 232 }, l: { ...b({}).p.l, nanite: 0, robot: 3 }, res: [1e8, 1e8, 1e8] } }); assert(E.plan(full, 1)[0].id !== 'metal' && E.I[E.plan(full, 1)[0].id].q === 's', 'senza campi niente edifici');
+    const last = E.plan(b({}, { goal: { id: 'deathstar', n: 1 }, tech: { energy: 12, hyper: 8, hyperDrive: 7, shield: 6 } }), 60).map(x => x.id); assert(last.includes('sat') && last.includes('graviton') && last.indexOf('sat') < last.indexOf('graviton') && last.indexOf('graviton') < last.indexOf('deathstar'), last.join());
   }
   { // fasce orarie e crescita degli altri
     const band = (id, h) => h % 24 < 4 ? h : h + 24 - h % 24, C = S({ cls: 'collector', p: { main: true, temp: 67, l: {}, res: [500, 500, 0] } }), a = E.forecast(C, 0, [7, 30]), b = E.forecast(C, 0, [7, 30], band), n = E.forecast(C, 0, [7, 30], (id, h) => id === 'rocket' ? band(id, h) : h);
