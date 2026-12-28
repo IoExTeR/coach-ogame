@@ -328,7 +328,7 @@ function spendDown(i, e, may) {
 // Ricerca libera e laboratorio di una colonia pronto da pagare: prima quello, perché con una ricerca in corso il gioco non lo lascia ampliare.
 const labDue = i => i === home() && st.planets.some((p, k) => links[p.pid] && !unread(k).length && !held(`${p.pid}.lab`) && startable(sim(k), planFor(k, 20).filter(auto), busyOn(k)).b?.id === 'lab');
 function pilotPick(i) {
-  const e = exposed(i), may = x => auto(x) || (!!e && banded(part(x.id))), busy = busyOn(i), free = x => x && !held(`${st.planets[i].pid}.${x.id}`), P = planFor(i, 20).filter(may), go = startable(sim(i), P, busy);
+  const e = exposed(i), may = x => auto(x) || (!!e && banded(part(x.id))), busy = busyOn(i), free = x => x && !held(`${st.planets[i].pid}.${x.id}`), P = planFor(i, 20).filter(may), go = startable(sim(i), P, busy, i === home() && may({ id: 'weapon' }) && !unread(i).length);
   if (go.r && labDue(i)) delete go.r;
   // la fascia sta per finire: per ogni coda il lavoro del piano che copre meglio le ore di fermo
   for (const q of ['b', 'r']) if (go[q] && banded(q) && does(q) && minutesTo(st.pilot[q].z) < 45) { const x = away(sim(i), planFor(i, 40).filter(auto), minutesTo(st.pilot[q].a) / 60, busy)[q]; if (x?.id) go[q] = x; }
@@ -545,7 +545,7 @@ function soonest(i, max = 60, none = 1) {
   const s = sim(i), pr = production(s), cap = caps(s), P = planFor(i, 20).filter(auto), busy = busyOn(i), pid = st.planets[i].pid, lab = labDue(i);
   for (let m = 0; m <= max; m += m < 10 ? 2 : 5) {
     const h = m / 60, b = Object.fromEntries(Object.entries(busy).map(([k, v]) => [k, typeof v === 'number' && !['lab', 'site'].includes(k) ? v - h : v]).filter(x => x[1] > 0)), x = { ...s, p: { ...s.p, res: s.p.res.map((v, k) => v >= cap[k] ? v : Math.min(cap[k], v + pr[k] * h)) } };
-    const go = startable(x, P, b); if (go.r && lab) delete go.r;
+    const go = startable(x, P, b, i === home() && does('r') && !unread(i).length); if (go.r && lab) delete go.r;
     if (['b', 'r', 's'].some(q => go[q] && !((st.pilotSkip || {})[`${pid}.${go[q].id}`] > Date.now() + m * 60000))) return h;
   }
   return P.length ? 1 : none;
@@ -1016,7 +1016,7 @@ function decide() {
   let labFree = true;
   st.planets.forEach((p, i) => {
     if (!p.seen?.metal || unread(i).length) return; const busy = busyOn(i), si = sim(i), P = planFor(i, 14);
-    const go = toSleep < .75 ? away(si, P, sleepHours(), busy) : startable(si, P, busy); // prima di dormire: lavori che coprono la notte
+    const go = toSleep < .75 ? away(si, P, sleepHours(), busy) : startable(si, P, busy, i === h); // prima di dormire: lavori che coprono la notte
     for (const q of ['b', 'r', 's']) {
       const x = go[q]; if (!x?.id || (q === 'r' && !labFree)) continue; if (q === 'r') labFree = false;
       const pg = PAGE(x.id), urgent = I[x.id].d && threatened(i);

@@ -187,4 +187,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   for (let i = 0; i < 12; i++) { const g = E.currentGoal(x); assert.equal(g.n, 'Crescita continua'); const [id] = Object.keys(g.t); if (!id) break; seen.add(id); x = { ...x, tech: { ...x.tech, [id]: g.t[id] } }; }
   assert(seen.size >= 3 && seen.has('combustion')); assert.equal(E.beyond({ ...s, skip: new Set(['r']) }), null); assert.equal(E.beyond({ ...s, p: { ...s.p, main: false } }), null); assert(E.plan(s, 20).length === 20);
 }
+{ // laboratorio fermo: ricerca breve ed economica, mai se ferma quella del piano, mai prima del settimo pianeta, mai a coda occupata
+  const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 8, pool: { prod: [3e6, 1e6, 5e5], res: [5e6, 5e6, 5e6] }, tech: { energy: 8, laser: 12, ion: 5, combustion: 6, impulse: 4, spy: 8, computer: 10, astro: 15, shield: 6, weapon: 6, armour: 6, hyper: 5, plasma: 9 }, p: { main: true, temp: 40, l: { metal: 30, crystal: 25, deut: 23, solar: 26, robot: 10, shipyard: 8, lab: 11, largeCargo: 50 }, res: [5e6, 5e6, 5e6] } };
+  const far = [{ id: 'astro', n: 16, cost: [9e9, 9e9, 9e9], start: 40 }], f = E.filler(s, far); assert(f && E.I[f.id].q === 'r' && f.dur <= 12 && f.cost.reduce((a, b) => a + b) < 2e6);
+  assert.equal(E.startable(s, far, {}, true).r.id, f.id); assert.equal(E.startable(s, far, {}).r, undefined); assert.equal(E.startable(s, far, { r: 2 }, true).r, undefined); assert.equal(E.startable(s, far, { lab: 2 }, true).r, undefined);
+  assert.equal(E.filler(s, [{ ...far[0], start: 0 }]), null); assert.equal(E.filler({ ...s, nPlanets: 4 }, far), null); assert.equal(E.filler({ ...s, goal: 'eco' }, far), null); assert.equal(E.filler({ ...s, p: { ...s.p, main: false } }, far), null);
+}
 console.log('OK');

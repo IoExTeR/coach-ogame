@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 43; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 44; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -302,11 +302,15 @@ function allyWork(s) {
 // Oltre le tappe: le ricerche militari, i motori e le comunicazioni salgono sempre con l'economia. Un livello alla volta, il più conveniente, se costa poche ore dell'impero e non tiene occupato a lungo il laboratorio.
 const BEYOND = 16; // ore di produzione dell'impero per livello
 const BEYONDT = 150; // ore di laboratorio per livello. In simulazione, a tappe finite questa coppia non toglie punti; cominciare prima ne toglie fino al 30% perché ferma Astrofisica e Plasma
-function beyond(s) {
-  if (!s.p.main || s.skip?.has('r')) return null; const prod = msu(s.pool?.prod || production(s)), has = (...ids) => ids.some(id => lvl(s, id) > 0); let best = null;
-  for (const [id, w, why, ok = true] of [['weapon', 1, 'Navi e difese colpiscono più forte.'], ['shield', 1, 'Navi e difese assorbono più colpi.'], ['armour', 1, 'Navi e difese resistono di più.'],
+const longRun = s => {
+  const has = (...ids) => ids.some(id => lvl(s, id) > 0);
+  return [['weapon', 1, 'Navi e difese colpiscono più forte.'], ['shield', 1, 'Navi e difese assorbono più colpi.'], ['armour', 1, 'Navi e difese resistono di più.'],
     ['combustion', .5, 'I cargo volano più in fretta: più raid, spedizioni e trasporti nello stesso tempo.', has('smallCargo', 'largeCargo')], ['computer', .5, 'Ogni livello aggiunge una flotta in volo.'], ['hyper', .5, 'Ogni livello aggiunge il 5% di stiva.', has('largeCargo')],
-    ['impulse', .25, 'Incrociatori e bombardieri più veloci.', has('cruiser', 'bomber')], ['hyperDrive', .5, 'Le navi grandi volano più in fretta e si salvano meglio.', has('battleship', 'battlecruiser', 'destroyer')]]) {
+    ['impulse', .25, 'Incrociatori e bombardieri più veloci.', has('cruiser', 'bomber')], ['hyperDrive', .5, 'Le navi grandi volano più in fretta e si salvano meglio.', has('battleship', 'battlecruiser', 'destroyer')]];
+};
+function beyond(s) {
+  if (!s.p.main || s.skip?.has('r')) return null; const prod = msu(s.pool?.prod || production(s)); let best = null;
+  for (const [id, w, why, ok = true] of longRun(s)) {
     const n = lvl(s, id) + 1, c = msu(cost(id, n)) / w; if (!ok || s.skip?.has(id) || c > BEYOND * prod || missing(s, I[id].p || {}).length || duration(s, id, n) > BEYONDT) continue;
     if (!best || c < best.c) best = { c, id, n, why };
   }
@@ -355,6 +359,8 @@ function quicker(s, st) {
   return best && { id: best.first.id, n: best.first.n, why: best.id === 'network' ? 'Unisce i laboratori dei tuoi pianeti: ogni ricerca dura meno' : best.id === 'lab' ? 'Accorcia tutte le ricerche successive' : best.id === 'shipyard' ? 'Accorcia navi e difese successive' : best.first.id === best.id ? 'Accorcia tutte le costruzioni successive' : `Serve per ${I[best.id].n}: accorcia tutte le costruzioni` };
 }
 // Fin dove portare il laboratorio di una colonia: conta solo in Rete, quindi il conto comprende anche i livelli di Rete che mancano. s = pianeta principale, c = colonia con c.at = suo posto in s.labs. 0 = non conviene.
+// LINKW: ore risparmiate chieste per ogni ora investita nei laboratori delle colonie. Lavorano mentre la cassa è di tutti: con 2 la Rete arriva prima e i punti a 90 giorni salgono dell'1%, con 1 scendono.
+const LINKW = 2;
 function linkLab(s, c) {
   const prod = msu(production(s)), own = msu(production(c)), now = lvl(c, 'lab'), jobs = Array.from({ length: NET }, (_, k) => k % 2 ? ['plasma', lvl(s, 'plasma') + 1 + (k >> 1)] : ['astro', lvl(s, 'astro') + 1 + (k >> 1)]);
   if (!(prod > 0 && own > 0)) return 0;
@@ -363,7 +369,7 @@ function linkLab(s, c) {
     spent += Math.max(duration(x, 'lab', n), msu(cost('lab', n)) / own); x = withLevel(x, 'lab', n);
     const labs = s.labs.map((v, i) => i === c.at ? n : v), rank = labs.filter((v, i) => v > n || (v === n && i < c.at)).length + 1; let h = s, net = 0;
     for (const y of missing(s, { network: rank })) { net += Math.max(I[y.id].q === 'r' ? duration(h, y.id, y.n) : 0, msu(cost(y.id, y.n)) / prod); h = withLevel(h, y.id, y.n); }
-    const all = WORTH * (spent + net) + hours({ ...h, labs }); if (all < least) { least = all; best = n; }
+    const all = LINKW * (spent + net) + hours({ ...h, labs }); if (all < least) { least = all; best = n; }
   }
   return best;
 }
@@ -473,7 +479,23 @@ function plan(s, count) {
 }
 
 // Cosa avviare adesso: la prima mossa possibile per ogni coda libera. Le mosse che vengono prima nel piano tengono da parte le loro risorse.
-function startable(s, steps, busy = {}) {
+// Laboratorio fermo in attesa di risorse: intanto una ricerca breve ed economica che servirà comunque, se finisce prima che tocchi a quella del piano.
+// Coppia scelta in simulazione: a parità di punti, a 45 giorni armi 12 invece di 9 e combustione 11 invece di 6. Prima del settimo pianeta, o spendendo di più, l'inizio rallenta.
+const FILL = .3; // ore di produzione dell'impero per livello
+const FILLT = 12; // ore di laboratorio per livello
+const FILLP = 7; // pianeti
+function filler(s, steps) {
+  if (!s.p.main || s.goal !== 'guided' || s.nPlanets < FILLP) return null;
+  const prod = msu(s.pool?.prod || production(s)), next = steps.find(x => I[x.id]?.q === 'r'), wait = Math.min(FILLT, next?.start ?? FILLT); let best = null;
+  for (const [id, w, , ok = true] of [...longRun(s), ['laser', .25, '', lvl(s, 'laser') < 12], ['ion', .25, '', lvl(s, 'ion') < 5], ['energy', .25, '', lvl(s, 'energy') < 12]]) {
+    const n = lvl(s, id) + 1, c = cost(id, n), v = msu(c) / w, dur = duration(s, id, n);
+    if (!ok || s.skip?.has(id) || missing(s, I[id].p || {}).length || c.some((x, i) => x > s.p.res[i]) || msu(c) > FILL * prod || dur > wait) continue;
+    if (!best || v < best.v) best = { v, id, n, cost: c, dur, start: 0, why: 'Il laboratorio era fermo: serve più avanti e non rallenta il piano' };
+  }
+  return best;
+}
+// fill = si può usare il laboratorio fermo per una ricerca fuori dal piano
+function startable(s, steps, busy = {}, fill = false) {
   let res = [...s.p.res]; const out = {};
   for (const x of steps) {
     const q = I[x.id]?.q; if (!q) continue;
@@ -484,6 +506,7 @@ function startable(s, steps, busy = {}) {
     if (ok) out[q] = x;
     if (ok || q !== 's' || pay) res = res.map((r, i) => Math.max(0, r - x.cost[i]));
   }
+  if (fill && !out.r && !(busy.r > 0) && !busy.lab && out.b?.id !== 'lab') { const x = filler({ ...s, p: { ...s.p, res: res.map((v, i) => Math.max(v, s.p.res[i] - (out.b?.cost[i] || 0) - (out.s?.cost[i] || 0))) } }, steps); if (x) out.r = x; }
   return out;
 }
 
@@ -899,4 +922,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
