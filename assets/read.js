@@ -299,7 +299,7 @@
     const xy = c => r.querySelector(c)?.textContent.match(/\d+:\d+:\d+/)?.[0] || '', ships = {}; let n = parseInt((r.querySelector('.detailsFleet')?.textContent || '').replace(/\D/g, ''), 10) || 0;
     const tip = [...(r.querySelector('.icon_movement span, .icon_movement_reserve span')?.attributes || [])].map(a => a.value).find(v => v.includes('fleetinfo'));
     if (tip) for (const t of new DOMParser().parseFromString(tip, 'text/html').querySelectorAll('tr')) { const c = t.querySelectorAll('td'); if (c.length === 2) ships[c[0].textContent.replace(':', '').trim()] = /\d/.test(c[1].textContent) ? parseInt(c[1].textContent.replace(/\D/g, ''), 10) : null; }
-    return { id: r.id, m: Number(r.dataset.missionType), back: r.dataset.returnFlight === 'true', at: Number(r.dataset.arrivalTime) * 1000, foe: !!r.querySelector('.countDown.hostile, .countDown .hostile'), from: xy('.coordsOrigin'), to: xy('.destCoords'), n, ships };
+    return { id: r.id, m: Number(r.dataset.missionType), back: r.dataset.returnFlight === 'true', at: Number(r.dataset.arrivalTime) * 1000, foe: r.dataset.returnFlight !== 'true' && !!r.querySelector('.countDown.hostile, .countDown .hostile'), from: xy('.coordsOrigin'), to: xy('.destCoords'), n, ships };
   }).filter(x => x.at > 0);
   if (comp === 'fleetdispatch') out.groups = acs();
   if (comp === 'movement') out.fleets = [...document.querySelectorAll('.fleetDetails[id^="fleet"]')].map(f => ({ id: Number(f.id.slice(5)), m: Number(f.dataset.missionType), back: /^(1|true)$/.test(f.dataset.returnFlight || ''), at: Number(f.dataset.arrivalTime) * 1000, to: f.querySelector('.destinationCoords')?.textContent.match(/\d+:\d+:\d+/)?.[0] || '', rec: !!f.querySelector('.reversal a') })).filter(f => f.id > 0);
