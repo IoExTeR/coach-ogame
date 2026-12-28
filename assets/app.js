@@ -89,10 +89,12 @@ const JOBS = {
   b: ['Edifici', 'Miniere, depositi, strutture.'], r: ['Ricerche', 'Una alla volta, nell\'ordine del Piano.'], s: ['Navi', 'Cargo, sonde, flotta e satelliti.'], d: ['Difese', 'Quelle che chiede il Piano.'],
   exp: ['Spedizioni', 'Riempie i posti liberi.'], trans: ['Trasporti', 'Risorse alle colonie giovani e alle lune.'], deb: ['Detriti', 'Cerca detriti nei sistemi vicini e manda le Riciclatrici.'], col: ['Colonie', 'Fonda il nuovo pianeta nel posto migliore.'],
   spy: ['Spiate agli inattivi', 'Manda le sonde sui bersagli migliori e legge i rapporti.'], raid: ['Attacchi agli inattivi', 'Solo con un rapporto fresco, vittoria sicura e guadagno. Rispetta il limite di attacchi del tuo universo.'],
+  pvp: ['Spiate e attacchi ai giocatori attivi', 'Solo chi il gioco permette di attaccare, non alleato e con punteggio militare non superiore al tuo. Attacca con un rapporto di meno di 15 minuti, senza attività recente e con vittoria sicura. Può rispondere: tieni accesa la protezione.'],
+  lf: ['Forme di vita', 'Edifici e ricerche, quando rendono quanto una miniera.'], moon: ['Luna', 'Edifici della luna, se ne hai una.'],
 };
 const part = id => I[id]?.q === 's' ? (I[id].d ? 'd' : 's') : I[id]?.q, minutes = (x, d) => { const [h, m] = (x || d).split(':'); return +h * 60 + +m; };
 const nowIn = (a, z, t = Date.now()) => { const d = new Date(t), n = d.getHours() * 60 + d.getMinutes(), x = minutes(a, '23:00'), y = minutes(z, '07:30'); return x < y ? n >= x && n < y : n >= x || n < y; };
-const RAID = { spy: 1, raid: 1 }, canRaid = () => !!native?.pilotRaids; // spiate, attacchi e Galassia: dal pacchetto 3.10
+const RAID = { spy: 1, raid: 1, pvp: 1 }, canRaid = () => !!native?.pilotRaids; // spiate, attacchi e Galassia: dal pacchetto 3.10
 const does = (k, t) => { const c = st.pilot?.[k]; return !st.pilotPause && !!c && (!RAID[k] || canRaid()) && (c.m === 1 || (c.m === 2 && nowIn(c.a, c.z, t))); };
 const auto = x => does(part(x.id)), autoOn = () => !st.pilotPause && Object.keys(JOBS).some(k => st.pilot?.[k]?.m && (!RAID[k] || canRaid()));
 // Inattivo secondo l'ultimo rapporto o, se manca, secondo i dati pubblici. Chi è in vacanza non conta.
@@ -100,14 +102,19 @@ function idleAt(at) {
   const r = (st.reports || []).find(r => r.at === at && !r.moon); if (r) return r.idle && !r.vac;
   const c = coord(at), x = c && st.scan?.ps.find(x => x[0] === c[0] && x[1] === c[1] && x[2] === c[2]), f = x && st.scan.pl[x[3]][2]; return !!f && /i/i.test(f) && !/[vba]/.test(f);
 }
-// A quale attività appartiene una mossa del coach. Spiate e attacchi a giocatori attivi non ne hanno una: restano al giocatore.
+function activeAt(at) { const c = coord(at), x = c && st.scan?.ps.find(x => x[0] === c[0] && x[1] === c[1] && x[2] === c[2]); return !!x && prey(st.scan, st.scan.pl[x[3]], st.server || {}); }
+// Contro un attivo il rapporto invecchia in fretta e chi è collegato può spostare tutto.
+const sleepy = at => { const r = (st.reports || []).find(r => r.at === at && !r.moon); return !!r && Date.now() - r.time < 15 * 60000 && !(r.activity >= 0 && r.activity < 15); };
+// A quale attività appartiene una mossa del coach. Quelle senza attività (classe, alleanza, attivi troppo forti) restano al giocatore.
 const queryOf = x => (x.b.match(/data-q="([^"]*)"/)?.[1] || '').replace(/&(amp|#38);/g, '&');
 function kindOf(x) {
   const q = queryOf(x), m = +q.match(/&mission=(\d+)/)?.[1], tech = q.match(/^&cp=\d+&type=7&type=[1-5]&type=(\d+)/)?.[1];
+  if (st.planets.some(p => p.moon && p.moon.id === q.match(/&cp=(\d+)/)?.[1]) && /&type=7&type=2&/.test(q)) return 'moon';
+  if (/&type=7&type=[67]&type=[1-9]/.test(q)) return 'lf';
   if (tech > 0) return part(Object.keys(TID).find(k => TID[k] === +tech));
   if (/&type=7&type=8&/.test(q)) return canRaid() ? 'deb' : undefined;
   if (/^(Salva la flotta|Flotta al sicuro)/.test(x.t)) return 'save';
-  if (m === 1 || m === 6) return idleAt(['galaxy', 'system', 'position'].map(k => q.match(`&${k}=(\\d+)`)?.[1]).join(':')) ? m === 1 ? 'raid' : 'spy' : undefined;
+  if (m === 1 || m === 6) { const at = ['galaxy', 'system', 'position'].map(k => q.match(`&${k}=(\\d+)`)?.[1]).join(':'); return idleAt(at) ? m === 1 ? 'raid' : 'spy' : activeAt(at) && (m === 6 || sleepy(at)) ? 'pvp' : undefined; }
   return { 3: 'trans', 7: 'col', 8: 'deb', 15: 'exp' }[m];
 }
 const PAGES = { Risorse: 'supplies', Strutture: 'facilities', Ricerca: 'research', Cantiere: 'shipyard', Difesa: 'defenses' };
@@ -123,14 +130,32 @@ function pilotFly(urgent) {
   for (const x of decide()) {
     const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent && !x.t.startsWith('Salva'))) continue;
     if (k !== 'save' && does('save') && slotsMax >= 4 && slotsFree < 2) continue; // un posto resta libero per salvare la flotta
-    if (k === 'spy' && tour?.spied >= 4) continue;
     let q = queryOf(x); if (!/&mission=/.test(q)) continue;
+    if (/&mission=6(&|$)/.test(q) && tour?.spied?.[k] >= (k === 'spy' ? 4 : 2)) continue;
     if (k === 'save' && urgent) q = q.replace('&mission=4', '&mission=3'); // un trasporto torna da solo, uno schieramento andrebbe richiamato
     if (k === 'save' && /&mission=1(&|$)/.test(q) && !does('raid')) { // attacchi non autorizzati: senza un altro pianeta la flotta parte in spedizione
       const p = st.planets.find(p => p.pid === q.match(/&cp=(\d+)/)[1] || p.moon?.id === q.match(/&cp=(\d+)/)[1]), c = coord(p?.coord); if (!c || !(st.tech.astro > 0)) continue;
       q = q.replace(/&galaxy=\d+&system=\d+&position=\d+&type=\d+&mission=1/, `&galaxy=${c[0]}&system=${c[1]}&position=16&type=1&mission=15`);
     }
     return { x, k, q: q.replace('type=N', `type=${Date.now() % 1e9}`) };
+  }
+  return null;
+}
+// Forme di vita e luna hanno pagine e code proprie: si apre la pagina una volta per rileggerla, poi si avvia la voce.
+function side() {
+  const open = (key, step) => { if (tour.seen[key]) return null; tour.seen[key] = 1; tour.here = key; return step; };
+  // la pagina Forme di vita si raggiunge come fa il pulsante del coach: indirizzo della Flotta che il lettore trasforma. La missione scritta non parte mai.
+  const life = (pid, page, t = 0) => ({ fly: `&cp=${int(pid)}&type=7&type=${page}&type=${t}&type=0&type=${Date.now() % 1e9}&type=1&mission=3` });
+  for (const p of st.planets) {
+    if (does('moon') && p.moon) { const x = open('m' + p.moon.id, { go: 'facilities', cp: +p.moon.id }); if (x) return x; }
+    if (does('lf') && st.planets.length >= 4) for (const [k, page] of [[true, 6], [false, 7]]) if (!(p.lf || []).some(x => x.t % 1000 < 200 === k) && !held(`lf${page}${p.pid}`)) { hold(`lf${page}${p.pid}`, 1440); return life(p.pid, page); }
+  }
+  for (const x of decide()) {
+    const k = kindOf(x); if ((k !== 'lf' && k !== 'moon') || !does(k) || held('f.' + x.t)) continue;
+    const q = queryOf(x), cp = q.match(/&cp=(\d+)/)[1], [, page, t] = q.match(/&type=7&type=(\d+)&type=(\d+)/), key = 's' + x.t;
+    if (tour.here !== key && tour.here !== 'm' + cp) { const s = open(key, k === 'moon' ? { go: 'facilities', cp: +cp } : life(cp, page, t)); if (s) return s; continue; }
+    tour.here = ''; tour.pend = { side: true, t: x.t, pid: st.planets.find(p => p.pid === cp || p.moon?.id === cp).pid };
+    return { t: +t, n: 1, l: +(x.t.match(/ (\d+), /)?.[1] || 0) };
   }
   return null;
 }
@@ -141,8 +166,10 @@ function pilotStep(first, done) {
   if (tour.pend) {
     const x = tour.pend; tour.pend = null;
     if (x.fly) {
-      if (done) { tour.made++; pilotNote(`${x.t}: partito.`); st.did = { ...st.did, [x.t]: Date.now() }; again(x.pid); if (x.k === 'spy') tour.spied = (tour.spied || 0) + 1; if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 360); }
+      if (done) { tour.made++; pilotNote(`${x.t}: partito.`); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(y => Date.now() - y[1] < 24 * H)), [x.t]: Date.now() }; again(x.pid); if (x.spy) (tour.spied ||= {})[x.k] = (tour.spied[x.k] || 0) + 1; if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 360); }
       else { pilotNote(`${x.t}: il gioco non l'ha accettato.`); hold('f.' + x.t, x.k === 'save' ? 5 : 30); if (x.k === 'col') (st.busy ||= []).push(x.t.match(/\d+:\d+:\d+/)[0]); }
+    } else if (x.side) {
+      if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'avviato' : 'la coda è occupata o mancano requisiti'}.`); hold('f.' + x.t, done ? 60 : 180); again(x.pid);
     } else if (done) {
       const i = st.planets.findIndex(p => p.pid === x.pid), q = I[x.id].q; tour.made++;
       if (i >= 0) st.jobs.push({ k: q + i, id: x.id, n: x.n, q, pi: i, cost: [0, 0, 0], end: Date.now() + Math.max(x.dur || 0, 1 / 60) * H }); // finché la pagina non lo conferma, evita un secondo ordine
@@ -150,7 +177,7 @@ function pilotStep(first, done) {
     } else { pilotNote(`${label(x)}, ${x.name}: il gioco non l'ha accettato. Riprovo tra un'ora.`); hold(`${x.pid}.${x.id}`, 60); }
     best = null;
   }
-  const fly = urgent => { const f = pilotFly(urgent); if (!f) return null; tour.pend = { fly: true, t: f.x.t, k: f.k, pid: f.q.match(/&cp=(\d+)/)[1] }; tour.here = ''; return { fly: f.q }; };
+  const fly = urgent => { const f = pilotFly(urgent); if (!f) return null; tour.pend = { fly: true, t: f.x.t, k: f.k, pid: f.q.match(/&cp=(\d+)/)[1], spy: /&mission=6(&|$)/.test(f.q) }; tour.here = ''; return { fly: f.q }; };
   if (autoOn() && ++tour.pages <= 80 && tour.made < 20) {
     if (Object.keys(tour.seen).length) { const f = fly(true); if (f) return f; } // prima di tutto la flotta sotto attacco
     for (const [i, p] of st.planets.entries()) {
@@ -164,7 +191,8 @@ function pilotStep(first, done) {
       tour.pend = { ...x, pid: p.pid, name: p.name };
       return { t: TID[x.id], n: ship ? x.n : 1, l: ship ? 0 : x.n };
     }
-    if (does('spy') || does('raid')) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
+    const S = side(); if (S) return S;
+    if (['spy', 'raid', 'pvp'].some(k => does(k))) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
     if (does('deb') && canRaid() && (tour.looks || 0) < 4) {
       const x = decide().find(x => /&type=7&type=8&/.test(queryOf(x)) && !tour.seen[x.t]);
       if (x) { const q = queryOf(x), n = k => +q.match(`&${k}=(\\d+)`)[1]; tour.seen[x.t] = 1; tour.looks = (tour.looks || 0) + 1; tour.here = ''; return { go: 'galaxy', cp: n('cp'), g: n('galaxy'), s: n('system') }; }
@@ -173,8 +201,8 @@ function pilotStep(first, done) {
   }
   // si torna quando si può avviare qualcosa, rientra una flotta o si avvicina l'ora di dormire: al massimo tra un'ora
   const now = Date.now(), sleep = ((minutes(st.sleep, '23:00') - new Date().getHours() * 60 - new Date().getMinutes() + 1440) % 1440) / 60;
-  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : planFor(i, 20).find(auto)?.start ?? 1), ...(['exp', 'save', 'raid', 'spy', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []));
-  const probes = does('raid') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
+  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : planFor(i, 20).find(auto)?.start ?? 1), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []));
+  const probes = does('raid') || does('pvp') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   tour = null; save();
   if (probes.length) return { end: Math.max(2, Math.ceil(Math.max(...probes)) + 1) };
   return { end: Math.max(st.pace || 5, Math.ceil(next * 60) + 1) };
@@ -521,6 +549,10 @@ function decide() {
       const skip = new Set([...(st.reports || []).filter(r => now - r.time < 6 * H).map(r => r.at), ...(st.hits || []).filter(x => now - x.at < 8 * H).map(x => x.to), ...ev.filter(x => x.m === 6).map(x => x.to)]), x = targets(s, st.scan, u, skip, 5).filter(x => x.risk < 2)[0];
       if (x) add(good.length ? 600 : 690, `Spia ${x.at}`, `Il miglior inattivo adesso: bottino stimato ${num(Math.round(x.loot.reduce((a, b) => a + b, 0) / 1000) * 1000)}, volo ${dur(x.sec / 3600)}.`, prep('Prepara la spiata', fi, x.at, 1, 6, { probe: Math.min(3, l.probe) }, 'Controlla Spionaggio|Poi premi Invia tu e apri il rapporto nei Messaggi'));
     }
+    if (st.pilot?.pvp?.m && l.probe && (l.smallCargo || l.largeCargo) && st.scan) { // solo se il giocatore ha scelto di affrontare gli attivi
+      const skip = new Set([...(st.reports || []).filter(r => now - r.time < 3 * H).map(r => r.at), ...(st.hits || []).filter(x => now - x.at < 8 * H).map(x => x.to), ...ev.filter(x => x.m === 6).map(x => x.to), ...Object.keys(st.did || {}).filter(t => now - st.did[t] < 3 * H).map(t => t.match(/^Spia (\d+:\d+:\d+), attivo/)?.[1])]), x = rivals(s, st.scan, u, skip, 1)[0];
+      if (x) add(590, `Spia ${x.at}, attivo`, `${esc(x.name)} gioca ancora ma è alla tua portata: bottino stimato ${num(Math.round(x.loot.reduce((a, b) => a + b, 0) / 1000) * 1000)}, volo ${dur(x.sec / 3600)}.`, prep('Prepara la spiata', fi, x.at, 1, 6, { probe: Math.min(3, l.probe) }, 'Controlla Spionaggio|Poi premi Invia tu e apri il rapporto nei Messaggi'));
+    }
     // 10. dopo una battaglia restano detriti: guardare quel sistema costa pochissimo
     const fights = [...(st.hits || []).filter(x => x.at < now && now - x.at < 6 * H && (st.reports || []).some(r => r.at === x.to && total({ ...r.fleet, ...r.def }))).map(x => x.to), ...(st.foes || []).filter(x => x.m !== 6 && x.at < now && now - x.at < 12 * H).map(x => x.to)];
     const look = fights.map(x => x.split(':').slice(0, 2).join(':') + ':').find(x => !(st.looked || {})[x]);
@@ -667,13 +699,14 @@ const V = {
     if (!native?.pilot) return '<h1>Autopilota</h1><section class="card"><p>Installa il pacchetto <b>3.9</b> per far lavorare il coach da solo.</p></section>';
     const L = st.pilotLog || [], c = k => st.pilot?.[k] || { m: 0 }, g = typeof st.goal === 'object' ? 'quello che hai scelto tu' : st.goal === 'eco' ? 'solo economia' : 'scalare la classifica';
     return `<h1>Autopilota</h1><p class="mut">Scegli attività per attività. Quello che lasci in Manuale lo fai tu: il coach continua a dirti cosa fare in ogni caso.</p>
+    ${Object.keys(JOBS).every(k => c(k).m) ? '' : '<button data-do="pilotall">Metti tutto in automatico</button>'}
     <section class="card"><p>${autoOn() ? '<span class="ok">Acceso.</span> Lavora ad app chiusa, da un minuto dopo che esci. Mentre usi l\'app aspetta.' : st.pilotPause ? '<b>In pausa.</b> Le scelte restano salvate.' : 'Spento.'}</p>
     <div class="btns">${autoOn() ? '<button class="p" data-do="pilotnow">Fai un giro adesso</button>' : ''}${Object.keys(JOBS).some(k => c(k).m) ? `<button data-do="pilotpause">${st.pilotPause ? 'Riprendi' : 'Metti in pausa'}</button>` : ''}</div></section>
     <section class="card">${Object.entries(JOBS).map(([k, [t, d]]) => `<div class="auto"><label><b style="color:var(--fg,#e8eef6)">${t}</b><br>${d}${RAID[k] && !canRaid() ? '<br><b>Serve il pacchetto 3.10.</b>' : ''}<select data-ch="pilot" data-k="${k}" ${RAID[k] && !canRaid() ? 'disabled' : ''}>${['Manuale', 'Automatico, sempre', 'Automatico, in una fascia oraria'].map((x, m) => `<option value="${m}" ${c(k).m === m ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       ${c(k).m === 2 ? `<div class="two"><label>Dalle<input type="time" data-ch="pilottime" data-k="${k}" data-e="a" value="${c(k).a || '23:00'}"></label><label>Alle<input type="time" data-ch="pilottime" data-k="${k}" data-e="z" value="${c(k).z || '07:30'}"></label></div>` : ''}</div>`).join('')}</section>
     <section class="card"><label>Ritmo: tempo minimo tra un giro e l'altro (dopo una spiata, con gli attacchi accesi, torna prima)<select data-ch="pace">${[[5, '5 minuti: rende di più'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora: meno accessi al gioco']].map(([v, t]) => `<option value="${v}" ${(st.pace || 5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p>Obiettivo che segue: <b>${g}</b>.</p><button data-do="tab" data-t="setup">Cambia obiettivo e orari di sonno</button>
     <p>${st.pilot?.save?.m ? st.guard ? `Controllo attacchi ogni ${st.guard} minuti: se ne arriva uno, la flotta parte da sola.` : '<b style="color:#ff9b9b">La guardia attacchi è spenta:</b> accendila nel Piano, altrimenti gli attacchi si scoprono solo ai giri dell\'autopilota.' : 'Con la protezione accesa parte anche la guardia attacchi.'}</p>
-    <p class="mut">Spiate e attacchi automatici vanno solo sugli inattivi. Contro i giocatori attivi il coach prepara e tu premi Invia. Non usa mai Materia Oscura. OGame vieta l'automazione: puoi essere bannato.</p></section>
+    <p class="mut">Restano a te la classe, la scelta delle ricerche delle forme di vita e l'alleanza. Il coach ti dice quando servono. Non usa mai Materia Oscura. OGame vieta l'automazione: puoi essere bannato.</p></section>
     ${L.length ? `<h2>Cosa ha fatto</h2><section class="card">${L.slice(0, 15).map(x => `<div class="row"><div>${esc(x.t)}</div><div class="mut">${when(x.at)}</div></div>`).join('')}</section>` : ''}`;
   },
   plan() {
@@ -792,6 +825,13 @@ const DO = {
   update() { native.update(); },
   timer(d) { const m = d.m === '0' ? 0 : Math.min(int($('#tmin').value), 2880); st.timer = m ? Date.now() + m * 60000 : 0; commit(); },
   pilotnow() { native.pilotNow(); hint = { t: 'Autopilota al lavoro', s: 'Il giro dura da pochi secondi a qualche minuto', until: Date.now() + 15000 }; bar(); },
+  pilotall() {
+    ask('Tutto in automatico?', '<p>Il coach gioca al posto tuo per l\'obiettivo del Piano: costruisce, vola, spia e attacca, anche giocatori attivi. Chi viene attaccato può rispondere. Le fasce orarie che hai già scelto restano.</p>', 'Accendi tutto', () => {
+      st.pilot = Object.fromEntries(Object.keys(JOBS).map(k => [k, { a: '23:00', z: '07:30', ...st.pilot?.[k], m: st.pilot?.[k]?.m || 1 }])); st.pilotPause = false;
+      if (!st.guard) { st.guard = 5; native.guard(5); }
+      native.pilot(1); best = null; commit();
+    });
+  },
   pilotpause() { st.pilotPause = !st.pilotPause; native.pilot(autoOn() ? 1 : -1); commit(); },
   ringtest() { st.test = Date.now() + 5000; save(); },
   see() { native.askSee(); },

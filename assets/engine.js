@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 25; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 26; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -355,6 +355,21 @@ function targets(s, scan, u = {}, skip = new Set(), count = 10) {
 }
 // Chi può attaccarti: attivi vicini con navi, esclusi quelli fermati dalla protezione principianti.
 const protection = (pts, u = {}) => !u.newbieProtectionLimit ? 0 : pts < (u.newbieProtectionHigh || 0) ? 5 : pts < u.newbieProtectionLimit ? 10 : 0;
+// Un attivo si può attaccare se il gioco lo permette (protezione principianti nei due sensi), non è alleato e ha un punteggio militare non superiore al mio: può rispondere.
+function prey(scan, x, u = {}) {
+  const me = scan.me, mine = protection(me.pts, u), his = protection(x[4], u);
+  return x[0] !== me.id && !/[ivba]/i.test(x[2]) && !(me.al && x[9] === me.al) && x[6] <= me.mil && !(mine && x[4] > me.pts * mine) && !(his && me.pts > x[4] * his);
+}
+// Chi gioca spende: si stimano solo 4 ore di produzione, contro le 10 di un inattivo.
+function rivals(s, scan, u = {}, skip = new Set(), count = 5) {
+  const from = coord(s.p.coord), out = []; if (!scan || !from) return out;
+  for (const [g, sy, p, k] of scan.ps) {
+    const x = scan.pl[k], at = `${g}:${sy}:${p}`; if (g !== from[0] || skip.has(at) || !prey(scan, x, u)) continue;
+    const f = flight(s, { smallCargo: 1 }, distance(from, [g, sy, p], u), 100, true, u), loot = guessOutput(x[5] / x[8], u.speed || s.speed).map(v => v * 2), sum = loot.reduce((a, b) => a + b, 0);
+    out.push({ at, name: x[1], sec: f.sec, loot, score: msu(loot) * (x[6] / x[8] * 1000 < sum * 4 ? 1 : .15) / (f.sec * 2 + 600) });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, count);
+}
 function dangers(s, scan, u = {}, count = 4) {
   const from = coord(s.p.coord); if (!scan || !from) return [];
   const k = protection(scan.me.pts, u), seen = {};
@@ -687,4 +702,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
