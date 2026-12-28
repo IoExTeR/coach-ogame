@@ -12,7 +12,9 @@ import android.widget.*;
 /** Sopra il gioco, sotto la striscia del coach. Il coach completo si apre toccando la striscia. */
 public class MainActivity extends Activity {
     private static final String GAME_HOST = "s\\d+-[a-z]+\\.ogame\\.gameforge\\.com";
-    private WebView game, coach;
+    private WebView game, coach; // game = finestra in primo piano, le altre restano in windows
+    private final java.util.ArrayList<WebView> windows = new java.util.ArrayList<>();
+    private FrameLayout top;
     private Core core;
     private final Runnable bar = this::drawBar;
     private TextView title, sub;
@@ -24,24 +26,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        game = new WebView(this);
-        WebSettings s = game.getSettings();
-        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
-        s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
-        s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false);
-        s.setAllowFileAccess(false); s.setAllowContentAccess(false);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(game, true);
-        game.setWebChromeClient(new WebChromeClient());
-        game.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return !"https".equals(r.getUrl().getScheme()); }
-        });
+        game = window();
 
         core = Core.get(this); core.attach(this); core.onGame = () -> panel(false);
         coach = core.view;
         if (coach.getParent() != null) ((ViewGroup) coach.getParent()).removeView(coach);
         coach.setVisibility(View.INVISIBLE);
 
-        FrameLayout top = new FrameLayout(this);
+        top = new FrameLayout(this);
         top.addView(game); top.addView(coach);
         int d = (int) (getResources().getDisplayMetrics().density * 12);
         LinearLayout box = new LinearLayout(this);
@@ -58,6 +50,46 @@ public class MainActivity extends Activity {
         if (b == null || game.restoreState(b) == null) game.loadUrl("https://lobby.ogame.gameforge.com/it_IT/hub");
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         openFrom(getIntent());
+    }
+
+    /** Una finestra del gioco. La lobby apre l'universo in una finestra nuova e la guida da quella vecchia: devono restare vive entrambe. */
+    private WebView window() {
+        WebView w = new WebView(this);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+        s.setSupportMultipleWindows(true); s.setJavaScriptCanOpenWindowsAutomatically(true);
+        s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
+        s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false);
+        s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+        w.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String k = r.getUrl().getScheme();
+                return !"https".equals(k) && !"about".equals(k);
+            }
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (r.isForMainFrame() && v == game) { title.setText("Pagina non caricata"); sub.setText(e.getDescription() + ". Controlla internet, poi torna indietro e riprova."); }
+            }
+        });
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView from, boolean dialog, boolean gesture, Message result) {
+                WebView n = window();
+                game = n;
+                top.addView(n, top.indexOfChild(coach));
+                ((WebView.WebViewTransport) result.obj).setWebView(n);
+                result.sendToTarget();
+                return true;
+            }
+            @Override public void onCloseWindow(WebView v) { close(v); }
+        });
+        windows.add(w);
+        return w;
+    }
+
+    private void close(WebView w) {
+        if (windows.size() < 2 || !windows.remove(w)) return;
+        top.removeView(w); w.destroy();
+        game = windows.get(windows.size() - 1);
     }
 
     private TextView line(int sp, int color, int max) {
@@ -83,10 +115,10 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); openFrom(i); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); game.saveState(b); }
-    @Override protected void onResume() { super.onResume(); resumed = true; game.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), core::load); }
-    @Override protected void onPause() { resumed = false; main.removeCallbacks(poll); game.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
-    @Override protected void onDestroy() { core.onBar.remove(bar); if (coach.getParent() == game.getParent()) ((ViewGroup) game.getParent()).removeView(coach); core.detach(this); game.destroy(); super.onDestroy(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; for (WebView w : windows) w.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), core::load); }
+    @Override protected void onPause() { resumed = false; main.removeCallbacks(poll); for (WebView w : windows) w.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
+    @Override protected void onDestroy() { core.onBar.remove(bar); if (coach.getParent() == top) top.removeView(coach); core.detach(this); top.removeAllViews(); for (WebView w : windows) w.destroy(); super.onDestroy(); }
     @Override public void onBackPressed() {
-        if (coach.getVisibility() == View.VISIBLE) panel(false); else if (game.canGoBack()) game.goBack(); else super.onBackPressed();
+        if (coach.getVisibility() == View.VISIBLE) panel(false); else if (game.canGoBack()) game.goBack(); else if (windows.size() > 1) close(game); else super.onBackPressed();
     }
 }
