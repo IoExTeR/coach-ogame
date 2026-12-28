@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 30; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 31; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -80,7 +80,7 @@ const COLONY = [
   { n: 'Colonia sviluppata', why: 'Deve reggersi da sola e difendersi mentre non ci sei.', t: { metal: 20, crystal: 17, deut: 13, robot: 10, shipyard: 6, rocket: 60, lightLaser: 40, smallDome: 1 } },
 ];
 
-const SLOW = 15; // più le miniere si ripagano lentamente, più spazio alla flotta
+const SLOW = 60; // confrontato con 8, 15, 30, 120 e 400: da 60 in su i punti non crescono più. Più le miniere si ripagano lentamente, più spazio alla flotta
 const AFFORD = 12; // ore di produzione a velocità 1. Valore scelto confrontando 6, 12, 24, 48, 96 e 200 in simulazione
 const lvl = (s, id) => (I[id].q === 'r' ? s.tech[id] : s.p.l[id]) || 0;
 const msu = c => c[0] + c[1] * 1.5 + c[2] * 3; // cambio 3:2:1
@@ -165,14 +165,15 @@ function bestMine(s) {
     const n = lvl(s, id) + 1, a = withLevel(s, id, n), short = Math.max(0, energy(a).used - e.used);
     return { id, n, payback: (msu(cost(id, n)) + short * per) / (msu(production(a, true)) - now) };
   });
-  const free = maxCrawlers(s) - (s.p.l.crawler || 0);
-  if (free > 0 && !missing(s, I.crawler.p).length) {
-    const n = Math.min(20, free), gain = msu(production(withLevel(s, 'crawler', (s.p.l.crawler || 0) + n), true)) - now;
-    if (gain > 0) out.push({ id: 'crawler', n, payback: (msu(cost('crawler', n)) + n * 50 * per) / gain });
+  const free = maxCrawlers(s) - (s.p.l.crawler || 0), sum = m => m.reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0);
+  if (free > 0) { // i Crawler si valutano anche quando mancano i requisiti: in simulazione rendono quasi un quinto in più a partita avanzata
+    const chain = missing(s, I.crawler.p), n = chain.length ? free : Math.min(20, free), gain = msu(production(withLevel(s, 'crawler', (s.p.l.crawler || 0) + n), true)) - now;
+    const payback = (sum(chain) + msu(cost('crawler', n)) + n * 50 * per) / gain;
+    if (gain > 0 && (!chain.length || s.p.main)) out.push(chain.length ? { ...chain[0], payback, why: 'Sbloccare i Crawler' } : { id: 'crawler', n, payback });
   }
   if (s.p.main) { // ricerche che rendono su tutto l'impero. Stimo le colonie simili al pianeta principale.
     // il costo comprende i prerequisiti che mancano, e si parte dal primo di questi
-    const n = lvl(s, 'plasma') + 1, sum = m => m.reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0), chain = missing(s, { plasma: n });
+    const n = lvl(s, 'plasma') + 1, chain = missing(s, { plasma: n });
     out.push({ ...chain[0], payback: sum(chain) / (s.nPlanets * (msu(production(withLevel(s, 'plasma', n), true)) - now)), why: 'La Tecnologia dei plasma' });
     if (s.nPlanets < 15) {
       const grow = missing(s, { planets: s.nPlanets + 1 }); let c = sum(grow);
@@ -187,27 +188,77 @@ function bestMine(s) {
 
 // Difesa che cresce con la produzione: vale quanto il bottino di circa 10 ore, metà di ciò che c'è a terra, quindi la spesa totale resta intorno a 5 ore di produzione.
 // Solo ciò che è già sbloccato. Le quantità salgono a scatti di un quarto, altrimenti ogni livello di miniera chiederebbe qualche pezzo in più.
+const step = n => { if (n < 5) return Math.ceil(n); let k = 5; while (k * 1.25 <= n) k = Math.ceil(k * 1.25); return k; };
 function shield(s) {
   if ((s.p.l.rocket || 0) < 15) return null; // prima le difese di base delle tappe
-  const step = n => { let k = 5; while (k * 1.25 <= n) k = Math.ceil(k * 1.25); return k; };
-  const t = Object.fromEntries(defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list.map(x => [x.id, I[x.id].max || (x.n < 5 ? x.n : step(x.n))]));
+  const t = Object.fromEntries(defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list.map(x => [x.id, I[x.id].max || step(x.n * (s.guard?.k ?? 1))]));
   return missing(s, t).length ? { n: 'Difesa in proporzione', why: 'Produci di più, quindi c\'è più da rubare: le difese salgono insieme, con una spesa di poche ore di produzione.', h: AFFORD * s.speed, t } : null; // la notte dura uguale a ogni velocità
+}
+// Quanto difendere, da 0,5 a 3 volte la misura base: si simula l'attacco di chi può davvero arrivare e si sceglie la spesa che in un mese costa meno, tra difese e furti.
+// foes = [{ name, mil, p }]: punteggio militare e attacchi attesi al giorno se gli conviene. Contro chi vince comunque più difese non servono: entrano solo come costo.
+// shortcut: flotta nemica stimata dal punteggio militare (30%, incrociatori e navi da battaglia) e ricerche pari alle mie, da sostituire quando si avrà un rapporto su di lui
+function guardLevel(s, foes, u = {}) {
+  const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), m = military(s.tech, s.cls), df = u.debrisFactor ?? .3, dd = u.debrisFactorDef || 0;
+  if (!d.list.length || d.loot <= 0) return { k: 1, foes: [] };
+  let best = null;
+  for (const k of [.5, 1, 1.5, 2, 3]) {
+    const def = Object.fromEntries(d.list.map(x => [x.id, I[x.id].max || step(x.n * k)])), units = { ...def, ...(s.p.l.sat ? { sat: s.p.l.sat } : {}) };
+    let sum = msu(worth(def)); const hit = [];
+    const body = worth(def), top = 15 * (body[0] + body[1]); // nessuno manda più di quanto basta a vincere quasi senza perdite
+    for (const f of foes) {
+      const v = Math.min(f.mil * 300, top), big = v > 2e6, fleet = { [big ? 'battleship' : 'lightFighter']: Math.ceil(v * .6 / (big ? 60000 : 4000)), cruiser: Math.ceil(v * .4 / 29000) };
+      const b = simulate({ units: fleet, ...m }, { units, ...m }, 6), dead = worth(b.lostD), { sat = 0, ...rest } = b.lostD, wreck = msu(worth({ sat })) * df + msu(worth(rest)) * dd;
+      const gain = d.loot + wreck - msu(worth(b.lostA)) * (1 - df); // i detriti attirano: contano come bottino suo
+      if (b.win > .6 && gain > d.loot * .1) { hit.push(f.name); sum += 30 * f.p * (d.loot + msu(dead) * .3); } // il 70% delle difese si ripara da solo
+    }
+    if (!best || sum < best.sum * .98) best = { k, sum, foes: hit };
+  }
+  return { k: best.k, foes: best.foes, all: foes.length };
+}
+// Navi secondo lo scopo. w = { raids: carichi dei raid da tenere in volo insieme, exp, each: spedizioni e carico di ognuna, debris: detriti visti, war: { id, n, t } scontro che si ripaga }
+function fleetNeed(s, w) {
+  const pr = production(s).map(x => Math.max(0, x)), sum = a => a.reduce((x, y) => x + y, 0), hold = room(s, 'largeCargo'), day = 24 * msu(pr) * Math.max(1, (s.nPlanets - 1) * .4 + 1), t = {}, why = [];
+  const night = sum(pr.map((x, i) => Math.min(x * 10, caps(s)[i]))), trips = sum(w.raids || []), exp = (w.exp || 0) * (w.each || 0), max = Math.floor(day / 2 / msu(cost('largeCargo', 1)));
+  const want = Math.max(night, trips + exp) * 1.05 / hold, n = Math.max(5, step(Math.min(want, Math.max(5, max)))); // al massimo mezza giornata di produzione in cargo
+  t.largeCargo = n; why.push(['largeCargo', n, night > trips + exp ? 'per portare via le risorse di notte' : [trips ? `${w.raids.length} raid` : '', exp ? `${w.exp} spedizioni` : ''].filter(Boolean).join(' e ') + ' insieme']);
+  const rec = Math.max(1, Math.min(step(Math.max(1, (w.debris || 0) / room(s, 'recycler'))), Math.floor(day / 4 / msu(cost('recycler', 1)))));
+  t.recycler = rec; why.push(['recycler', rec, w.debris ? 'per i detriti visti in Galassia' : 'una basta finché non ci sono detriti']);
+  if (w.war) { t[w.war.id] = w.war.n; why.push([w.war.id, w.war.n, w.war.t]); }
+  return { t, why };
+}
+const WARSHIP = /^(lightFighter|heavyFighter|cruiser|battleship|battlecruiser|bomber|destroyer)$/;
+// Le tappe con le navi che servono davvero a questa partita: mai più di quelle previste, il resto lo aggiunge la "Flotta in proporzione".
+function phasesFor(s) {
+  if (!s.need) return PHASES;
+  return PHASES.map(f => {
+    const t = {}; let war = false, cut = false;
+    for (const [id, n] of Object.entries(f.t)) { if (WARSHIP.test(id) || id === 'largeCargo' || id === 'recycler') { const k = Math.min(n, s.need.t[id] || 0); if (k) t[id] = k; if (WARSHIP.test(id)) k ? war = true : cut = true; } else t[id] = n; }
+    return cut && !war && t.weapon ? { ...f, n: t.weapon < 9 ? 'Tecnologie militari' : 'Tecnologie avanzate', why: 'Rinforzano le difese e preparano la flotta. Nessun bersaglio visto finora ripaga le navi da guerra: niente spesa a vuoto.', t } : { ...f, t };
+  });
+}
+function growFleet(s) {
+  if (!s.need) return null;
+  const t = Object.fromEntries(Object.entries(s.need.t).filter(([id]) => !missing(s, I[id].p).length || WARSHIP.test(id)));
+  const lack = Object.keys(t).find(id => t[id] > lvl(s, id)); if (!lack) return null;
+  // un lotto alla volta, da circa 4 ore di produzione: tutto insieme bloccherebbe il piano ad aspettare
+  const lot = { [lack]: Math.min(t[lack], lvl(s, lack) + Math.max(1, Math.floor(4 * msu(production(s)) / msu(cost(lack, 1))))) };
+  return missing(s, lot).length ? { h: AFFORD * s.speed, n: 'Flotta in proporzione', why: `Solo le navi che servono: ${s.need.why.filter(x => t[x[0]] > lvl(s, x[0])).map(x => `${unitName(x[0])} ${x[2]}`).join(', ')}.`, t: lot } : null;
 }
 
 function currentGoal(s) {
   if (s.threat && s.goal === 'guided') { // qualcuno ti ha preso di mira: difese in proporzione a ciò che può rubare
-    const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), k = Math.min(1, 2 * msu(production(s)) / Math.max(1, d.loot)); // al massimo due ore di produzione, poi si cresce
+    const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), k = Math.min(1, 2 * msu(production(s)) / Math.max(1, d.loot)) * Math.min(1.5, s.guard?.k ?? 1); // al massimo due ore di produzione, poi si cresce
     const t = Object.fromEntries(d.list.filter(x => ['rocket', 'lightLaser', 'heavyLaser', 'smallDome'].includes(x.id)).map(x => [x.id, x.id === 'smallDome' ? 1 : Math.ceil(x.n * k / 10) * 10]));
     if (!total(t)) t.rocket = 10;
-    const at = PHASES.findIndex(f => missing(s, f.t).length);
+    const at = phasesFor(s).findIndex(f => missing(s, f.t).length);
     if (missing(s, t).length) return { n: 'Difesa urgente', why: 'Ti hanno spiato o attaccato da poco: prima si rende il pianeta poco conveniente, poi si torna a crescere.', urgent: true, t, ...(s.p.main && at >= 0 ? { k: at } : {}) };
   }
   if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); const d = !f && shield(s); if (f || d) return { ...(f || d) }; }
   if (!s.p.main || s.goal === 'eco') return { n: s.p.main ? 'Crescita economica' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} };
   if (s.goal !== 'guided') return { n: s.goal.id === 'planets' ? `${s.goal.n} pianeti` : `${I[s.goal.id].n} ${s.goal.n}`, why: 'Obiettivo scelto da te.', t: { [s.goal.id]: s.goal.n } };
-  const k = PHASES.findIndex(f => missing(s, f.t).length), guard = (k < 0 || k > 3) && shield(s); // dopo la prima colonia: prima ogni ora di produzione serve a crescere
+  const list = phasesFor(s), k = list.findIndex(f => missing(s, f.t).length), guard = (k < 0 || k > 3) && (shield(s) || ((k < 0 || k > 4) && growFleet(s))); // dopo la prima colonia: prima ogni ora di produzione serve a crescere
   if (guard) return { ...guard, ...(k < 0 ? {} : { k }) };
-  return k < 0 ? { n: 'Percorso completato', why: 'Continua a far crescere miniere e flotta.', t: {} } : { ...PHASES[k], k };
+  return k < 0 ? { n: 'Percorso completato', why: 'Continua a far crescere miniere e flotta.', t: {} } : { ...list[k], k };
 }
 
 const days = h => h < 48 ? `${Math.max(1, Math.round(h))} ore` : `${Math.round(h / 24)} giorni`;
@@ -713,4 +764,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

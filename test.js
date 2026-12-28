@@ -99,6 +99,15 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.equal(E.currentGoal(g({}, { nPlanets: 1 })).n, 'Prima colonia'); assert.notEqual(E.currentGoal(g({}, { goal: 'eco' })).n, a.n);
   assert.equal(E.currentGoal(g({ metal: 28, crystal: 25, deut: 22, solar: 30, robot: 10, rocket: 60, lightLaser: 40, smallDome: 1 }, { p: { main: false } })).n, a.n); // anche le colonie
   const p = E.plan(g({}), 40); assert(p.some(x => x.id === 'gauss') && p.filter(x => E.I[x.id]?.d).length < 10 && p.some(x => x.id === 'colonize')); assert(E.currentGoal(g({}, { threat: true })).k >= 0); }
+{ // navi secondo lo scopo e difese secondo i vicini
+  const b = o => S({ speed: 5, rspeed: 5, nPlanets: 4, ...o, tech: { energy: 8, laser: 10, ion: 5, hyper: 5, plasma: 5, spy: 8, computer: 8, astro: 7, combustion: 8, impulse: 6, shield: 6, armour: 6, weapon: 6, ...o?.tech }, p: { main: true, temp: 40, coord: '1:100:8', l: { metal: 22, crystal: 19, deut: 16, solar: 24, robot: 8, shipyard: 8, lab: 8, mStore: 9, cStore: 9, dStore: 9, smallCargo: 5, probe: 5, rocket: 20, lightLaser: 10, largeCargo: 10, recycler: 3, ...o?.l }, res: [0, 0, 0] } });
+  const no = E.fleetNeed(b(), {}), raid = E.fleetNeed(b(), { raids: [3e6, 3e6, 3e6] }), war = E.fleetNeed(b(), { war: { id: 'cruiser', n: 12, t: 'x' } });
+  assert(raid.t.largeCargo > no.t.largeCargo && no.t.largeCargo >= 5 && no.t.recycler === 1 && !no.t.cruiser); assert(E.fleetNeed(b(), { raids: [1e12] }).t.largeCargo < 5000, 'tetto di spesa');
+  assert(!E.phasesFor(b({ need: no })).some(f => f.t.cruiser || f.t.battleship || f.t.destroyer) && E.phasesFor(b({ need: war })).some(f => f.t.cruiser === 12)); assert.equal(E.phasesFor(b()), E.PHASES);
+  assert.equal(E.currentGoal(b({ need: raid, l: { rocket: 1e5, lightLaser: 1e5, heavyLaser: 1e5, gauss: 1e4, ionCannon: 1, smallDome: 1, largeDome: 1 } })).n, 'Flotta in proporzione');
+  assert(E.plan(b({ need: raid }), 40).some(x => x.id === 'largeCargo') && !E.plan(b({ need: no }), 60).some(x => ['cruiser', 'battleship'].includes(x.id)));
+  const k = (mil, p, u) => E.guardLevel(b(), mil ? [{ name: 'a', mil, p }] : [], u); assert.equal(k(0).k, .5); const mid = [300, 1000, 3000, 1e4].map(m => k(m, .5)); console.log('misura difese per forza del vicino', mid.map(x => x.k), k(1e7, .5));
+  assert(mid.some(x => x.k > .5 && !x.foes.length), 'contro chi si può scoraggiare conviene difendersi'); const huge = k(1e7, .5); assert(huge.k === .5 && huge.foes.length === 1, 'contro chi vince comunque non si spreca'); }
 { // lune, forme di vita, alleanze
   assert.equal(E.moonNext({ l: {} }, {}, 1).id, 'lunarBase'); assert.equal(E.moonNext({ l: { lunarBase: 1 } }, {}, 1).id, 'phalanx');
   const l = {}; let steps = []; for (let k = 0; k < 40; k++) { const m = E.moonNext({ l }, { hyper: 7 }, 2); if (!m) break; assert(m.used < m.max, 'campi esauriti'); l[m.id] = m.n; steps.push(m.id); }
