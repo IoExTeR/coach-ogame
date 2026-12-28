@@ -10,6 +10,16 @@
   // Perché il gioco ha detto no: lo racconta la pagina successiva, così il registro dell'autopilota è leggibile.
   const why = t => { try { sessionStorage.coachWhy = String(t).replace(/\s+/g, ' ').trim().slice(0, 160); } catch (e) { /* senza memoria di sessione resta solo il rifiuto */ } };
   const answer = () => setTimeout(() => why([...document.querySelectorAll('#errorBoxNotifyContent, #errorBoxDecisionContent, #fadeBoxContent, .ui-dialog-content')].filter(x => x.offsetParent && x.textContent.trim()).map(x => x.textContent)[0] || 'nessuna risposta dal gioco'), 6000); // se l'ordine passa, la pagina cambia prima
+  // Struttura della pagina da mandare a chi sviluppa il coach: via script, codici, nomi, coordinate e numeri di giocatori e pianeti.
+  const outline = (from, tag = args.get('component')) => {
+    const root = (from || document.querySelector('#middle') || document.querySelector('#pageContent') || document.body).cloneNode(true), meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
+    const names = [...['player-name', 'planet-name', 'alliance-name', 'alliance-tag', 'player-id', 'planet-id', 'alliance-id'].map(meta), ...[...document.querySelectorAll('.planet-name')].map(x => x.textContent.trim())].filter(x => x && x.length > 1).sort((a, b) => b.length - a.length);
+    const clean = t => names.reduce((x, n) => x.split(n).join('•'), t).replace(/\d+:\d+:\d+/g, 'x:x:x').replace(/[0-9a-f]{16,}/gi, 'X').replace(/(cp|token|planetId|playerId|player|session)=[^&"'\s]+/gi, '$1=0').replace(/\s+/g, ' ');
+    root.querySelectorAll('script, style, svg, iframe, noscript, #planetList, #links, #chatBar, .planetlink, .playername, .coachAd').forEach(x => x.remove());
+    for (const x of [root, ...root.querySelectorAll('*')]) for (const a of [...x.attributes]) if (!/^(id|class|type|name|href|onclick|title|disabled|rel|value|data-.+)$/.test(a.name) || /player|planet|alliance|token/i.test(a.name) || /token|player|planet/i.test(x.getAttribute('name') || '') && a.name === 'value') x.removeAttribute(a.name); else a.value = clean(a.value).slice(0, 200);
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT), dead = []; while (w.nextNode()) if (w.currentNode.nodeType === 8) dead.push(w.currentNode); else w.currentNode.data = clean(w.currentNode.data);
+    dead.forEach(x => x.remove()); return `[${tag}] ` + root.outerHTML.replace(/>\s+</g, '><').slice(0, 25000);
+  };
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
@@ -110,8 +120,11 @@
     } else if (Number(document.getElementById('system_input')?.value) !== Number(args.get('system')) || ![...document.querySelectorAll('[id^="galaxyRow"] .cellPlanet')].some(r => r.childElementCount)) return 'wait';
   }
 
+  // Pagine che chi sviluppa il coach non ha ancora: si raccolgono da sole quando si aprono, una volta per caricamento.
+  const box = [...document.querySelectorAll('.ui-dialog, .overlayDiv')].find(x => x.offsetParent && x.querySelector('[id*="missile" i], [class*="missile" i], [id*="rocket" i], [id*="phalanx" i], [class*="phalanx" i]')), tag = box ? /phalanx/i.test(box.innerHTML) ? 'falange' : 'missili' : ['characterclassselection', 'lfresearch', 'movement'].includes(comp) && comp;
+  if (tag && !(window.coachTaken ||= {})[tag] && document.readyState === 'complete') { window.coachTaken[tag] = 1; try { (out.outline ||= []).push(outline(box, tag)); } catch (e) { /* pagina inattesa: si riprova al prossimo caricamento */ } }
   if (window.coachPilot) {
-    try { if (sessionStorage.coachWhy) { out.why = sessionStorage.coachWhy; sessionStorage.removeItem('coachWhy'); } } catch (e) { /* vedi sopra */ }
+    try { if (sessionStorage.coachWhy) { out.why = sessionStorage.coachWhy; sessionStorage.removeItem('coachWhy'); } if (sessionStorage.coachOutline) { (out.outline ||= []).push(sessionStorage.coachOutline); sessionStorage.removeItem('coachOutline'); } } catch (e) { /* vedi sopra */ }
     out.page = { comp, tech: document.querySelectorAll('li.technology[data-technology][data-status]').length, build: (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') || !!document.querySelector('li.technology button.upgrade'), spy: !!document.querySelector('[data-subtab-id="20"]') };
   }
 
@@ -213,7 +226,7 @@
     const t = setInterval(() => {
       try {
         const f = typeof fleetDispatcher === 'undefined' ? null : fleetDispatcher, b = id => document.getElementById(id);
-        if (!args.toString().includes('am2')) { clearInterval(t); return why(f && b('continueToFleet2') && b('sendFleet') ? 'PROVA ok' : 'PROVA modulo Flotta non riconosciuto'); } // controllo generale: nessuna nave, nessun invio
+        if (!args.toString().includes('am2')) { clearInterval(t); const ok = f && b('continueToFleet2') && b('sendFleet'); if (!ok) try { sessionStorage.coachOutline = outline(); } catch (e) { /* resta senza pagina */ } return why(ok ? 'PROVA ok' : `PROVA ${f ? 'pulsanti' : 'modulo'} assenti`); } // controllo generale: nessuna nave, nessun invio
         if (Date.now() - start > 15000) { clearInterval(t); return why(!f ? 'modulo Flotta non riconosciuto' : `invio fermo: passo ${f.currentPage}, navi ${f.shipsToSend.length}, missione ${f.mission} invece di ${want.m}, bersaglio ${[f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':')}`); }
         if (!f || !f.shipsToSend.length || f.fetchTargetPlayerDataTimeout || (extra[0] === 5 && !window.coachLoaded)) return;
         const at = [f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':');
