@@ -1,6 +1,6 @@
 // Eseguito nella pagina di OGame: legge i dati e adatta l'aspetto allo schermo del telefono. Nessun clic, nessun comando al gioco.
 (() => {
-  phone();
+  phone(); ads();
   const meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
   if (!meta('planet-id')) return null;
   const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab',
@@ -60,6 +60,15 @@
   } catch (e) { /* memoria di sessione non disponibile: si usano i dati della pagina */ }
   return JSON.stringify(out);
 
+  // Le pubblicità sono colonne strette e alte, caricate anche in ritardo: le riconosco dalla forma, ovunque siano.
+  function ads() {
+    if (!document.getElementById('coachCss')?.textContent) return;
+    for (const e of document.querySelectorAll('#pageContent img, #pageContent iframe, #pageContent a, #pageContent div[style*="background"]')) {
+      const w = e.offsetWidth, h = e.offsetHeight;
+      if (h >= 380 && w >= 90 && w <= 320 && !e.querySelector('#planetList, .technology')) (e.closest('a') || e).classList.add('coachAd');
+    }
+  }
+
   // ---- vista telefono: una colonna larga quanto il contenuto (670), menu e pianeti in strisce da scorrere col dito ----
   function phone() {
     if (!document.head || !document.body || document.getElementById('coachCss') || !document.getElementById('pageContent') || !document.getElementById('middle')) return;
@@ -71,7 +80,7 @@
       vp.content = 'width=670';
       css.textContent = `
 html, body { min-width: 0 !important; width: 670px !important; overflow-x: hidden !important; }
-#mmonetbar, #mmoNetbarSubmenu, #pagefoldtarget, #bannerSkyscrapercomponent, #siteHeader, #advicebarcomponent, #officers { display: none !important; }
+#mmonetbar, #mmoNetbarSubmenu, #pagefoldtarget, #siteHeader, [id*='banner' i], [class*='skyscraper' i], .coachAd, #advicebarcomponent, #officers { display: none !important; }
 #ingamepage { padding: 0 !important; background-position: top center !important; }
 #pageContent { position: relative !important; width: 670px !important; height: auto !important; margin: 0 !important; left: 0 !important; top: 0 !important; display: flex !important; flex-direction: column; }
 #top { display: contents !important; }
@@ -115,6 +124,9 @@ html, body { min-width: 0 !important; width: 670px !important; overflow-x: hidde
 #siteFooter, #siteFooter .content { width: 670px !important; min-width: 0 !important; position: static !important; }
 .ui-dialog { max-width: 670px !important; left: 0 !important; }
 #bar, #headerBarLinks, #playerName { display: flex !important; flex-wrap: wrap; gap: 4px 14px; float: none !important; position: static !important; width: auto !important; height: auto !important; }
+#right > :not(:has(#planetList)) { display: none !important; }
+#chatBar, #chatbarcomponent { position: static !important; width: 670px !important; }
+::-webkit-scrollbar { display: none !important; }
 #coachView { clear: both; display: block; width: 650px; margin: 14px 10px; min-height: 60px; font: 21px sans-serif; color: #cfe0f2; background: #1b2c40; border: 1px solid #3a5674; border-radius: 10px; }`;
     }
     document.head.append(css);
