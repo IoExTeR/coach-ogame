@@ -9,6 +9,10 @@
   }
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
+    if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
+      const f = document.getElementById('fleet' + t), a = f && !/^(1|true)$/.test(f.dataset.returnFlight || '') && f.querySelector('.reversal a'); if (args.get('component') !== 'movement' || !a) return 'no';
+      a.click(); return 'via';
+    }
     const li = document.querySelector(`li.technology[data-technology="${t}"]`), lv = Number(li?.querySelector('.level[data-value]')?.dataset.value);
     if (!li || li.dataset.status !== 'on' || window.planetMoveInProgress || (l > 0 && lv !== l - 1)) return 'no';
     if (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') { buildListActionBuild(t, n, 1); return 'via'; } // la stessa funzione del pulsante Migliora
@@ -121,6 +125,7 @@
     if (tip) for (const t of new DOMParser().parseFromString(tip, 'text/html').querySelectorAll('tr')) { const c = t.querySelectorAll('td'); if (c.length === 2) ships[c[0].textContent.replace(':', '').trim()] = /\d/.test(c[1].textContent) ? parseInt(c[1].textContent.replace(/\D/g, ''), 10) : null; }
     return { id: r.id, m: Number(r.dataset.missionType), back: r.dataset.returnFlight === 'true', at: Number(r.dataset.arrivalTime) * 1000, foe: !!r.querySelector('.countDown.hostile, .countDown .hostile'), from: xy('.coordsOrigin'), to: xy('.destCoords'), n, ships };
   }).filter(x => x.at > 0);
+  if (comp === 'movement') out.fleets = [...document.querySelectorAll('.fleetDetails[id^="fleet"]')].map(f => ({ id: Number(f.id.slice(5)), m: Number(f.dataset.missionType), back: /^(1|true)$/.test(f.dataset.returnFlight || ''), at: Number(f.dataset.arrivalTime) * 1000, to: f.querySelector('.destinationCoords')?.textContent.match(/\d+:\d+:\d+/)?.[0] || '', rec: !!f.querySelector('.reversal a') })).filter(f => f.id > 0);
   const count = k => { const m = scripts.map(t => t.match(new RegExp(`var ${k} = (\\d+)`))).find(Boolean); return m ? Number(m[1]) : null; };
   if (count('maxFleetCount') !== null) out.slots = { used: count('fleetCount'), max: count('maxFleetCount'), exp: count('expeditionCount'), maxExp: count('maxExpeditionCount') };
   // sistema aperto in Galassia: detriti e posti occupati

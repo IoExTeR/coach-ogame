@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 26; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 27; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -356,15 +356,15 @@ function targets(s, scan, u = {}, skip = new Set(), count = 10) {
 // Chi può attaccarti: attivi vicini con navi, esclusi quelli fermati dalla protezione principianti.
 const protection = (pts, u = {}) => !u.newbieProtectionLimit ? 0 : pts < (u.newbieProtectionHigh || 0) ? 5 : pts < u.newbieProtectionLimit ? 10 : 0;
 // Un attivo si può attaccare se il gioco lo permette (protezione principianti nei due sensi), non è alleato e ha un punteggio militare non superiore al mio: può rispondere.
-function prey(scan, x, u = {}) {
+function prey(scan, x, u = {}, { ally = 'none', str = .5 } = {}) { // ally: none = solo senza alleanza, small = anche fino a 5 membri, any = tutti; str = quota massima del mio punteggio militare
   const me = scan.me, mine = protection(me.pts, u), his = protection(x[4], u);
-  return x[0] !== me.id && !/[ivba]/i.test(x[2]) && !(me.al && x[9] === me.al) && x[6] <= me.mil && !(mine && x[4] > me.pts * mine) && !(his && me.pts > x[4] * his);
+  return x[0] !== me.id && !/[ivba]/i.test(x[2]) && !(me.al && x[9] === me.al) && (!x[9] || ally === 'any' || (ally === 'small' && (scan.al?.find(a => a[0] === x[9])?.[6] ?? 99) <= 5)) && x[6] <= me.mil * str && !(mine && x[4] > me.pts * mine) && !(his && me.pts > x[4] * his);
 }
 // Chi gioca spende: si stimano solo 4 ore di produzione, contro le 10 di un inattivo.
-function rivals(s, scan, u = {}, skip = new Set(), count = 5) {
+function rivals(s, scan, u = {}, skip = new Set(), count = 5, who) {
   const from = coord(s.p.coord), out = []; if (!scan || !from) return out;
   for (const [g, sy, p, k] of scan.ps) {
-    const x = scan.pl[k], at = `${g}:${sy}:${p}`; if (g !== from[0] || skip.has(at) || !prey(scan, x, u)) continue;
+    const x = scan.pl[k], at = `${g}:${sy}:${p}`; if (g !== from[0] || skip.has(at) || !prey(scan, x, u, who)) continue;
     const f = flight(s, { smallCargo: 1 }, distance(from, [g, sy, p], u), 100, true, u), loot = guessOutput(x[5] / x[8], u.speed || s.speed).map(v => v * 2), sum = loot.reduce((a, b) => a + b, 0);
     out.push({ at, name: x[1], sec: f.sec, loot, score: msu(loot) * (x[6] / x[8] * 1000 < sum * 4 ? 1 : .15) / (f.sec * 2 + 600) });
   }

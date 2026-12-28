@@ -12,6 +12,9 @@ import android.widget.*;
 /** Sopra il gioco, sotto la striscia del coach. Il coach completo si apre toccando la striscia. */
 public class MainActivity extends Activity {
     static boolean visible;
+    private static long touched;
+    static boolean busy() { return visible && SystemClock.uptimeMillis() - touched < 45000; }
+    @Override public void onUserInteraction() { touched = SystemClock.uptimeMillis(); }
     static Runnable refresh = () -> {}; // dopo un giro dell'autopilota la pagina aperta è vecchia
     private static final String GAME_HOST = "s\\d+-[a-z]+\\.ogame\\.gameforge\\.com";
     private WebView game, coach; // game = finestra in primo piano, le altre restano in windows
@@ -48,7 +51,7 @@ public class MainActivity extends Activity {
         root.addView(top, new LinearLayout.LayoutParams(-1, 0, 1)); root.addView(box, new LinearLayout.LayoutParams(-1, -2));
         setContentView(root);
 
-        refresh = () -> { if (game.getUrl() != null && !game.getUrl().contains("fleetdispatch")) game.reload(); };
+        refresh = () -> { game.evaluateJavascript("(()=>{const m=document.querySelector('meta[name=ogame-planet-id]'),u=new URL(location.href),c=u.searchParams.get('component');if(m&&c&&c!='fleetdispatch'){u.searchParams.set('cp',m.content);u.hash='';location.replace(u.href)}})()", null); }; // si torna sul pianeta che stavi guardando
         core.onBar.add(bar); bar.run();
         if (b == null || game.restoreState(b) == null) game.loadUrl("https://lobby.ogame.gameforge.com/it_IT/hub");
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
@@ -129,8 +132,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); openFrom(i); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); game.saveState(b); }
-    @Override protected void onResume() { super.onResume(); resumed = true; visible = true; Ring.stop(this); for (WebView w : windows) w.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), false, core::load); }
-    @Override protected void onPause() { resumed = false; visible = false; if (Pilot.on(this)) Pilot.schedule(this, 1); main.removeCallbacks(poll); for (WebView w : windows) w.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; visible = true; touched = SystemClock.uptimeMillis(); Ring.stop(this); for (WebView w : windows) w.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), false, core::load); }
+    @Override protected void onPause() { resumed = false; visible = false; if (Pilot.on(this)) Pilot.soon(this); main.removeCallbacks(poll); for (WebView w : windows) w.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
     @Override protected void onDestroy() { core.onBar.remove(bar); refresh = () -> {}; if (coach.getParent() == top) top.removeView(coach); core.detach(this); top.removeAllViews(); for (WebView w : windows) w.destroy(); super.onDestroy(); }
     @Override public void onBackPressed() {
         if (coach.getVisibility() == View.VISIBLE) panel(false); else if (game.canGoBack()) game.goBack(); else if (windows.size() > 1) close(game); else super.onBackPressed();

@@ -15,33 +15,60 @@ public class Pilot extends Service {
     static boolean running;
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web; private Core core; private String host; private PowerManager.WakeLock lock;
-    private boolean manual, send, acted, moved, first = true, over; private int tries;
+    private boolean manual, send, acted, moved, first = true, over; private int tries; private long sharpAt;
 
     private static PendingIntent pending(Context c) { return PendingIntent.getBroadcast(c, 9996, new Intent(c, Alarms.class).setAction("pilot"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE); }
 
-    /** Prossimo giro tra tot minuti; negativo = spento. */
+    /** Prossimo giro tra tot minuti; 0 = subito, negativo = spento. */
     static void schedule(Context c, int minutes) {
+        if (minutes >= 0) { at(c, System.currentTimeMillis() + (minutes == 0 ? 3000 : Math.min(120, minutes) * MIN), minutes == 0); return; }
+        c.getSystemService(AlarmManager.class).cancel(pending(c)); c.getSystemService(NotificationManager.class).cancel(9994);
+        Alarms.prefs(c).edit().putBoolean("pilot", false).remove("pilotNext").remove("pilotSharp").apply();
+    }
+    /** sharp = controllo a orario (ricontrollo prima dell'impatto, attacco in arrivo): usa il canale delle sveglie, che Android non rimanda, e non aspetta che l'app sia libera. */
+    static void at(Context c, long at, boolean sharp) {
         AlarmManager m = c.getSystemService(AlarmManager.class);
-        Alarms.prefs(c).edit().putBoolean("pilot", minutes >= 0).apply();
-        if (minutes < 0) { m.cancel(pending(c)); return; }
-        long at = System.currentTimeMillis() + (minutes == 0 ? 3000 : Math.min(120, minutes) * MIN); // 0 = subito
-        if (Build.VERSION.SDK_INT < 31 || m.canScheduleExactAlarms()) m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(c));
+        Alarms.prefs(c).edit().putBoolean("pilot", true).putLong("pilotNext", at).putBoolean("pilotSharp", sharp).apply();
+        boolean exact = Build.VERSION.SDK_INT < 31 || m.canScheduleExactAlarms();
+        if (sharp && exact) m.setAlarmClock(new AlarmManager.AlarmClockInfo(at, open(c)), pending(c));
+        else if (exact) m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(c));
         else m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(c));
+        if (!running) status(c, at);
+    }
+    /** Uscendo dall'app si riparte tra un minuto, senza toccare un controllo a orario gia' vicino. */
+    static void soon(Context c) {
+        SharedPreferences p = Alarms.prefs(c); if (running || (p.getBoolean("pilotSharp", false) && p.getLong("pilotNext", 0) < System.currentTimeMillis() + 3 * MIN)) return;
+        schedule(c, 1);
+    }
+    private static PendingIntent open(Context c) { return PendingIntent.getActivity(c, 9994, new Intent(c, MainActivity.class).putExtra("coach", true), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE); }
+    private static NotificationManager channel(Context c) { NotificationManager m = c.getSystemService(NotificationManager.class); m.createNotificationChannel(new NotificationChannel("pilot", "Autopilota", NotificationManager.IMPORTANCE_LOW)); return m; }
+    /** Notifica fissa e silenziosa: si vede che l'autopilota e' acceso anche ad app chiusa. */
+    private static void status(Context c, long at) {
+        channel(c).notify(9994, new Notification.Builder(c, "pilot").setSmallIcon(R.drawable.icon).setContentTitle("Autopilota acceso").setContentText("Prossimo giro alle " + android.text.format.DateFormat.getTimeFormat(c).format(new java.util.Date(at))).setContentIntent(open(c)).setOngoing(true).setShowWhen(false).build());
+    }
+    static String state(Context c) {
+        PowerManager p = c.getSystemService(PowerManager.class);
+        try { return new JSONObject().put("running", running).put("next", Alarms.prefs(c).getLong("pilotNext", 0)).put("battery", p.isIgnoringBatteryOptimizations(c.getPackageName())).toString(); }
+        catch (JSONException e) { throw new IllegalStateException(e); }
     }
     static boolean on(Context c) { return Alarms.prefs(c).getBoolean("pilot", false); }
 
-    /** Il giro automatico aspetta se stai usando l'app: non deve cambiare le cose mentre giochi. */
+    /** Il giro automatico aspetta se stai toccando lo schermo nell'app: non deve cambiare le cose mentre giochi. */
     static void run(Context c, boolean manual) {
-        if (!manual) { if (!on(c)) return; schedule(c, MainActivity.visible ? 5 : 30); if (MainActivity.visible) return; }
-        if (running) return;
+        if (running) return; // alla fine del giro si programma il prossimo
+        if (!manual) {
+            if (!on(c)) return;
+            boolean sharp = Alarms.prefs(c).getBoolean("pilotSharp", false), wait = MainActivity.busy() && !sharp;
+            schedule(c, wait ? 1 : 30); if (wait) return;
+            manual = sharp;
+        }
         try { c.startForegroundService(new Intent(c, Pilot.class).putExtra("manual", manual)); }
         catch (RuntimeException e) { android.util.Log.e("Coach", "autopilota non avviato", e); } // riprova al giro dopo
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override public int onStartCommand(Intent in, int flags, int id) {
-        NotificationManager m = getSystemService(NotificationManager.class);
-        m.createNotificationChannel(new NotificationChannel("pilot", "Autopilota", NotificationManager.IMPORTANCE_LOW));
+        channel(this);
         Notification n = new Notification.Builder(this, "pilot").setSmallIcon(R.drawable.icon).setContentTitle("Autopilota al lavoro").setContentText("Controllo cosa si può avviare.").setOngoing(true).build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(9995, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC); else startForeground(9995, n);
         if (running) return START_NOT_STICKY;
@@ -94,12 +121,12 @@ public class Pilot extends Service {
 
     private void step() {
         if (over) return;
-        if (!manual && MainActivity.visible) { end("Fermato: stai usando l'app.", 2); return; }
+        if (!manual && !acted && MainActivity.busy()) { end("", 2); return; } // hai ripreso in mano il gioco: il giro riparte appena ti fermi
         core.view.evaluateJavascript("JSON.stringify(pilotStep(" + first + "," + (acted && moved) + "))", r -> {
             if (over) return; first = false; acted = false;
             try {
                 JSONObject s = new JSONObject((String) new JSONTokener(r).nextValue());
-                if (s.has("end")) { end("", s.getInt("end") > 0 ? s.getInt("end") + 2 : -1); return; }
+                if (s.has("end")) { sharpAt = s.optLong("at"); end("", s.getInt("end") > 0 ? s.getInt("end") + 2 : -1); return; }
                 if (s.has("go")) {
                     String c = s.getString("go"); if (!c.matches("overview|supplies|facilities|research|shipyard|defenses|messages|galaxy|movement")) throw new JSONException("pagina");
                     open(s.has("g") ? c + "&galaxy=" + s.getInt("g") + "&system=" + s.getInt("s") : c, s.getLong("cp")); return;
@@ -122,7 +149,7 @@ public class Pilot extends Service {
         if (over) return; over = true; running = false; main.removeCallbacksAndMessages(null);
         if (core != null && !why.isEmpty()) core.js("typeof pilotNote=='function'&&pilotNote(" + JSONObject.quote(why) + ")");
         if (next == 1) Guard.lost(this, why); else Guard.found(this);
-        if (on(this)) schedule(this, next > 2 ? next - 2 : next == 2 ? 5 : 30);
+        if (on(this)) { if (sharpAt > 0) at(this, Math.max(sharpAt, System.currentTimeMillis() + 3000), true); else schedule(this, next > 2 ? next - 2 : next == 2 ? 1 : 30); }
         CookieManager.getInstance().flush();
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
         if (lock != null && lock.isHeld()) lock.release();

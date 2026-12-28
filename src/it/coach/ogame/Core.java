@@ -76,6 +76,9 @@ class Core {
         @JavascriptInterface public void pilot(int minutes) { Pilot.schedule(app, minutes); }
         /** Questa parte Android sa inviare anche spiate e attacchi e aprire Messaggi e Galassia. */
         @JavascriptInterface public boolean pilotRaids() { return true; }
+        /** {running, next, battery}: serve alla schermata per dire cosa sta succedendo davvero. */
+        @JavascriptInterface public String pilotState() { return Pilot.state(app); }
+        @SuppressLint("BatteryLife") @JavascriptInterface public void askBattery() { open(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + app.getPackageName()))); }
         @JavascriptInterface public void pilotNow() { view.post(() -> Pilot.run(app, true)); }
         /** Guardia attacchi: minuti tra un controllo e l'altro, 0 per spegnerla. */
         @JavascriptInterface public void guard(int minutes) { Guard.start(app, minutes); }
