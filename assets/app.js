@@ -408,6 +408,37 @@ function diary(s) {
   if (s.end !== undefined) st.rounds = [{ at: st.began, end: Date.now(), made: st.round?.made || 0, pages: st.round?.pages || 0, late: st.late?.min || 0 }, ...(st.rounds || [])].slice(0, 6);
   showPilot();
 }
+// La strategia del momento, decisa da ciò che succede intorno: gli stessi segnali che spostano difese, flotta e priorità del piano.
+const MODES = {
+  siege: ['Sotto assedio', 'Chi torna più volte lo fa perché ci guadagna: qui si smette di essere un buon affare.', ['Non lasciare risorse a terra: spendile o mandale via prima di ogni attacco.', 'La flotta non deve mai farsi trovare: partenza prima dell\'impatto e rientro a orari sempre diversi.', 'Le difese salgono fin dove chi ti attacca perde più di quanto ruba. Oltre sarebbero sprecate.', 'Continua a costruire miniere: un edificio in costruzione non si ruba, e la crescita è ciò che ti fa uscire dall\'assedio.', 'Un\'alleanza attiva è il deterrente migliore: guarda quelle consigliate in Impero.']],
+  defence: ['Difesa', 'Qualcuno ti ha spiato o attaccato negli ultimi tre giorni: prima si toglie il motivo per tornare, poi si riprende a crescere.', ['Poche ore di produzione in difese, non di più.', 'Salva flotta e risorse prima di staccare.']],
+  attack: ['Attacco', 'C\'è un giocatore attivo che ripaga una flotta da guerra: si costruisce quella che serve a batterlo, non di più.', ['Due spiate prima di partire, e solo con vittoria sicura.', 'Dopo l\'attacco aspettati una risposta: flotta in salvo.']],
+  raid: ['Raccolta', 'Nessuno ti disturba e intorno ci sono inattivi pieni: i raid rendono più di una miniera nuova.', ['Cargo sempre in volo, rapporti freschi.', 'Le miniere continuano a salire insieme.']],
+  grow: ['Crescita', 'Nessuna minaccia e nessun bersaglio che renda di più: ogni risorsa va in ciò che si ripaga prima.', ['Code mai ferme.', 'Nuovi pianeti appena Astrofisica lo permette.']],
+};
+function mode() {
+  const f = (st.foes || []).filter(x => !x.gone), hits = f.filter(x => [1, 2, 9].includes(x.m)).length, w = need?.why || [];
+  return hits >= 3 ? 'siege' : hits || threats().some(x => x.m !== 6) || f.filter(x => x.m === 6).length >= 2 ? 'defence' : w.some(x => WARSHIP.test(x[0])) ? 'attack' : w.some(x => /raid/.test(x[2])) ? 'raid' : 'grow';
+}
+const modeCard = () => { const k = mode(), [n, why, tips] = MODES[k]; return `<details class="card" ${k === 'siege' ? 'open' : ''}><summary>Strategia adesso: ${n}</summary><p>${why}</p><ul>${tips.map(x => `<li>${x}</li>`).join('')}</ul><p class="mut">Cambia da sola: assedio, difesa, attacco, raccolta o crescita, secondo cosa succede nel tuo universo.</p></details>`; };
+// Diario della partita: il giorno in cui ogni tappa è stata superata. Serve per la guida da condividere. 0 = già superata prima del diario.
+function milestones() {
+  const now = Date.now(); if (st.mileAt > now - H || !st.auto) return; const first = !st.miles; st.mileAt = now; st.born ??= now; st.miles ||= {};
+  const m = mode(), L = (st.modes ||= []); if (L.at(-1)?.m !== m) st.modes = [...L, { at: now, m }].slice(-40);
+  const k = currentGoal(sim(home())).k ?? PHASES.length; for (let i = 0; i < k; i++) st.miles[i] ??= first ? 0 : now;
+}
+// La strategia in parole, da regalare: niente nomi, coordinate o livelli tuoi, solo tappe, giorni e regole.
+function strategyText() {
+  const u = st.server || {}, s = sim(home()), day = t => Math.max(1, Math.ceil((t - st.born) / 864e5)), me = st.scan?.me, list = t => Object.entries(t).map(([id, n]) => id === 'planets' ? `${n} pianeti` : `${I[id].n} ${n}`).join(', ');
+  const strip = t => t.replace(/<[^>]+>/g, '');
+  return ['STRATEGIA OGAME SENZA PAGARE', `Universo: economia x${st.speed}, ricerca x${st.rspeed}. Classe: ${{ collector: 'Collezionista', general: 'Generale', explorer: 'Esploratore' }[st.cls] || 'da scegliere'}.${me?.rank && st.born ? ` Diario di ${day(Date.now())} giorni, posizione attuale ${num(me.rank)} su ${num(st.scan.n)}.` : ''}`, '',
+    'REGOLA DI FONDO', 'Costruisci sempre ciò che si ripaga prima, su tutti i pianeti. Una tappa si compra quando costa poche ore di produzione, non prima. Laboratorio, cantiere e costruzioni non devono mai restare fermi.', '',
+    'TAPPE DEL PIANETA PRINCIPALE', ...PHASES.map((f, i) => `${i + 1}. ${f.n}: ${list(f.t)}. ${f.why}${st.miles?.[i] ? ` [superata il giorno ${day(st.miles[i])} del diario]` : ''}`), `Poi: crescita continua, senza un livello finale. Armi, scudi, corazze e motori salgono insieme alla produzione.`, '',
+    'OGNI COLONIA', ...COLONY.map((f, i) => `${i + 1}. ${f.n}: ${list(f.t)}.`), `Ordine delle colonie: ${ORDER.slice(0, 9).map(k => ROLES[k].n.toLowerCase()).join(', ')}. ${Object.values(ROLES).map(r => `${r.n}: posizioni ${r.pos.join(', ')}`).join('. ')}.`, '',
+    'COME CAMBIA LA STRATEGIA', ...Object.values(MODES).map(([n, why, tips]) => `${n}. ${why} ${tips.join(' ')}`), ...(st.modes?.length > 1 ? [`Nella mia partita: ${st.modes.map(x => `giorno ${day(x.at)} ${MODES[x.m][0].toLowerCase()}`).join(', ')}.`] : []), '',
+    'QUANDO FERMARSI', `Nessun edificio ha un livello massimo utile fisso: ci si ferma quando il livello dopo si ripaga più lentamente di un'altra spesa. Robot, naniti e laboratorio si alzano solo se accorciano i lavori più di quanto costano.`, '',
+    ...GUIDE.flatMap(([t, l]) => [strip(t).toUpperCase(), ...l.map(x => `- ${strip(x)}`), '']), `Scritta con Coach OGame ${VERSION}. I tempi dipendono dalla velocità dell'universo.`].join('\n');
+}
 const VIEW = { overview: 'la Panoramica', supplies: 'le Risorse', facilities: 'le Strutture', research: 'le Ricerche', shipyard: 'il Cantiere', defenses: 'le Difese', messages: 'i Messaggi', galaxy: 'la Galassia', movement: 'i Movimenti' };
 const showPilot = () => { const e = $('#pstate'); if (e && !document.hidden) e.innerHTML = pilotNow(); };
 // Dopo una spiata nemica di solito arriva l'attacco: per 20 minuti si guarda spesso.
@@ -627,7 +658,7 @@ function fromGame(json) {
   st.directives = d.directives || 0; st.prize = !!d.prize; st.game = d.v;
   const old = st.planets, owner = st.jobs.map(j => old[j.pi]?.pid);
   st.planets = d.planets.map(x => { const p = old.find(o => o.pid === x.pid) || { ...newPlanet(x.name, 40), pid: x.pid, res: [0, 0, 0] }; return Object.assign(p, { name: x.name, coord: x.at, temp: x.temp ?? p.temp, fields: x.fields || p.fields, wreck: x.wreck, rep: p.rep > now - 80 * H ? p.rep : undefined, moon: x.moon ? { ...(p.moon?.id === x.moon.id ? p.moon : {}), ...x.moon } : null }); });
-  if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-90); }
+  if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-250); }
     const hs = (st.hist || []).filter(x => x.k === d.scan.key); if (!hs.length || d.scan.at - hs.at(-1).at > 20 * H) hs.push({ k: d.scan.key, at: d.scan.at, d: d.scan.dist }); st.hist = hs.slice(-20); }
   for (const x of d.events || []) if (!x.foe && !x.back && x.m === 1 && !(st.hits ||= []).some(h => h.id === x.id)) st.hits.push({ id: x.id, to: x.to, at: x.at });
   for (const x of d.events || []) if (x.foe && HOSTILE[x.m] && !(st.foes ||= []).some(f => f.id === x.id)) { st.foes.push({ id: x.id, m: x.m, to: x.to, from: x.from, at: x.at }); tuned = 0; const k = meet(x.from); if (k) x.m === 6 ? k.y++ : k.a++; }
@@ -701,6 +732,7 @@ function fromGame(json) {
   if (pi >= st.planets.length) pi = 0;
   const sig = JSON.stringify([d.levels, d.queues.b?.id, d.queues.b?.n, d.queues.r?.id, d.queues.r?.n, d.queues.s?.id, d.queues.s?.n, d.pid, d.planets, d.server, d.cls, d.lf, d.directives, d.alert, d.events?.map(x => x.id), d.gal, d.slots, d.slot, st.reading, d.scan?.at]);
   const changed = sig !== lastSig; if (changed) best = null;
+  milestones();
   if (changed || now - lastSave > 60000) { lastSig = sig; lastSave = now; save(); }
   if (changed && (news || !['levels', 'fleet', 'guide'].includes(tab)) && !$('#dlg').open && !document.activeElement?.matches('input,select')) { draw(); if (news) scrollTo(0, 0); }
   bar();
@@ -1135,6 +1167,7 @@ const V = {
     const btn = (x, i) => { if (st.auto) return ''; const q = x.id === 'colonize' ? 'c' : I[x.id].q, first = !seen[q]; seen[q] = 1; return first ? `<button data-do="${q === 'c' ? 'colonize' : 'start'}" data-i="${i}" ${i ? '' : 'class="p"'}>${q === 'c' ? 'Fondato' : 'Avviato'}</button>` : ''; };
     return `<h1>${esc(g.n)}</h1><p class="mut">${g.k !== undefined ? `Fase ${g.k + 1} di ${PHASES.length}. ` : ''}${esc(g.why)}</p>
     ${actCard()}
+    ${st.auto ? modeCard() : ''}
     ${planetPick()}
     ${acts().length ? '' : `<section class="card next"><span class="mut">Prossima costruzione su ${esc(p.name)}</span><b class="t">${label(n)}</b><p>${n.id === 'colonize' ? colonyTip(n.n, st.planets[home()].coord) : `${esc(n.why)}. Pagina ${PAGE(n.id)}.`}</p>
     <p class="mut">${costText(n.cost)}${n.dur ? `<br>Durata stimata: ${dur(n.dur)}` : ''}</p><p>${n.start < 1 / 60 ? '<span class="ok">Puoi farlo adesso.</span>' : `Tra ${dur(n.start)} (${when(Date.now() + n.start * H)})`}</p>
@@ -1181,7 +1214,7 @@ const V = {
     <h2>La strada</h2>${phasesFor(sim(h)).map((f, k) => { const now = k === g.k, done = g.k === undefined || k < g.k; return `<details class="card" ${now ? 'open' : ''}><summary>${done ? '<span class="ok">Fatta</span>&nbsp;' : now ? '<span style="color:var(--ac)">Ora</span>&nbsp;' : ''}${k + 1}. ${esc(f.n)}</summary><p>${esc(f.why)}</p><ul>${Object.entries(f.t).map(([id, x]) => { const q = id === 'planets' ? st.planets.length : lvl(sim(h), id); return `<li>${id === 'planets' ? `${x} pianeti` : I[id].q === 's' ? `${num(x)} ${unitName(id)}` : `${I[id].n} ${x}`} <span class="${q >= x ? 'ok' : 'mut'}">(${q >= x ? 'fatto' : `ora ${num(q)}`})</span></li>`; }).join('')}</ul></details>`; }).join('')}
     <section class="card"><p>L'obiettivo è il <b>posto più alto possibile in classifica senza pagare</b>. Le miniere danno la base, colonie e spedizioni la moltiplicano, i raid sugli inattivi accelerano, difese e fleetsave evitano di tornare indietro.</p><p>L'alleanza non è obbligatoria, ma senza rinunci ad aiuti in difesa e attacchi di gruppo: il salvataggio della flotta conta il doppio.</p></section>`;
   },
-  guide() { return `<h1>Guida completa</h1><p class="mut">Le regole che contano, per situazione. I numeri possono cambiare tra universi: nel dubbio vale quello che mostra il gioco.</p>${GUIDE.map(([t, l], i) => `<details class="card" ${i ? '' : 'open'}><summary>${t}</summary><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></details>`).join('')}`; },
+  guide() { return `<h1>Guida completa</h1><p class="mut">Le regole che contano, per situazione. I numeri possono cambiare tra universi: nel dubbio vale quello che mostra il gioco.</p><section class="card"><b>La strategia da regalare</b><p>Tappe, giorni in cui le hai superate, colonie e regole in un testo solo. Senza il tuo nome né le tue coordinate.</p><button class="p" data-do="gift">Condividi la strategia</button></section>${GUIDE.map(([t, l], i) => `<details class="card" ${i ? '' : 'open'}><summary>${t}</summary><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></details>`).join('')}`; },
   levels() {
     const grp = (t, f, open) => `<details class="card" ${open ? 'open' : ''}><summary>${t}</summary>${Object.keys(I).filter(k => f(I[k])).map(k => `<label class="row" style="margin:0"><div>${I[k].n}</div><input inputmode="numeric" data-ch="lvl" data-id="${k}" value="${lvl(sim(pi), k)}"></label>`).join('')}</details>`;
     return `<h1>Livelli attuali</h1><p class="mut">${st.auto ? 'Letti dal gioco quando apri le sue pagine. Correggi qui solo le navi, se ne hai perse.' : 'Copia qui i valori che vedi in OGame. Si salvano da soli.'}</p>${planetPick()}
@@ -1261,6 +1294,7 @@ const DO = {
     const x = document.createElement('textarea'); x.value = pagesText(); document.body.append(x); x.select(); const ok = document.execCommand('copy'); x.remove();
     ask(ok ? 'Copiato' : 'Copia non riuscita', ok ? '<p>Apri la chat con Claude, tieni premuto sul campo del messaggio e tocca Incolla.</p>' : '<p>Usa Manda le pagine e scegli Claude o un\'app per le note.</p>', 'Ok', () => {});
   },
+  gift() { const t = strategyText(); if (native?.share) native.share(t); else ask('Strategia', `<textarea readonly rows="12" style="width:100%">${esc(t)}</textarea>`, 'Ok', () => {}); },
   msgnow() { st.msgNow = Date.now(); for (const t of threats()) if (st.warned?.[t.id] < 0) delete st.warned[t.id]; commit(); native.pilotNow(); },
   pages() {
     native.share(pagesText());

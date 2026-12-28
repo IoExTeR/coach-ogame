@@ -306,13 +306,13 @@
     }, 300);
   }
 
-  // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Al massimo una lettura ogni 12 ore.
+  // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Una lettura ogni 12 ore con un pianeta, ogni 6 con due o tre, ogni 3 da quattro in su: la classifica pubblica cambia una volta all'ora.
   function scan() {
     try {
       const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|3', me = Number(meta('player-id'));
       if (!own.length || !me || !/^s\d+-[a-z]+\.ogame\.gameforge\.com$/.test(location.host)) return;
       const old = JSON.parse(localStorage.getItem('coachScan') || 'null');
-      if (old && old.key === key && Date.now() - old.at < 43200000) { if (!window.coachScanSent) { window.coachScanSent = true; out.scan = old; } return; }
+      if (old && old.key === key && Date.now() - old.at < (own.length > 3 ? 3 : own.length > 1 ? 6 : 12) * 3600000) { if (!window.coachScanSent) { window.coachScanSent = true; out.scan = old; } return; }
       if (window.coachScanAsked) return;
       window.coachScanAsked = true;
       const get = (f, tag) => fetch('/api/' + f).then(r => { if (!r.ok) throw f; return r.text(); }).then(t => [...new DOMParser().parseFromString(t, 'text/xml').querySelectorAll(tag)].map(e => k => e.getAttribute(k)));

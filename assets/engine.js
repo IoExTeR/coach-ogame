@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 42; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 43; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -299,6 +299,19 @@ function allyWork(s) {
   }
   return null;
 }
+// Oltre le tappe: le ricerche militari, i motori e le comunicazioni salgono sempre con l'economia. Un livello alla volta, il più conveniente, se costa poche ore dell'impero e non tiene occupato a lungo il laboratorio.
+const BEYOND = 16; // ore di produzione dell'impero per livello
+const BEYONDT = 150; // ore di laboratorio per livello. In simulazione, a tappe finite questa coppia non toglie punti; cominciare prima ne toglie fino al 30% perché ferma Astrofisica e Plasma
+function beyond(s) {
+  if (!s.p.main || s.skip?.has('r')) return null; const prod = msu(s.pool?.prod || production(s)), has = (...ids) => ids.some(id => lvl(s, id) > 0); let best = null;
+  for (const [id, w, why, ok = true] of [['weapon', 1, 'Navi e difese colpiscono più forte.'], ['shield', 1, 'Navi e difese assorbono più colpi.'], ['armour', 1, 'Navi e difese resistono di più.'],
+    ['combustion', .5, 'I cargo volano più in fretta: più raid, spedizioni e trasporti nello stesso tempo.', has('smallCargo', 'largeCargo')], ['computer', .5, 'Ogni livello aggiunge una flotta in volo.'], ['hyper', .5, 'Ogni livello aggiunge il 5% di stiva.', has('largeCargo')],
+    ['impulse', .25, 'Incrociatori e bombardieri più veloci.', has('cruiser', 'bomber')], ['hyperDrive', .5, 'Le navi grandi volano più in fretta e si salvano meglio.', has('battleship', 'battlecruiser', 'destroyer')]]) {
+    const n = lvl(s, id) + 1, c = msu(cost(id, n)) / w; if (!ok || s.skip?.has(id) || c > BEYOND * prod || missing(s, I[id].p || {}).length || duration(s, id, n) > BEYONDT) continue;
+    if (!best || c < best.c) best = { c, id, n, why };
+  }
+  return best && { n: 'Crescita continua', why: `${best.why} Sale insieme alla produzione, senza un livello finale.`, h: AFFORD * s.speed, t: { [best.id]: best.n } };
+}
 function currentGoal(s) {
   if (s.wreck && !lvl(s, 'dock') && lvl(s, 'shipyard') >= 2 && energy(s).made - energy(s).used >= 50 && !s.skip?.has('dock')) return { n: 'Bacino spaziale', why: 'C\'è un campo relitti: con il Bacino recuperi una parte delle navi perse, prima che sparisca.', t: { dock: 1 } };
   if (s.threat && s.goal === 'guided') { // qualcuno ti ha preso di mira: difese in proporzione a ciò che può rubare
@@ -316,7 +329,8 @@ function currentGoal(s) {
   const mates = (k < 0 || k > 1) && allyWork(s); if (mates) return { ...mates, ...(k < 0 ? {} : { k }) };
   if (eye) return { ...eye, ...(k < 0 ? {} : { k }) };
   if (guard) return { ...guard, ...(k < 0 ? {} : { k }) };
-  return k < 0 ? { n: 'Percorso completato', why: 'Continua a far crescere miniere e flotta.', t: {} } : { ...list[k], k };
+  const more = k < 0 && beyond(s); if (more) return more;
+  return k < 0 ? { n: 'Crescita continua', why: 'Le tappe sono finite, il piano no: si costruisce sempre ciò che si ripaga prima, su tutti i pianeti.', t: {} } : { ...list[k], k };
 }
 
 const days = h => h < 48 ? `${Math.max(1, Math.round(h))} ore` : `${Math.round(h / 24)} giorni`;
@@ -885,4 +899,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

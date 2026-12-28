@@ -180,4 +180,11 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const sum = [0, 1, 2].map(i => ['b', 'r', 's'].reduce((a, q) => a + g[q].cost[i], 0)); assert(sum.every((x, i) => x <= w.p.res[i]));
   assert(!E.startable(w, P, { b: 1 }).b && !E.startable(w, P, { lab: 1 }).r && !E.startable(w, P, { site: 1 }).s);
   assert.deepEqual(E.startable({ ...w, p: { ...w.p, res: [0, 0, 0] } }, P), {}); }
+{ // dopo l'ultima tappa il piano continua: ricerche che salgono con la produzione, mai un punto finale
+  const t = {}, l = {}; for (const f of E.PHASES) for (const [k, n] of Object.entries(f.t)) if (E.I[k]) (E.I[k].q === 'r' ? t : l)[k] = Math.max(n, (E.I[k].q === 'r' ? t : l)[k] || 0);
+  Object.assign(t, { energy: 12, laser: 12, ion: 5, hyper: 8, combustion: 6, impulse: 6, hyperDrive: 7, astro: 19, graviton: 1 }); Object.assign(l, { metal: 38, crystal: 33, deut: 32, solar: 30, robot: 10, shipyard: 12, lab: 16, sat: 9000, rocket: 9000, lightLaser: 9000, heavyLaser: 900, gauss: 900, plasmaCannon: 200, smallDome: 1, largeDome: 1 });
+  const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 10, tech: t, p: { main: true, temp: 40, l, res: [0, 0, 0] } }, seen = new Set(); let x = s;
+  for (let i = 0; i < 12; i++) { const g = E.currentGoal(x); assert.equal(g.n, 'Crescita continua'); const [id] = Object.keys(g.t); if (!id) break; seen.add(id); x = { ...x, tech: { ...x.tech, [id]: g.t[id] } }; }
+  assert(seen.size >= 3 && seen.has('combustion')); assert.equal(E.beyond({ ...s, skip: new Set(['r']) }), null); assert.equal(E.beyond({ ...s, p: { ...s.p, main: false } }), null); assert(E.plan(s, 20).length === 20);
+}
 console.log('OK');
