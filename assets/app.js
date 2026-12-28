@@ -369,6 +369,7 @@ function checkup(first) {
 }
 function pilotTurn(first, done) {
   if (st.check?.on) { if (Date.now() - st.check.from < 5 * MINUTE) return checkup(first); st.check.on = false; }
+  if (first) st.began = Date.now();
   if (first || !tour) tour = { seen: {}, pages: 0, made: 0, here: '', page: '', quick: wary(Date.now()) && Date.now() < (st.full || 0) - MINUTE };
   const again = pid => { tour.seen[pid + 'overview'] = 0; tour.here = ''; };
   if (tour.pend) {
@@ -426,14 +427,43 @@ function pilotTurn(first, done) {
   const quick = tour.quick, plain = probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
   if (!quick || !(st.full > now)) st.full = now + plain * 60000; // un controllo veloce non sposta il giro normale
   const end = Math.max(1, Math.min(wary(now) ? 2 : 120, Math.round((st.full - now) / 60000)));
-  tour = null; save();
+  st.due = Math.min(at, now + end * 60000); st.round = { at: now, made: tour.made, pages: tour.pages };
+  tour = null; save(); if (tab === 'auto' && !$('#dlg').open && document.activeElement?.tagName !== 'SELECT') draw();
   return at < now + end * 60000 ? { end: Math.max(1, Math.round((at - now) / 60000)), at } : { end };
 }
 const pilotInfo = () => { try { return JSON.parse(native?.pilotState?.() || 'null'); } catch (e) { return null; } };
+// Se stai guardando il coach (non il gioco) il giro parte lo stesso: quello automatico del telefono si ferma a ogni tocco, questo no.
+let lastTap = 0, kick = 0, kickDue = -1;
+function openRound() {
+  const x = pilotInfo(), now = Date.now(); if (!x || x.running || !autoOn() || st.check?.on || document.hidden || now - lastTap > 2 * MINUTE || now < (st.due || 0) + 5000) return;
+  if (now - kick < (kickDue === (st.due || 0) ? 10 : 1.5) * MINUTE) return; // se il giro prima non è arrivato in fondo non insiste
+  kick = now; kickDue = st.due || 0; native.pilotNow();
+}
 function pilotNow() {
   const x = pilotInfo(); if (!autoOn()) return st.pilotPause ? '<b>In pausa.</b> Le scelte restano salvate.' : 'Spento.';
   if (!x) return '<span class="ok">Acceso.</span> Lavora ad app chiusa, da un minuto dopo che esci. Se la riapri si ferma e poi riprende: non si spegne.';
-  return x.running ? '<span class="ok">Sta lavorando adesso.</span> Puoi uscire o cambiare schermata: continua.' : `<span class="ok">Acceso.</span> ${x.next > Date.now() ? `Prossimo giro alle ${clock(x.next)}.` : 'Il prossimo giro parte a momenti.'} Puoi chiudere l'app. Mentre tocchi lo schermo aspetta, poi riprende da solo.`;
+  const r = st.round, due = st.due > Date.now() ? st.due : 0, cut = !x.running && (st.began || 0) > (r?.at || 0) + 1000 && Date.now() - st.began > 20000;
+  return `${x.running ? '<span class="ok">Sta lavorando adesso.</span> Puoi guardare qui o uscire: continua.' : `<span class="ok">Acceso.</span> ${due ? `Prossimo giro verso le ${clock(due).slice(0, 5)}.` : 'Il prossimo giro parte a momenti.'}`}
+  <br>${r ? `Ultimo giro finito alle ${clock(r.at).slice(0, 5)}: ${r.made ? `${r.made} ${r.made > 1 ? 'cose avviate' : 'cosa avviata'}` : 'niente da avviare in quel momento'}.` : 'Nessun giro finito finora.'}${cut ? ' Quello dopo si è interrotto e riparte da solo.' : ''}
+  <br><span class="mut">Funziona anche con il coach aperto. Aspetta solo mentre tocchi le pagine del gioco: riprende circa un minuto dopo.</span>`;
+}
+// Che cosa sta aspettando, pianeta per pianeta: senza questo un giro a vuoto sembra un guasto.
+function waitCard() {
+  if (!autoOn() || !st.planets.length) return '';
+  const now = Date.now(), off = k => !st.pilot?.[k]?.m ? 'è su Manuale' : `è fuori fascia, riprende alle ${st.pilot[k].a || '23:00'}`;
+  const l = st.planets.map((p, i) => {
+    const u = unread(i); if (u.length) return [p.name, `devo ancora leggere ${u.join(', ')}: lo faccio al prossimo giro.`];
+    const P = planFor(i, 20).filter(x => I[x.id]), n = P.find(auto), f = P[0], busy = busyOn(i), out = [];
+    if (f && !auto(f)) out.push(`il piano vorrebbe <b>${label(f)}</b>, ma ${JOBS[part(f.id)][0]} ${off(part(f.id))}.`);
+    if (n) {
+      const short = n.cost.map((c, k) => [c - p.res[k], ['metallo', 'cristallo', 'deuterio'][k]]).filter(x => x[0] > 0), q = I[n.id].q, no = held(`${p.pid}.${n.id}`);
+      out.push(`${out.length ? 'intanto ' : ''}prossima <b>${label(n)}</b>, ${no ? 'il gioco l\'ha appena rifiutata o avviata: ci riprovo più tardi' : n.start < 1 / 60 ? 'al prossimo giro' : `verso le ${clock(now + n.start * H).slice(0, 5)}`}${no || n.start < 1 / 60 ? '' : busy[q] ? ': la coda è occupata' : short.length ? `: mancano ${short.map(x => `${num(x[0])} ${x[1]}`).join(', ')}` : ''}.`);
+    }
+    return [p.name, out.join(' ') || 'niente da costruire con le attività accese.'];
+  });
+  const ships = st.planets.some((_, i) => total(flyable(seat(i)))) || st.planets.some(p => p.l.probe > 0), fly = ['exp', 'trans', 'deb', 'col', 'spy', 'raid', 'pvp'].filter(does);
+  if (fly.length) l.push(['Voli', !ships ? 'non hai ancora navi: spedizioni, spiate e attacchi partono quando ci sono.' : slotsMax && slotsFree <= 0 ? 'tutti i posti flotta sono occupati.' : 'partono quando c\'è un bersaglio o un carico che conviene.']);
+  return `<section class="card"><b>Cosa sta aspettando</b><ul>${l.map(([n, t]) => `<li><b>${esc(n)}</b>: ${t}</li>`).join('')}</ul></section>`;
 }
 const autoTag = x => { const k = kindOf(x); return k && does(k) ? ' <span class="ok">Se non lo fai tu, lo fa l\'autopilota.</span>' : ''; };
 function pilotCard() { // riassunto nel Piano
@@ -958,6 +988,7 @@ const V = {
     ${Object.keys(JOBS).every(k => c(k).m) ? '' : '<button data-do="pilotall">Metti tutto in automatico</button>'}
     <section class="card"><p id="pstate">${pilotNow()}</p>${pilotInfo()?.battery === false ? '<p><b>Android può bloccare l\'autopilota per risparmiare batteria.</b></p><button data-do="battery">Permetti di lavorare sempre</button>' : ''}
     <div class="btns">${autoOn() ? '<button class="p" data-do="pilotnow">Fai un giro adesso</button>' : ''}${Object.keys(JOBS).some(k => c(k).m) ? `<button data-do="pilotpause">${st.pilotPause ? 'Riprendi' : 'Metti in pausa'}</button>` : ''}</div></section>
+    ${waitCard()}
     <section class="card">${Object.entries(JOBS).map(([k, [t, d]]) => `<div class="auto"><label><b style="color:var(--fg,#e8eef6)">${t}</b><br>${d}${RAID[k] && !canRaid() ? '<br><b>Serve il pacchetto 3.10.</b>' : ''}<select data-ch="pilot" data-k="${k}" ${RAID[k] && !canRaid() ? 'disabled' : ''}>${['Manuale', 'Automatico, sempre', 'Automatico, in una fascia oraria'].map((x, m) => `<option value="${m}" ${c(k).m === m ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       ${c(k).m === 2 ? `<div class="two"><label>Dalle<input type="time" data-ch="pilottime" data-k="${k}" data-e="a" value="${c(k).a || '23:00'}"></label><label>Alle<input type="time" data-ch="pilottime" data-k="${k}" data-e="z" value="${c(k).z || '07:30'}"></label></div>` : ''}${k === 'save' && c(k).m ? `<label>Ricerca di attacchi<select data-ch="fast"><option value="">Ogni 5 minuti, ogni 2 dopo una spiata</option><option value="1" ${st.fast ? 'selected' : ''}>Sempre ogni 2 minuti: più sicura, più batteria e più accessi</option></select></label>` : ''}${k === 'pvp' && canRaid() ? `<label>Chi attaccare<select data-ch="prey" data-k="ally">${[['none', 'Solo chi non ha un\'alleanza'], ['small', 'Anche alleanze fino a 5 membri'], ['any', 'Tutti, tranne i miei alleati']].map(([v, t]) => `<option value="${v}" ${(st.prey?.ally || 'none') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Quanto deboli<select data-ch="prey" data-k="str">${[[.25, 'Molto: fino a un quarto della mia forza militare'], [.5, 'Fino a metà della mia'], [1, 'Fino alla mia']].map(([v, t]) => `<option value="${v}" ${(st.prey?.str || .5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}</div>`).join('')}</section>
@@ -1094,7 +1125,7 @@ const DO = {
     ask('Tutto in automatico?', '<p>Il coach gioca al posto tuo per l\'obiettivo del Piano: costruisce, vola, spia e attacca, anche giocatori attivi. Chi viene attaccato può rispondere. Le fasce orarie che hai già scelto restano.</p>', 'Accendi tutto', () => {
       st.pilot = Object.fromEntries(Object.keys(JOBS).map(k => [k, { a: '23:00', z: '07:30', ...st.pilot?.[k], m: st.pilot?.[k]?.m || 1 }])); st.pilotPause = false; st.full = 0;
       if (!st.guard) { st.guard = 5; native.guard(5); }
-      native.pilot(1); best = null; commit();
+      st.due = 0; native.pilot(1); best = null; commit();
     });
   },
   battery() { native.askBattery(); },
@@ -1108,7 +1139,7 @@ const DO = {
     ask('Pagine mandate?', '<p>Se le hai mandate, le tolgo dalla lista.</p>', 'Sì, mandate', () => { st.sent = { ...st.sent, ...Object.fromEntries(Object.keys(st.pages).map(k => [k, st.game])) }; st.pages = {}; commit(); });
   },
   check() { st.check = { on: true, from: Date.now(), i: 0, r: [] }; tour = null; commit(); native.pilotNow(); },
-  pilotpause() { st.pilotPause = !st.pilotPause; native.pilot(autoOn() ? 1 : -1); commit(); },
+  pilotpause() { st.pilotPause = !st.pilotPause; st.due = 0; native.pilot(autoOn() ? 1 : -1); commit(); },
   ringtest() { st.test = Date.now() + 5000; save(); },
   see() { native.askSee(); },
   listen() { native.askListen(); },
@@ -1144,7 +1175,7 @@ const CH = {
     st.full = 0; // una scelta nuova vale dal prossimo giro
     const k = e.dataset.k; st.pilot = { ...st.pilot, [k]: { a: '23:00', z: '07:30', ...st.pilot?.[k], m: +e.value } }; if (+e.value) st.pilotPause = false;
     if (k === 'save' && +e.value && !st.guard) { st.guard = 5; native.guard(5); } // senza guardia un attacco si scoprirebbe tardi
-    native.pilot(autoOn() ? 1 : -1); best = null; commit();
+    st.due = 0; native.pilot(autoOn() ? 1 : -1); best = null; commit();
   },
   msgtext(e) { st.msgText = +e.value; save(); },
   burn(e) { st.burn = !!e.value; save(); },
@@ -1162,7 +1193,7 @@ const CH = {
 addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) DO[b.dataset.do](b.dataset); });
 addEventListener('change', e => { const f = CH[e.target.dataset.ch]; if (f) f(e.target); });
 const refresh = () => { if (st && !$('#dlg').open && !document.hidden) { if (tick()) save(); if (tab === 'plan' && !document.activeElement?.matches('input,select')) draw(); } };
-setInterval(refresh, 30000); setInterval(() => { const e = $('#pstate'); if (e && !document.hidden) { e.innerHTML = pilotNow(); if (st.check?.on && document.activeElement?.tagName !== 'SELECT') draw(); } }, 3000); document.addEventListener('visibilitychange', refresh);
+setInterval(refresh, 30000); addEventListener('pointerdown', () => { lastTap = Date.now(); }, true); setInterval(() => { openRound(); const e = $('#pstate'); if (e && !document.hidden) { e.innerHTML = pilotNow(); if (st.check?.on && document.activeElement?.tagName !== 'SELECT') draw(); } }, 3000); document.addEventListener('visibilitychange', refresh);
 
 if (!st) { st = { speed: 1, rspeed: 1, cls: 'none', goal: 'guided', sleep: '23:00', daily: '18:07', tech: {}, planets: [newPlanet('Pianeta madre', 40)], jobs: [] }; tab = 'setup'; }
 st.daily ??= '18:07';
