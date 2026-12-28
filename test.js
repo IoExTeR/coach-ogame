@@ -64,4 +64,11 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
 { // senza traguardi l'impero continua a crescere: plasma e pianeti entrano da soli
   let s = S({ goal: 'eco', speed: 5, rspeed: 5, p: { main: true, temp: 40, l: { metal: 22, crystal: 19, deut: 16, solar: 24, robot: 10, shipyard: 8, lab: 8, mStore: 8, cStore: 8, dStore: 7 }, res: [0, 0, 0] }, tech: { astro: 1, spy: 4, impulse: 5, energy: 8, laser: 10, ion: 5, combustion: 6, armour: 4 } });
   const ids = E.plan(s, 40).map(x => x.id); assert(ids.includes('colonize') && ids.includes('plasma'), ids.join()); }
+{ // prima di staccare: solo cose pagabili insieme, code occupate rispettate
+  const s = S({ speed: 6, p: { main: true, temp: 40, l: { metal: 12, crystal: 10, deut: 6, solar: 14, robot: 3, shipyard: 3, lab: 3 }, res: [60000, 30000, 8000] }, tech: { energy: 2, combustion: 2 } });
+  const pl = E.plan(s, 40), a = E.away(s, pl, 8), sum = [0, 0, 0]; for (const q of 'brs') if (a[q].cost) a[q].cost.forEach((c, i) => { sum[i] += c; });
+  assert(a.b.id, 'edificio'); assert(sum.every((c, i) => c <= s.p.res[i])); assert.deepEqual(a.left, s.p.res.map((x, i) => x - sum[i]));
+  assert(!pl.some(x => E.I[x.id]?.q === 'b' && x.n === E.lvl(s, x.id) + 1 && x.cost.every((c, i) => c <= s.p.res[i]) && Math.min(1, x.dur / 8) > Math.min(1, a.b.dur / 8) + .021 && !['metal', 'crystal', 'deut'].includes(x.id)));
+  assert.equal(E.away(s, pl, 8, { b: 2 }).b.busy, 2);
+  assert(!E.away(S({ p: { main: true, temp: 40, l: {}, res: [0, 0, 0] } }), E.plan(S(), 40), 8).b.id); }
 console.log('OK');

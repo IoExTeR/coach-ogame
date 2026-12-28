@@ -190,6 +190,19 @@ function threatCard(t) {
   ${total(ships) ? `<li><b>Richiama la flotta alle ${clock(back)}</b> se la fai partire entro un minuto: torna circa un minuto dopo l'attacco. Se parti più tardi, usa il calcolo qui sotto.</li>` : ''}
   <li>Resta collegato: se l'attaccante richiama e rilancia, ripeti. Se hai alleati vicini, chiedi una difesa ACS che arrivi pochi secondi prima.</li></ol></section>`;
 }
+function awayCard() {
+  const h = st.away === 'night' || !st.away ? sleepHours() : +st.away, s = sim(pi), busy = {};
+  for (const j of st.jobs) if (j.q === 'r' || j.pi === pi) { const t = Math.max(0, j.end - Date.now()) / H; busy[j.q] = Math.max(busy[j.q] || 0, t); if (j.id === 'lab') busy.lab = t; }
+  const a = away(s, planFor(pi, 40), h, busy), n = night(pi), left = a.left.reduce((x, y) => x + y, 0), risk = a.grow.reduce((x, y) => x + y, 0), many = total(n.ships);
+  const row = (q, t) => { const x = a[q]; return `<div class="row"><div><span class="mut">${t}</span><br>${x.busy ? `Occupata ancora per ${dur(x.busy)}${x.busy >= h ? ': a posto' : '. Quando finisce ti avviso'}` : x.id ? `<b>${label(x)}</b><div class="mut">Dura ${dur(x.dur)}${x.dur >= h ? ': copre tutta l\'assenza' : ''}. ${costText(x.cost)}</div>` : x.wait ? `Niente di avviabile ora. Prossima: ${label(x.wait)}` : 'Niente in programma'}</div></div>`; };
+  const pr = production(s), full = STORES.map((x, i) => [x, pr[i] > 0 ? Math.max(0, capacity(s.p.l[x]) - a.left[i]) / pr[i] : Infinity]).filter(x => x[1] < h);
+  return `<h2>Prima di staccare</h2><section class="card"><label>Starò via<select data-ch="away">${[['night', `Tutta la notte (${dur(sleepHours())})`], [1, '1 ora'], [2, '2 ore'], [4, '4 ore'], [6, '6 ore'], [8, '8 ore'], [12, '12 ore'], [24, '24 ore']].map(([v, t]) => `<option value="${v}" ${String(st.away || 'night') === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  <p class="mut">Avvia adesso, in quest'ordine:</p>${row('b', 'Edifici')}${row('r', 'Ricerca')}${row('s', 'Cantiere')}
+  ${a.b.id && a.b.dur < h / 2 ? '<p>È una costruzione breve. Se hai qualche minuto, fai prima le mosse del Piano una dopo l\\'altra e torna qui: più avanti trovi lavori più lunghi.</p>' : ''}
+  ${full.map(([x, t]) => `<p style="color:var(--ac)">${I[x].n}: ${t < .02 ? 'già pieno, la miniera è ferma' : `si riempie dopo ${dur(t)}, poi la miniera si ferma`}.</p>`).join('')}
+  <p>Dopo restano <b>${num(left)}</b> risorse. Al ritorno sul pianeta ne trovi circa ${num(risk)}, se nessuno ti attacca.</p>
+  <p>${many ? 'Carica quello che resta sulla flotta e mandala via prima di uscire.' : 'Non hai navi da salvare: spendere è la tua protezione. Se avanza metallo, mettilo in difese.'}</p>${many ? '<button data-do="tab" data-t="fleet">Come salvare la flotta</button>' : ''}</section>`;
+}
 const NEEDTXT = { go: ['Attacca', 'var(--ok)'], no: ['Non attaccare', '#ff9b9b'], spy: ['Spia meglio', 'var(--ac)'], build: ['Ti mancano le navi', 'var(--ac)'] };
 function battleRows(x) {
   return `<div class="row"><div>Vittoria</div><div>${Math.round(x.win * 100)}%</div></div><div class="row"><div>Bottino medio</div><div>${costText(x.take) || 'zero'}</div></div><div class="row"><div>Navi perse</div><div>${shipText(x.lostA) || 'nessuna'}</div></div>
@@ -238,6 +251,7 @@ const V = {
     <div class="btns">${btn(n, 0)}<button data-do="ogame" ${st.auto ? 'class="p"' : ''}>Vai al gioco</button></div></section>
     ${st.auto && unread(pi).length ? `<p class="card">Apri una volta nel gioco: <b>${unread(pi).join(', ')}</b>. Leggo i livelli da lì.</p>` : ''}
     ${alertCard()}
+    ${awayCard()}
     ${jobs.length ? `<h2>In corso</h2><section class="card">${jobs.map(j => `<div class="row"><div>${label(j)}<div class="mut">Finisce ${when(j.end)}</div></div>${st.auto ? '' : `<button data-do="cancel" data-k="${j.k}">Annulla</button>`}</div>`).join('')}</section>` : ''}
     <h2>Risorse stimate</h2><section class="card"><div class="three">${['Metallo', 'Cristallo', 'Deuterio'].map((x, i) => `<div><span class="mut">${x}</span><br>${num(p.res[i])}<br><span class="mut">${num(pr[i])}/h</span></div>`).join('')}</div>
     <p class="mut">Energia: ${num(e.made - e.used)}</p>${st.auto ? `<p class="mut">Lette dal gioco ${when(p.at)}</p>` : '<button data-do="res">Correggi risorse</button>'}</section>
@@ -338,6 +352,7 @@ const DO = {
 const hms = id => { const m = $('#' + id).value.split(':').map(Number); return m.length < 2 ? null : m[0] * 3600 + m[1] * 60 + (m[2] || 0); };
 const showT = t => { t = Math.round((t + 172800) % 86400); return [t / 3600, t / 60 % 60, t % 60].map(x => String(Math.floor(x)).padStart(2, '0')).join(':'); };
 const CH = {
+  away(e) { st.away = e.value; commit(); },
   free(e) { const t = today().filter(x => x !== e.dataset.id); if (e.checked) t.push(e.dataset.id); st.free = { day: new Date().toDateString(), ids: t }; save(); },
   planet(e) { pi = +e.value; draw(); },
   lvl(e) { const k = e.dataset.id, v = Math.min(int(e.value), I[k].q === 's' ? 1e9 : 60); accrue(pi); (I[k].q === 'r' ? st.tech : st.planets[pi].l)[k] = v; e.value = v; save(); },
@@ -348,7 +363,7 @@ const CH = {
 };
 addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) DO[b.dataset.do](b.dataset); });
 addEventListener('change', e => { const f = CH[e.target.dataset.ch]; if (f) f(e.target); });
-const refresh = () => { if (st && !$('#dlg').open && !document.hidden) { if (tick()) save(); if (tab === 'plan') draw(); } };
+const refresh = () => { if (st && !$('#dlg').open && !document.hidden) { if (tick()) save(); if (tab === 'plan' && !document.activeElement?.matches('input,select')) draw(); } };
 setInterval(refresh, 30000); document.addEventListener('visibilitychange', refresh);
 
 if (!st) { st = { speed: 1, rspeed: 1, cls: 'none', goal: 'guided', sleep: '23:00', daily: '18:07', tech: {}, planets: [newPlanet('Pianeta madre', 40)], jobs: [] }; tab = 'setup'; }

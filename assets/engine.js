@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 10; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 11; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -252,6 +252,21 @@ function plan(s, count) {
   return out;
 }
 
+// Cosa avviare prima di stare via: per ogni coda libera, tra le prossime mosse del piano già pagabili, quella che copre meglio le ore.
+function away(s, steps, hours, busy = {}) {
+  let res = [...s.p.res]; const out = {};
+  for (const q of ['b', 'r', 's']) {
+    if (busy[q] > 0) { out[q] = { busy: busy[q] }; continue; }
+    const list = steps.filter(x => I[x.id]?.q === q && (q === 's' || x.n === lvl(s, x.id) + 1) && !missing(s, I[x.id].p || {}).length && !(q === 'r' && busy.lab) && !(x.id === 'lab' && busy.r > 0) && !((x.id === 'shipyard' || x.id === 'nanite') && busy.s > 0));
+    const ok = list.filter(x => x.cost.every((c, i) => c <= res[i]) && (![...MINES, 'crawler'].includes(x.id) || (a => a.made >= a.used)(energy(withLevel(s, x.id, q === 's' ? lvl(s, x.id) + x.n : x.n)))));
+    const cover = x => Math.min(1, x.dur / hours);
+    const best = ok.reduce((a, x) => !a || cover(x) > cover(a) + 0.02 ? x : a, null); // a parità vince l'ordine del piano
+    if (best) { out[q] = best; res = res.map((x, i) => x - best.cost[i]); } else out[q] = { wait: list[0] };
+  }
+  const pr = production(s), cap = caps(s);
+  return { ...out, left: res, grow: res.map((x, i) => x >= cap[i] ? x : Math.min(cap[i], x + Math.max(0, pr[i]) * hours)) };
+}
+
 // Dove colonizzare: posizione 8 per campi e metallo, poi le vicine; le fredde rendono di più in deuterio.
 function colonyTip(n, home) {
   const [g, sy] = (home || '').split(':'), pos = [8, 9, 7, 8, 10, 6, 14, 15][n - 2] || 8;
@@ -482,4 +497,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, lifeform, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { VERSION, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, lifeform, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
