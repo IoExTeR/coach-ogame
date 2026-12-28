@@ -67,6 +67,9 @@ public class MainActivity extends Activity {
                 String k = r.getUrl().getScheme();
                 return !"https".equals(k) && !"about".equals(k);
             }
+            // subito, senza aspettare il controllo periodico: evita il lampo della vista desktop
+            @Override public void onPageCommitVisible(WebView v, String url) { if (v == game) read(); }
+            @Override public void onPageFinished(WebView v, String url) { if (v == game) read(); }
             @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                 if (r.isForMainFrame() && v == game) { title.setText("Pagina non caricata"); sub.setText(e.getDescription() + ". Controlla internet, poi torna indietro e riprova."); }
             }
