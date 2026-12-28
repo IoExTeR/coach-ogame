@@ -2,6 +2,7 @@
 # Crea bundle.json firmato, che le app installate scaricano da sole. Prima aumenta VERSION in assets/engine.js. Serve coach.keystore, che non sta nel repository.
 set -euo pipefail
 cd "$(dirname "$0")"
+for f in engine app read; do node --check "assets/$f.js"; done
 node test.js >/dev/null
 openssl pkcs12 -in coach.keystore -passin pass:coachogame -nodes -nocerts 2>/dev/null | openssl pkey -out build/key.pem
 trap 'rm -f build/key.pem' EXIT

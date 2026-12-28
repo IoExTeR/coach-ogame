@@ -198,7 +198,7 @@ function awayCard() {
   const pr = production(s), full = STORES.map((x, i) => [x, pr[i] > 0 ? Math.max(0, capacity(s.p.l[x]) - a.left[i]) / pr[i] : Infinity]).filter(x => x[1] < h);
   return `<h2>Prima di staccare</h2><section class="card"><label>Starò via<select data-ch="away">${[['night', `Tutta la notte (${dur(sleepHours())})`], [1, '1 ora'], [2, '2 ore'], [4, '4 ore'], [6, '6 ore'], [8, '8 ore'], [12, '12 ore'], [24, '24 ore']].map(([v, t]) => `<option value="${v}" ${String(st.away || 'night') === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
   <p class="mut">Avvia adesso, in quest'ordine:</p>${row('b', 'Edifici')}${row('r', 'Ricerca')}${row('s', 'Cantiere')}
-  ${a.b.id && a.b.dur < h / 2 ? '<p>È una costruzione breve. Se hai qualche minuto, fai prima le mosse del Piano una dopo l\\'altra e torna qui: più avanti trovi lavori più lunghi.</p>' : ''}
+  ${a.b.id && a.b.dur < h / 2 ? '<p>È una costruzione breve. Se hai qualche minuto, fai prima le mosse del Piano una dopo l\'altra e torna qui: più avanti trovi lavori più lunghi.</p>' : ''}
   ${full.map(([x, t]) => `<p style="color:var(--ac)">${I[x].n}: ${t < .02 ? 'già pieno, la miniera è ferma' : `si riempie dopo ${dur(t)}, poi la miniera si ferma`}.</p>`).join('')}
   <p>Dopo restano <b>${num(left)}</b> risorse. Al ritorno sul pianeta ne trovi circa ${num(risk)}, se nessuno ti attacca.</p>
   <p>${many ? 'Carica quello che resta sulla flotta e mandala via prima di uscire.' : 'Non hai navi da salvare: spendere è la tua protezione. Se avanza metallo, mettilo in difese.'}</p>${many ? '<button data-do="tab" data-t="fleet">Come salvare la flotta</button>' : ''}</section>`;
