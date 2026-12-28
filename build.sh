@@ -4,14 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 BT=${BT:-/opt/android/build-tools/android-14}; JAR=${JAR:-/opt/android/platform-34-ext7/android-34/android.jar}
 node test.js >/dev/null
-# LITE=1 crea l'APK senza accessibilità e lettura notifiche, che Play Protect blocca più spesso
-OUT=CoachOGame${LITE:+-leggera}.apk
+# LITE=allarme toglie solo l'accessibilità. LITE=1 crea l'APK senza accessibilità e lettura notifiche, che Play Protect blocca più spesso
+case ${LITE:-} in '') OUT=CoachOGame.apk;; allarme) OUT=CoachOGame-allarme.apk;; *) OUT=CoachOGame-leggera.apk;; esac
 rm -rf build && mkdir -p build/gen build/cls
 $BT/aapt2 compile --dir res -o build/res.zip
 python3 - "${LITE:-}" <<'PY'
 import re, sys
 s = open('AndroidManifest.xml').read()
-open('build/AndroidManifest.xml', 'w').write(re.sub(r'(?s)\s*<service.*?</service>', '', s) if sys.argv[1] else s)
+open('build/AndroidManifest.xml', 'w').write(re.sub(r'(?s)\s*<service[^>]*[^/]>.*?</service>', lambda m: m[0] if sys.argv[1] == 'allarme' and '.Listener' in m[0] else '', s) if sys.argv[1] else s)
 PY
 $BT/aapt2 link -I "$JAR" --manifest build/AndroidManifest.xml -A assets --java build/gen -o build/a.apk build/res.zip
 javac -parameters -nowarn --release 11 -cp "$JAR" -d build/cls $(find src build/gen -name '*.java')

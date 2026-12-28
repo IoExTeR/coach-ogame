@@ -66,10 +66,23 @@
   for (const [q, name] of [['b', 'building'], ['r', 'research']]) {
     const box = document.getElementById(`productionbox${name}component`);
     if (!box) continue; // questa pagina non mostra la coda: non so nulla
-    const end = box.innerHTML.match(new RegExp(`var restTime${name} = (\\d+) -`)), id = box.innerHTML.match(new RegExp(`cancel${name}\\((\\d+),`));
+    const end = box.innerHTML.match(new RegExp(`var restTime${name} = (\\d+) -`)) || box.innerHTML.match(/data-end="(\d+)"/), id = box.innerHTML.match(new RegExp(`cancel${name}\\((\\d+),`));
     const n = box.querySelector('.level')?.textContent.match(/\d+/);
     if (end && Number(end[1]) + 2 < sNow && reload(q + end[1])) return null;
+    if (!(end && id && n) && box.querySelector('time, .countdown, [onclick*="cancel"]')) continue; // lavoro in corso ma scritto in un modo che non conosco
     out.queues[q] = end && id && n && IDS[id[1]] ? { id: IDS[id[1]], n: Number(n[0]), left: Number(end[1]) - sNow } : null;
+  }
+
+  // la voce in costruzione nella griglia della pagina: vale anche quando il riquadro della coda manca o è scritto diversamente
+  const comp = new URLSearchParams(location.search).get('component');
+  if (comp === 'shipyard' || comp === 'defenses') out.queues.s = null;
+  for (const li of document.querySelectorAll('li.technology[data-technology]')) {
+    if (li.dataset.status !== 'active' && !li.querySelector('.targetlevel, .targetamount')) continue;
+    const t = Number(li.dataset.technology), id = IDS[t], q = t < 100 ? 'b' : t < 200 ? 'r' : 's', num = k => Number(li.querySelector(k)?.dataset.value);
+    if (!id || out.queues[q]) continue;
+    const e = Number(li.dataset.end || li.querySelector('[data-end]')?.dataset.end), span = e - Number(li.dataset.start || li.querySelector('[data-start]')?.dataset.start), left = e - sNow;
+    const n = q === 's' ? num('.targetamount') - num('.amount') : num('.targetlevel') || num('.level') + 1;
+    if (n > 0) out.queues[q] = { id, n, left: left > 0 && left <= (span || 0) + 60 ? left : 60 }; // orologio non credibile: resta in corso finché la pagina lo mostra
   }
 
   // rapporti di spionaggio aperti nei messaggi

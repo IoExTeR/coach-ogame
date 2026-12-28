@@ -35,7 +35,16 @@ public class Alarms extends BroadcastReceiver {
         else m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(c, id));
     }
 
+    /** Sveglia immediata dallo sfondo: passa da AlarmManager, l'unica via da cui Android lascia sempre partire il suono. */
+    static void now(Context c, String title, String text) {
+        AlarmManager m = c.getSystemService(AlarmManager.class);
+        PendingIntent p = PendingIntent.getBroadcast(c, 9998, new Intent(c, Alarms.class).setAction("now").putExtra("title", title).putExtra("text", text), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (Build.VERSION.SDK_INT < 31 || m.canScheduleExactAlarms()) m.setAlarmClock(new AlarmManager.AlarmClockInfo(System.currentTimeMillis() + 500, null), p);
+        else Ring.start(c, title, text);
+    }
+
     @Override public void onReceive(Context c, Intent in) {
+        if ("now".equals(in.getAction())) { Ring.start(c, in.getStringExtra("title"), in.getStringExtra("text")); return; }
         synchronized (Alarms.class) {
             try {
                 JSONArray all = new JSONArray(prefs(c).getString("alarms", "[]"));

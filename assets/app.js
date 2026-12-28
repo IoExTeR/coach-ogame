@@ -59,6 +59,13 @@ function rings(a) {
     return { ...x, ring };
   });
 }
+const listens = () => native?.listens ? native.listens() : !!native?.lite && !lite; // il pacchetto sa leggere le notifiche dell'app ufficiale?
+function attackAlarm() {
+  const name = '<b>Attacco con l\'app chiusa</b>';
+  if (!listens()) return `<p>${name}: serve il pacchetto <b>3.7 con allarme attacchi</b>.</p>`;
+  if (native.canListen()) return `<p>${name}: <span class="ok">attivo.</span> Suona quando l'app ufficiale OGame ti avvisa di un attacco, anche di notte. Deve restare installata, con l'account collegato e gli avvisi di attacco accesi.</p>`;
+  return `<p>${name}: <b style="color:#ff9b9b">da attivare.</b></p><ol><li>Installa l'app ufficiale OGame, entra nel tuo account e accendi gli avvisi di attacco.</li><li>Premi Attiva e consenti Coach OGame.</li><li>Se Android dice "impostazione con limitazioni": Impostazioni, App, Coach OGame, tre puntini, Consenti impostazioni con limitazioni. Poi riprova.</li></ol><button class="p" data-do="listen">Attiva</button>`;
+}
 function ringCard() {
   if (!native) return '';
   const vol = native.ringVolume ? native.ringVolume() : -1, left = st.timer - Date.now();
@@ -67,6 +74,7 @@ function ringCard() {
   <label>Quando suonare<select data-ch="set" data-k="ring">${[['all', 'Per ogni mossa pronta, flotte e attacchi'], ['fleet', 'Solo flotte, attacchi e promemoria notte'], ['off', 'Mai, tranne il timer']].map(([v, t]) => `<option value="${v}" ${(st.ring || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
   <p class="mut">Usa il volume Sveglia, non quello delle notifiche. Tra ${esc(st.sleep || '23:00')} e ${esc(st.wake || '07:30')} suona solo per gli attacchi letti dal gioco e per il timer.</p>
   ${left > 0 ? `<p>Timer: suona ${when(st.timer)}.</p><button data-do="timer" data-m="0">Annulla il timer</button>` : `<label>Timer, in minuti<input id="tmin" inputmode="numeric" value="30"></label><button data-do="timer">Avvia il timer</button>`}
+  ${attackAlarm()}
   <button data-do="ringtest">Prova la sveglia tra 5 secondi</button></section>`;
 }
 const commit = () => { save(); draw(); bar(); };
@@ -170,17 +178,22 @@ function fromGame(json) {
     }
   }
   for (const [q, j] of Object.entries(d.queues)) {
-    if (i < 0 || (d.moon && q === 'b')) continue;
-    st.jobs = st.jobs.filter(x => x.q !== q || (q === 'b' && x.pi !== i));
+    if (i < 0 || (d.moon && q !== 'r')) continue;
+    st.jobs = st.jobs.filter(x => x.q !== q || (q !== 'r' && x.pi !== i));
     if (j && j.left > 0) st.jobs.push({ k: q + i, id: j.id, n: j.n, q, pi: i, cost: [0, 0, 0], end: Math.round((now + j.left * 1000) / 5000) * 5000 });
   }
   if (i >= 0 && i !== pi) pi = i;
   if (pi >= st.planets.length) pi = 0;
-  const sig = JSON.stringify([d.levels, d.queues.b?.id, d.queues.b?.n, d.queues.r?.id, d.queues.r?.n, d.pid, d.planets, d.server, d.cls, d.lf, d.directives, d.alert, d.events?.map(x => x.id), d.gal, d.slots, d.slot, st.reading, d.scan?.at]);
+  const sig = JSON.stringify([d.levels, d.queues.b?.id, d.queues.b?.n, d.queues.r?.id, d.queues.r?.n, d.queues.s?.id, d.queues.s?.n, d.pid, d.planets, d.server, d.cls, d.lf, d.directives, d.alert, d.events?.map(x => x.id), d.gal, d.slots, d.slot, st.reading, d.scan?.at]);
   const changed = sig !== lastSig; if (changed) best = null;
   if (changed || now - lastSave > 60000) { lastSig = sig; lastSave = now; save(); }
   if (changed && (news || !['levels', 'fleet', 'guide'].includes(tab)) && !$('#dlg').open && !document.activeElement?.matches('input,select')) { draw(); if (news) scrollTo(0, 0); }
   bar();
+}
+// Una mossa per cui hai già premuto il pulsante non si ripropone: si passa alla successiva.
+function fresh(P, i) {
+  const k = P.findIndex(x => !(Date.now() - (st.did?.[`${label(x)}${st.planets.length > 1 ? `, ${st.planets[i].name}` : ''}`] || 0) < 480000));
+  return k > 0 ? P.slice(k) : P;
 }
 function bar() { // striscia sempre visibile sotto il gioco
   if (!native) return;
@@ -198,9 +211,9 @@ function bar() { // striscia sempre visibile sotto il gioco
   const a0 = acts()[0]; if (a0) { native.bar(a0.t, `Tocca, poi "${a0.go || 'Prepara'}". ${a0.w}`, `${a0.t}, puoi farlo adesso`); return; }
   const miss = unread(pi), p = st.planets[pi];
   if (miss.includes('Risorse') || miss.includes('Strutture') || miss.includes('Ricerca')) { native.bar(`Apri una volta: ${miss.join(', ')}`, `Così leggo i livelli di ${p.name}`, ''); return; }
-  const n = planFor(pi, 1)[0], ready = n.start < 1 / 60;
+  const n = fresh(planFor(pi, 8), pi)[0], ready = n.start < 1 / 60;
   if (!ready && st.directives) { native.bar(`Ritira ${st.directives} ${st.directives > 1 ? 'premi' : 'premio'} nelle Direttive`, `Poi: ${label(n)}, tra ${dur(n.start)}`, label(n)); return; }
-  native.bar(label(n), n.id === 'colonize' ? 'Tocca per sapere dove' : `${ready ? 'Fallo ora' : `Tra ${dur(n.start)}`}, pagina ${PAGE(n.id)}. ${n.why}`, `${label(n)}${ready ? ', puoi farlo adesso' : `, dalle ${when(Date.now() + n.start * H)}`}`);
+  native.bar(label(n), n.id === 'colonize' ? 'Tocca per sapere dove' : `${n.start < 1 / 720 ? 'Fallo ora' : ready ? 'Tra meno di un minuto' : `Tra ${dur(n.start)}`}, pagina ${PAGE(n.id)}. ${n.why}`, `${label(n)}${ready ? ', puoi farlo adesso' : `, dalle ${when(Date.now() + n.start * H)}`}`);
 }
 
 const planetPick = () => st.planets.length < 2 ? '' : `<label>Pianeta<select data-ch="planet">${st.planets.map((p, i) => `<option value="${i}" ${i === pi ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>`;
@@ -531,7 +544,7 @@ const GUIDE = [
 ];
 const V = {
   plan() {
-    steps = planFor(pi, 12); const g = currentGoal(sim(pi)), n = steps[0], p = st.planets[pi], pr = production(sim(pi)), e = energy(sim(pi));
+    steps = fresh(planFor(pi, 12), pi); const g = currentGoal(sim(pi)), n = steps[0], p = st.planets[pi], pr = production(sim(pi)), e = energy(sim(pi));
     const jobs = st.jobs.filter(j => j.pi === pi || j.q === 'r'), seen = {};
     const btn = (x, i) => { if (st.auto) return ''; const q = x.id === 'colonize' ? 'c' : I[x.id].q, first = !seen[q]; seen[q] = 1; return first ? `<button data-do="${q === 'c' ? 'colonize' : 'start'}" data-i="${i}" ${i ? '' : 'class="p"'}>${q === 'c' ? 'Fondato' : 'Avviato'}</button>` : ''; };
     return `<h1>${esc(g.n)}</h1><p class="mut">${g.k !== undefined ? `Fase ${g.k + 1} di ${PHASES.length}. ` : ''}${esc(g.why)}</p>
@@ -611,7 +624,7 @@ const V = {
     ${mode === 'item' ? `<label>Voglio ottenere<select data-ch="gid"><option value="planets">Pianeti</option>${Object.keys(I).map(k => `<option value="${k}" ${st.goal.id === k ? 'selected' : ''}>${I[k].n}</option>`).join('')}</select></label><label>Livello o quantità<input inputmode="numeric" data-ch="gn" value="${st.goal.n}"></label>` : ''}</section>
     ${st.auto ? `<h2>Universo ${esc(st.uniName || '')}</h2><section class="card"><p class="mut">Economia x${st.speed}, ricerca x${st.rspeed}</p>${st.server ? `<ul>${universeTips(st.server).map(x => `<li>${x}</li>`).join('')}</ul>` : ''}</section>` : ''}
     ${native?.canSee && !lite ? `<h2>Se giochi nell'app ufficiale o nel browser</h2><section class="card"><p>${native.canSee() ? '<span class="ok">Attivo.</span> Sopra OGame vedi il riquadro del coach. Trascinalo per spostarlo.' : 'Il coach può riconoscere OGame nell\'app ufficiale, in Chrome, Firefox e Samsung Internet, e mostrarti la mossa sopra il gioco. Legge soltanto, non tocca.'}</p><p class="mut">Sperimentale. La lettura completa e sicura è quella dentro Coach OGame.</p>${native.canSee() ? '' : '<div class="btns"><button class="p" data-do="see">Attiva</button></div>'}</section>` : ''}
-    ${lite ? '<section class="card"><button data-do="diag">Invia diagnostica</button></section>' : native ? `<h2>Notifiche di OGame</h2><section class="card"><p>${native.canListen() ? '<span class="ok">Attive.</span> Se OGame segnala un attacco ti dico cosa fare.' : 'Il coach può leggere le notifiche della sola app ufficiale OGame, per dirti cosa fare se ti attaccano.'}</p><div class="btns">${native.canListen() ? '' : '<button class="p" data-do="listen">Attiva</button>'}<button data-do="diag">Invia diagnostica</button></div></section>` : ''}
+    ${!listens() ? '<section class="card"><button data-do="diag">Invia diagnostica</button></section>' : native ? `<h2>Notifiche di OGame</h2><section class="card"><p>${native.canListen() ? '<span class="ok">Attive.</span> Se OGame segnala un attacco ti dico cosa fare.' : 'Il coach può leggere le notifiche della sola app ufficiale OGame, per dirti cosa fare se ti attaccano.'}</p><div class="btns">${native.canListen() ? '' : '<button class="p" data-do="listen">Attiva</button>'}<button data-do="diag">Invia diagnostica</button></div></section>` : ''}
     <section class="card"><div ${st.auto ? 'hidden' : ''}><label>Velocità economia${sel('speed', sp)}</label><label>Velocità ricerca${sel('rspeed', [...sp, [12, 'x12'], [14, 'x14'], [16, 'x16'], [18, 'x18'], [20, 'x20']])}</label><label>Classe${sel('cls', [['none', 'Nessuna'], ['collector', 'Collezionista'], ['general', 'Generale'], ['explorer', 'Esploratore']])}</label></div>
     <label>A che ora vai a dormire (promemoria flotta)<input type="time" data-ch="set" data-k="sleep" value="${st.sleep}"></label><label>A che ora ti svegli<input type="time" data-ch="set" data-k="wake" value="${st.wake || '07:30'}"></label><label>Promemoria cose gratis<input type="time" data-ch="set" data-k="daily" value="${st.daily ?? ''}"></label></section>
     <h2>Pianeti</h2><section class="card">${st.planets.map((p, i) => `<div class="row"><div>${esc(p.name)}<div class="mut">${esc(p.coord || '')} Massima ${p.temp} °C${i === home() ? ', principale' : ''}</div></div>${st.auto ? '' : `<button data-do="editp" data-i="${i}">Modifica</button>`}</div>`).join('')}${st.auto ? '' : '<button data-do="addp">Aggiungi pianeta</button>'}</section>

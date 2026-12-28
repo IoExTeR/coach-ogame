@@ -72,6 +72,7 @@ class Core {
         @JavascriptInterface public boolean lite() {
             return app.getPackageManager().resolveService(new Intent(app, Watcher.class), 0) == null;
         }
+        @JavascriptInterface public boolean listens() { return app.getPackageManager().resolveService(new Intent(app, Listener.class), 0) != null; }
         @JavascriptInterface public boolean canSee() { return enabled("enabled_accessibility_services"); }
         @JavascriptInterface public void askListen() { open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
         @JavascriptInterface public void askSee() { open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
