@@ -97,7 +97,7 @@ function fromGame(json) {
   if (d.cls) st.cls = d.cls;
   st.directives = d.directives || 0;
   const old = st.planets, owner = st.jobs.map(j => old[j.pi]?.pid);
-  st.planets = d.planets.map(x => { const p = old.find(o => o.pid === x.pid) || { ...newPlanet(x.name, 40), pid: x.pid, res: [0, 0, 0] }; return Object.assign(p, { name: x.name, coord: x.at, temp: x.temp ?? p.temp, fields: x.fields || p.fields }); });
+  st.planets = d.planets.map(x => { const p = old.find(o => o.pid === x.pid) || { ...newPlanet(x.name, 40), pid: x.pid, res: [0, 0, 0] }; return Object.assign(p, { name: x.name, coord: x.at, temp: x.temp ?? p.temp, fields: x.fields || p.fields, moon: x.moon ? { ...(p.moon?.id === x.moon.id ? p.moon : {}), ...x.moon } : null }); });
   if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-90); } }
   for (const x of d.events || []) if (!x.foe && !x.back && x.m === 1 && !(st.hits ||= []).some(h => h.id === x.id)) st.hits.push({ id: x.id, to: x.to, at: x.at });
   for (const x of d.events || []) if (x.foe && HOSTILE[x.m] && !(st.foes ||= []).some(f => f.id === x.id)) st.foes.push({ id: x.id, m: x.m, to: x.to, at: x.at });
@@ -121,7 +121,12 @@ function fromGame(json) {
   st.alert = !!d.alert; st.reading = (d.reports || []).map(r => r.id);
   for (const r of d.reports || []) if (!(st.reports ||= []).some(x => x.id === r.id)) { st.reports = [r, ...st.reports.filter(x => x.at !== r.at || x.moon !== r.moon)].sort((a, b) => b.time - a.time).slice(0, 25); news = true; }
   if (news) { tab = 'war'; focus = d.reports?.[0]?.id || focus; }
-  if (d.lf && i >= 0) p.lf = d.lf;
+  if (d.lf && i >= 0) { // la pagina Edifici e la pagina Ricerca mostrano ognuna solo la sua parte
+    const kind = x => x.t % 1000 < 200, k = kind(d.lf[0]); p.lf = [...(p.lf || []).filter(x => kind(x) !== k), ...d.lf];
+  }
+  if (d.slot !== undefined && i >= 0) p.slot = d.slot;
+  const lune = d.moon && st.planets.find(x => x.moon?.id === d.pid)?.moon;
+  if (lune) { lune.l ||= {}; for (const [id, v] of Object.entries(d.levels)) if (MOON[id] || (I[id] && I[id].q !== 'r')) lune.l[id] = v; if (d.res.every(x => x !== null)) lune.res = d.res; }
   if (i >= 0 && !d.moon) {
     if (d.res.every(x => x !== null)) { p.res = d.res; p.at = now; }
     if (d.prod && p.seen?.metal) {
@@ -174,7 +179,8 @@ const GID = { smallCargo: 202, largeCargo: 203, lightFighter: 204, heavyFighter:
 let hint = null; // cosa manca da fare nella pagina Flotta appena aperta
 // Pulsante che apre la pagina Flotta gia' compilata: l'invio resta sempre al giocatore.
 function prep(text, i, at, type, mission, ships, tip) {
-  const p = st.planets[i], c = String(at).split(':').map(Number), list = Object.entries(ships).filter(([id, n]) => GID[id] && Math.min(n, p.l[id] || 0) >= 1);
+  const pl = st.planets[i], from = l => Object.entries(ships).filter(([id, n]) => GID[id] && Math.min(n, l?.[id] || 0) >= 1), luna = onMoon(i) && from(pl.moon.l).length; // si parte da dove sta la flotta
+  const p = luna ? { pid: pl.moon.id, l: pl.moon.l } : pl, c = String(at).split(':').map(Number), list = from(p.l);
   if (!st.auto || !p.pid || c.length !== 3 || !c.every(x => x > 0) || !list.length) return '';
   if (native && !native.go) return `<p class="mut">"${text}" richiede l'app 3.5: installa una volta il nuovo pacchetto.</p>`;
   const q = `&cp=${int(p.pid)}&galaxy=${c[0]}&system=${c[1]}&position=${c[2]}&type=${type}&mission=${mission}${list.map(([id, n]) => `&am${GID[id]}=${Math.floor(Math.min(n, p.l[id]))}`).join('')}`;
@@ -182,17 +188,26 @@ function prep(text, i, at, type, mission, ships, tip) {
 }
 const memo = new Map();
 function verdict(r) { // la simulazione si rifà solo se cambiano rapporto, flotta o ricerche
-  const s = sim(pi), k = JSON.stringify([r.id, s.p.coord, s.p.l, s.tech, s.cls, Math.floor((Date.now() - r.time) / 600000)]);
+  const s = seat(pi), k = JSON.stringify([r.id, s.p.coord, s.p.l, s.tech, s.cls, Math.floor((Date.now() - r.time) / 600000)]);
   if (!memo.has(k)) { if (memo.size > 60) memo.clear(); memo.set(k, raid(s, r, st.server || {})); }
   return memo.get(k);
 }
 const sleepHours = () => { const [a, b] = (st.sleep || '23:00').split(':'), [c, d] = (st.wake || '07:30').split(':'); return ((+c * 60 + +d - +a * 60 - +b + 1440) % 1440) / 60 || 8; };
 const others = i => st.planets.filter((_, k) => k !== i);
-const night = i => fleetsave(sim(i), others(i), sleepHours(), st.server || {});
+// Se la flotta è sulla luna si parte da lì: è il volo più sicuro.
+const fleetWorth = l => Object.keys(GID).reduce((a, id) => a + (id === 'probe' ? 0 : (l?.[id] || 0) * U[id][0]), 0);
+const onMoon = i => fleetWorth(st.planets[i].moon?.l) > fleetWorth(st.planets[i].l); // conta la parte più grossa della flotta
+function seat(i) { // la situazione vista da dove sta la flotta
+  const s = sim(i), m = st.planets[i].moon; if (onMoon(i)) s.p = { ...s.p, l: { ...s.p.l, ...Object.fromEntries(Object.keys(GID).map(id => [id, Math.max(m.l[id] || 0, id === 'probe' ? s.p.l.probe || 0 : 0)])) }, res: m.res || [0, 0, 0] };
+  return s;
+}
+const night = i => ({ ...fleetsave(seat(i), others(i), sleepHours(), st.server || {}), luna: onMoon(i) });
+const land = x => x.to.moon ? 3 : 1; // si atterra sulla luna, se c'è
+const safeText = (n, x) => n.luna && x.to.moon ? '<span class="ok">Da luna a luna: la falange non lo vede. È il metodo migliore.</span>' : n.luna ? 'Parti da una luna: la partenza non si vede, l\'arrivo sul pianeta sì.' : x.to.moon ? 'Atterri su una luna: la flotta ferma lì non si vede dalla falange.' : '';
 function nightText() {
   const i = home(), n = night(i), x = n.list[0];
   if (!total(n.ships)) return 'Spendi le risorse in costruzioni prima di dormire: quello che è speso non te lo rubano.';
-  return x ? `Da ${st.planets[i].name}: ${x.kind === 'deploy' ? 'Schieramento' : 'Trasporto'} verso ${x.to.coord} al ${x.pct}%, con le risorse a bordo. Carburante ${num(x.fuel)}.` : 'Spendi le risorse, poi apri Difesa: trovi come mettere via la flotta.';
+  return x ? `Da ${st.planets[i].name}${n.luna ? ' (luna)' : ''}: ${x.kind === 'deploy' ? 'Schieramento' : 'Trasporto'} verso ${x.to.coord}${x.to.moon ? ' (luna)' : ''} al ${x.pct}%, con le risorse a bordo. Carburante ${num(x.fuel)}.` : 'Spendi le risorse, poi apri Difesa: trovi come mettere via la flotta.';
 }
 function threatCard(t) {
   const i = st.planets.findIndex(p => p.coord === t.to), p = st.planets[i], now = Date.now();
@@ -200,7 +215,7 @@ function threatCard(t) {
   if (t.m === 10) return `<section class="card" style="border:2px solid #ff7b7b"><b>Missili alle ${clock(t.at)} su ${esc(t.to)}</b><p>Colpiscono solo le difese. Servono missili anti-balistici, uno per ogni missile in arrivo. Di solito dopo segue un attacco: svuota il pianeta.</p></section>`;
   if (!p) return `<section class="card" style="border:2px solid #ff7b7b"><b>${HOSTILE[t.m]} alle ${clock(t.at)} su ${esc(t.to)}</b></section>`;
   const last = Math.max(...threats().filter(x => x.to === t.to && x.m !== 6 && x.m !== 10).map(x => x.at)), more = last > t.at;
-  const s = sim(i), ships = flyable(s), hold = Object.entries(ships).reduce((a, [id, n]) => a + n * room(s, id), 0), res = p.res.reduce((a, b) => a + b, 0), back = recallAt(now + 60000, last);
+  const luna = onMoon(i), s = seat(i), ships = flyable(s), hold = Object.entries(ships).reduce((a, [id, n]) => a + n * room(s, id), 0), res = s.p.res.reduce((a, b) => a + b, 0), back = recallAt(now + 60000, last);
   const near = others(i).map(o => [o, flight(s, ships, distance(coord(p.coord), coord(o.coord), st.server || {}), 10, false, st.server || {})]).filter(x => x[1]).sort((a, b) => a[1].fuel - b[1].fuel).find(x => x[1].sec * 1000 > back - now);
   const id = n => Object.keys(U).find(k => unitName(k).toLowerCase() === n.toLowerCase()), foe = {}; let clear = Object.keys(t.ships).length > 0;
   for (const [n, q] of Object.entries(t.ships)) { if (!q || !id(n)) clear = false; else foe[id(n)] = q; }
@@ -208,12 +223,12 @@ function threatCard(t) {
   const b = clear && total(def) ? simulate({ units: foe, ...m }, { units: def, ...m }, 5) : null;
   return `<section class="card" style="border:2px solid #ff7b7b"><b class="t">${HOSTILE[t.m]} alle ${clock(t.at)}</b><p>Su ${esc(p.name)} ${esc(t.to)}, da ${esc(t.from || 'origine ignota')}. ${t.n ? `${num(t.n)} navi${Object.keys(t.ships).length ? ': ' + Object.entries(t.ships).map(([n, q]) => `${q ? num(q) + ' ' : ''}${esc(n)}`).join(', ') : ''}.` : ''}</p>
   ${b ? `<p>${b.win >= .5 ? 'Le tue difese da sole <b>non reggono</b>.' : 'Le tue difese da sole <b>dovrebbero reggere</b>.'} <span class="mut">Stima con ricerche pari alle tue.</span></p>` : '<p class="mut">Non conosco le quantità esatte: considera l\'attacco più forte di te.</p>'}
-  <h2>Cosa fare</h2><ol>
-  ${total(ships) ? `<li><b>Fai partire tutta la flotta adesso</b>, comunque entro le ${clock(t.at - 120000)}. ${near ? `Schieramento verso ${esc(near[0].name)} ${esc(near[0].coord)} al 10%, carburante ${num(near[1].fuel)}.` : others(i).length ? 'Schieramento verso il tuo pianeta più lontano, al 10%.' : 'Hai un solo pianeta: usa Attacco verso un inattivo senza difese, lontano, al 10%.'}</li><li>Carica fino a ${num(hold)} risorse, prima il deuterio e poi il cristallo. Ne hai ${num(res)}.${near ? prep('Prepara il salvataggio', i, near[0].coord, 1, 4, ships, 'Carica tutto, velocità 10%|Controlla Schieramento, poi premi Invia tu') : ''}</li>` : '<li>Non hai navi da salvare qui.</li>'}
+  <h2>Cosa fare</h2>${luna ? '<p><b>La tua flotta è sulla luna.</b> Guarda nel gioco se l\'attacco punta il pianeta o la luna. Se punta solo il pianeta la flotta può restare dov\'è, ma svuota le risorse del pianeta.</p>' : p.moon && total(ships) ? '<p>Hai una luna qui: se l\'attacco punta solo il pianeta, uno Schieramento sulla luna mette in salvo flotta e risorse in pochi minuti. Se punta anche la luna, segui i passi qui sotto.</p>' : ''}<ol>
+  ${total(ships) ? `<li><b>Fai partire tutta la flotta adesso</b>, comunque entro le ${clock(t.at - 120000)}. ${near ? `Schieramento verso ${esc(near[0].name)} ${esc(near[0].coord)}${near[0].moon ? ' (luna)' : ''} al 10%, carburante ${num(near[1].fuel)}.` : others(i).length ? 'Schieramento verso il tuo pianeta più lontano, al 10%.' : 'Hai un solo pianeta: usa Attacco verso un inattivo senza difese, lontano, al 10%.'}</li><li>Carica fino a ${num(hold)} risorse, prima il deuterio e poi il cristallo. Ne hai ${num(res)}.${near ? prep('Prepara il salvataggio', i, near[0].coord, near[0].moon ? 3 : 1, 4, ships, 'Carica tutto, velocità 10%|Controlla Schieramento, poi premi Invia tu') : ''}</li>` : '<li>Non hai navi da salvare qui.</li>'}
   <li>Spendi tutto quello che resta: miniere, ricerca, difese. Un edificio in coda non si ruba.</li>
   ${total(ships) ? `<li><b>Richiama la flotta alle ${clock(back)}</b> se la fai partire entro un minuto: torna circa un minuto dopo ${more ? 'l\'<b>ultimo</b> attacco che vedo' : 'l\'attacco'}. Se parti più tardi, usa il calcolo qui sotto.</li>` : ''}
   ${total(ships) ? `<li><b>Se temi un secondo attacco, non farla tornare qui.</b> ${near ? `Lasciala arrivare a ${esc(near[0].name)} e collegati prima dell'arrivo.` : ''} Se rientra, falla ripartire subito, anche se non vedi attacchi.</li>` : ''}
-  <li>Resta collegato: se l'attaccante richiama e rilancia, ripeti. Se hai alleati vicini, chiedi una difesa ACS che arrivi pochi secondi prima.</li></ol></section>`;
+  <li>Resta collegato: se l'attaccante richiama e rilancia, ripeti. ${(a => a.length ? `Chiedi una difesa ACS, che arrivi pochi secondi prima, a: ${a.map(x => `<b>${esc(x.name)}</b> (${x.at}, a ${x.d} sistemi)`).join(', ')}.` : 'Se hai alleati vicini, chiedi una difesa ACS che arrivi pochi secondi prima.')(allies(st.scan, t.to, st.server || {}))}</li></ol></section>`;
 }
 function awayCard() {
   const h = st.away === 'night' || !st.away ? sleepHours() : +st.away, s = sim(pi), busy = {};
@@ -238,9 +253,46 @@ function whyCard() { // che cosa sta guidando il piano in questo momento
   l.push(`Economia x${st.speed}${u.speedFleetWar ? `, flotte da guerra x${u.speedFleetWar}` : ''}: costi, tempi e voli sono calcolati su questo universo.`);
   return `<details class="card"><summary>Perché queste mosse</summary><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul><p class="mut">Il piano si ricalcola a ogni lettura del gioco: livelli, risorse, code, attacchi, classe e universo.</p></details>`;
 }
+const lfLabel = x => `${esc(x.name || `Edificio ${x.id % 100}`)} livello ${x.n}`;
+const moonsN = () => st.planets.filter(p => p.moon).length;
+function sideCard() { // cose con una coda o un luogo a parte, in parallelo al piano
+  const p = st.planets[pi], l = [], x = p.lf && lfPlan(p.lf, sim(pi)), m = p.moon && p.moon.l && moonNext({ l: p.moon.l, cls: st.cls }, st.tech, moonsN()), day = msu(production(sim(pi))) * 24;
+  if (x?.v === 'go') l.push(`Forme di vita: <b>${lfLabel(x)}</b>, ${costText(x.cost)}.`);
+  if (m && msu(m.cost) < day) l.push(`Luna: <b>${m.name} ${m.n}</b>, ${costText(m.cost)}.`);
+  return l.length ? `<h2>In parallelo</h2><section class="card"><ul>${l.map(t => `<li>${t}</li>`).join('')}</ul><button data-do="tab" data-t="empire">Dettagli in Impero</button></section>` : '';
+}
+function moonCard() {
+  const own = st.planets.map((p, i) => [p, i]).filter(x => x[0].moon), day = st.planets.reduce((a, _, i) => a + msu(production(sim(i))), 0) * 24, sh = moonShot(st.server || {}), h = home();
+  return `<h2>Lune</h2>${own.map(([p, i]) => {
+    const m = p.moon, x = m.l?.lunarBase !== undefined ? moonNext({ l: m.l, cls: st.cls }, st.tech, own.length) : undefined, r = phalanxRange(m.l?.phalanx || 0, st.cls), c = coord(p.coord);
+    const see = r && st.scan && c ? new Set(st.scan.ps.filter(q => q[0] === c[0] && ring(q[1], c[1], st.server || {}) <= r && st.scan.pl[q[3]][7] > 0 && !/[iv]/i.test(st.scan.pl[q[3]][2]) && st.scan.pl[q[3]][0] !== st.scan.me.id).map(q => q[3])).size : 0;
+    return `<section class="card"><b class="t">Luna di ${esc(p.name)} <span class="mut">${esc(p.coord)}</span></b>${x === undefined ? '<p>Aprila nel gioco, pagina Strutture, così leggo i suoi edifici.</p>' : x ? `<p>Prossima mossa: <b>${x.name} ${x.n}</b><br><span class="mut">${costText(x.cost)}. ${x.why} Campi ${x.used}/${x.max}.</span></p>${msu(x.cost) > day ? '<p class="mut">Costa più di un giorno di produzione: porta le risorse con i cargo solo quando ti avanzano.</p>' : '<p>Le risorse vanno portate con un Trasporto: la luna non produce nulla.</p>'}` : '<p class="ok">Completa per quello che ti serve adesso.</p>'}
+    ${r ? `<p>La falange copre ${r} sistemi per lato${see ? `: puoi osservare ${see} giocatori attivi con navi` : ''}. Leggi l'orario di rientro di una flotta e usa il calcolo del contrattacco in Attacco.</p>` : ''}<p>${onMoon(i) ? 'La flotta è qui: parti sempre da questa luna.' : 'Tieni la flotta su questa luna invece che sul pianeta: la falange non la vede.'}</p></section>`; }).join('')}
+  ${own.length ? '' : '<section class="card"><p>Non hai ancora una luna. Nasce per caso dai detriti di una battaglia sul tuo pianeta: 1% ogni 100.000, al massimo 20%.</p></section>'}
+  <details class="card"><summary>${own.length ? 'Ottenere la prossima luna' : 'Come ottenerla'}</summary><p>Per il 20% servono 2.000.000 di detriti: nel tuo universo circa <b>${num(sh.n)} Caccia leggeri</b> distrutti da un amico più forte che attacca il tuo pianeta.</p><p>Costano ${num(sh.cost)} risorse. Con ${num(sh.recyclers)} Riciclatrici ne recuperi una parte: la perdita vera è circa ${num(sh.lost)} a tentativo, e in media servono 5 tentativi.</p>
+  <p>${sh.lost * 1.5 < day * 2 ? '<span class="ok">Adesso puoi permettertelo: vale circa due giorni di produzione o meno.</span>' : `<b>Non ancora:</b> per te sono circa ${dur(sh.lost * 1.5 / day * 24)} di produzione. Prima fai crescere miniere e colonie.`}</p><p class="mut">Leggi prima le regole del tuo universo sugli attacchi concordati. Pianeta consigliato: ${esc(st.planets[h].name)}, quello dove tieni la flotta.</p></details>`;
+}
+function lfCard() {
+  const explorer = st.cls === 'explorer', col = explorer ? 1 : st.cls === 'general' ? 2 : 0;
+  return `<h2>Forme di vita</h2>${st.planets.map((p, i) => {
+    const x = lfPlan(p.lf, sim(i)), pick = p.slot && LFPICK[p.slot - 1], free = pick ? `<p>Il posto di ricerca ${p.slot} è libero: scegli <b>${(pick[col] || pick[0]).replace(/^./, c => c.toLowerCase())}</b>.</p>` : '', title = `<b class="t">${esc(p.name)}${x.race ? ` <span class="mut">${LFR[x.race]}</span>` : ''}</b>`;
+    if (x.v === 'open') return `<section class="card">${title}<p>Apri una volta nel gioco la pagina Forme di vita di questo pianeta: leggo specie e livelli.</p></section>`;
+    if (x.v === 'done') return `<section class="card">${title}${free}<p>Niente di conveniente adesso.</p></section>`;
+    return `<section class="card">${title}${x.v === 'go' ? `<p>Prossima mossa: <b>${lfLabel(x)}</b><br><span class="mut">${costText(x.cost)}. ${x.why}${x.goal ? ` Serve per ${esc(x.goal)}.` : ''}${x.payback ? ` Si ripaga in ${days(x.payback)}.` : ''}</span></p>` : `<p><b>Per ora aspetta.</b> ${st.planets.length < 4 ? 'Prima arriva a 4 pianeti: i bonus si sommano su tutti.' : `Si ripagherebbe in ${Number.isFinite(x.payback) ? days(x.payback) : 'troppo tempo'}, una miniera in ${days(x.mine)}.`}</p>`}${x.envoy ? '<p>Porta <b>Inviati intergalattici</b> al livello 1, solo su un pianeta: ti permette di scoprire le altre specie.</p>' : ''}${free}</section>`; }).join('')}
+  <details class="card"><summary>Quale specie e quali ricerche</summary><p>${st.cls === 'general' ? '<b>Meca</b>, o Umani con un\'economia solida.' : "<b>Rock'tal</b> su tutti i pianeti."} È la scelta delle FAQ del forum per la tua situazione${st.cls === 'none' ? ', valida per il Collezionista e per chi fa meno di 100 spedizioni al giorno' : ''}. Si parte con gli Umani: scopri le altre dalla Galassia, simbolo del DNA, poi cambia specie. Gli edifici già fatti restano salvati.</p><p>Ogni pianeta ha 18 posti di ricerca. Quando se ne apre uno scegli ciò che dà:</p><ol>${LFPICK.map(x => `<li>${x[col] || x[0]}</li>`).join('')}</ol><p class="mut">Leggi l'effetto nel gioco prima di confermare. Scegliere una ricerca di un'altra specie costa manufatti, che si trovano con le scoperte.</p></details>`;
+}
+function allyCard() {
+  const sc = st.scan, h = st.planets[home()].coord; if (!sc?.al) return '<h2>Alleanza</h2><section class="card"><p>Cambia pagina una volta nel gioco: leggo l\'elenco delle alleanze.</p></section>';
+  const my = sc.al.find(a => a[0] === sc.me.al), A = alliances(sc, h, st.server || {}), help = allies(sc, h, st.server || {}, 5);
+  if (sc.me.al) return `<h2>Alleanza</h2><section class="card"><b class="t">${esc(my?.[2] || 'La tua alleanza')} ${my ? `<span class="mut">[${esc(my[1])}]</span>` : ''}</b>${my ? `<p>Posizione ${num(my[4])}, ${num(my[6])} membri, ${num(my[7])} inattivi.${my[7] / my[6] >= .5 ? ' <span style="color:var(--ac)">Metà è inattiva: in caso di attacco non ti aiuterà nessuno. Valuta di cambiare.</span>' : ''}</p>` : ''}
+    ${help.length ? `<p>Compagni attivi vicini, da contattare se ti attaccano:</p>${help.map(x => `<div class="row"><div><b>${esc(x.name)}</b> ${x.at}<div class="mut">A ${x.d} sistemi, ${num(x.ships)} navi.</div></div></div>`).join('')}` : '<p>Nessun compagno con navi nella tua galassia: contano poco per la difesa, ma restano utili per scambi e consigli.</p>'}<p>I membri della tua alleanza sono esclusi dai bersagli.</p></section>`;
+  const text = `Ciao, cerco un'alleanza attiva. Gioco ogni giorno, sono in ${h}, posizione ${sc.me.rank || 'bassa'}. Sto crescendo con miniere, spedizioni e raid sugli inattivi. Posso collaborare con scambi e difese. Grazie!`;
+  return `<h2>Alleanza</h2><section class="card"><p>Non sei in un'alleanza. Entrarci è gratis: scoraggia chi attacca e ti dà difese, scambi e consigli. Queste accettano richieste e sono le più adatte a te:</p>${A.length ? A.map(a => `<div class="row"><div><b>${esc(a.name)}</b> <span class="mut">[${esc(a.tag)}]</span><div class="mut">Posizione ${num(a.rank)}, ${a.members} membri${a.idle ? `, ${a.idle} inattivi` : ''}. ${a.near ? `${a.near} vicini a te: possono difenderti.` : 'Nessuno vicino a te.'}${a.hard ? ' Sono molto più forti: potrebbero rifiutare.' : ''}</div></div></div>`).join('') : '<p>Nessuna alleanza aperta adatta in questo momento.</p>'}
+    <p>Nel gioco: Alleanza, Cerca, scrivi la sigla e invia. Testo pronto, tienilo premuto per copiarlo:</p><textarea readonly rows="5" style="width:100%;font:inherit;background:#0f1a28;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:8px">${esc(text)}</textarea><p class="mut">Non accettare chi ti chiede risorse in cambio dell'ingresso.</p></section>`;
+}
 const RISK = ['<span class="ok">Probabilmente senza difese</span>', '<span style="color:var(--ac)">Poche difese o navi</span>', '<span style="color:#ff9b9b">Difeso: solo se il rapporto è buono</span>'];
 function targetCard() {
-  const s = sim(pi), cargo = (s.p.l.smallCargo || 0) + (s.p.l.largeCargo || 0), probe = s.p.l.probe || 0; let start = '';
+  const s = seat(pi), cargo = (s.p.l.smallCargo || 0) + (s.p.l.largeCargo || 0), probe = s.p.l.probe || 0; let start = '';
   if (cargo < 1 || !probe) { // quando partire: dal piano del pianeta principale
     const x = planFor(home(), 40).filter(y => y.id === 'probe' || y.id === 'smallCargo'), t = x.length === 0 ? null : Math.max(...['probe', 'smallCargo'].map(id => x.find(y => y.id === id)).filter(Boolean).map(y => y.start + y.dur));
     start = `<section class="card"><b>Non ancora: ti mancano ${[cargo < 1 && 'i Cargo leggeri', !probe && 'le Sonde spia'].filter(Boolean).join(' e ')}.</b><p>${t === null ? 'Segui il Piano: arrivano con la fase "Primi cargo e sonde".' : `Seguendo il Piano sono pronte ${when(Date.now() + t * H)}.`} Da quel momento puoi fare raid: la protezione principianti non riguarda gli inattivi.</p></section>`;
@@ -257,7 +309,7 @@ function battleRows(x) {
   ${x.recyclers ? `<div class="row"><div>Detriti</div><div>${num(x.debris[0] + x.debris[1])}: ${num(x.recyclers)} Riciclatrici</div></div>` : ''}<div class="row"><div>Volo, sola andata</div><div>${dur(x.sec / 3600)}, ${num(x.fuel)} deuterio</div></div>`;
 }
 function reportCard(r, open) {
-  const v = verdict(r), [t, c] = NEEDTXT[v.v], foe = known({ ...r.fleet, ...r.def }), s = sim(pi), own = Object.keys(DRIVE).filter(id => id !== 'probe' && s.p.l[id] > 0);
+  const v = verdict(r), [t, c] = NEEDTXT[v.v], foe = known({ ...r.fleet, ...r.def }), s = seat(pi), own = Object.keys(DRIVE).filter(id => id !== 'probe' && s.p.l[id] > 0);
   return `<details class="card" ${open ? 'open' : ''}><summary><span style="color:${c}">${t}</span>&nbsp;${esc(r.at)}${r.moon ? ' luna' : ''} ${esc(r.name)}${r.idle ? ' (inattivo)' : ''}</summary><p>${v.t}</p>${hitsOn(r.at) ? `<p style="color:var(--ac)">Già attaccato ${hitsOn(r.at)} volte in 24 ore${st.server?.bashlimit ? `, limite ${st.server.bashlimit}` : ''}.${st.server?.bashlimit && hitsOn(r.at) >= st.server.bashlimit ? ' <b>Fermati: oltre il limite rischi una sospensione.</b>' : ''}</p>` : ''}${v.warn.map(w => `<p style="color:var(--ac)">${w}</p>`).join('')}
   ${v.v === 'go' ? `<p>Manda da ${esc(s.p.name)}:</p><b class="t" style="font-size:19px">${shipText(v.fleet)}</b>${battleRows(v)}${v.short ? `<p style="color:var(--ac)">Cargo insufficienti: lasci lì ${num(v.short)} risorse. Puoi mandare una seconda ondata.</p>` : ''}
   ${prep('Prepara la spiata', pi, r.at, r.moon ? 3 : 1, 6, { probe: Math.min(5, s.p.l.probe || 0) }, 'Controlla Spionaggio|Poi premi Invia tu e apri il nuovo rapporto')}${prep("Prepara l'attacco", pi, r.at, r.moon ? 3 : 1, 1, v.fleet, 'Controlla Attacco, navi e velocità 100%|Se il rapporto è fresco, premi Invia tu')}${v.recyclers ? prep('Prepara le Riciclatrici', pi, r.at, 2, 8, { recycler: v.recyclers }, "Devono arrivare subito dopo l'attacco|Regola la velocità, poi premi Invia tu") : ''}
@@ -302,6 +354,7 @@ const V = {
     ${st.auto && unread(pi).length ? `<p class="card">Apri una volta nel gioco: <b>${unread(pi).join(', ')}</b>. Leggo i livelli da lì.</p>` : ''}
     ${alertCard()}
     ${whyCard()}
+    ${sideCard()}
     ${awayCard()}
     <button data-do="tab" data-t="free">Cose gratis di oggi</button>
     ${jobs.length ? `<h2>In corso</h2><section class="card">${jobs.map(j => `<div class="row"><div>${label(j)}<div class="mut">Finisce ${when(j.end)}</div></div>${st.auto ? '' : `<button data-do="cancel" data-k="${j.k}">Annulla</button>`}</div>`).join('')}</section>` : ''}
@@ -331,8 +384,11 @@ const V = {
     <h2>Prossimo pianeta</h2><section class="card">${n > 12 ? '<p>Hai già molti pianeti: cresci su quelli che hai.</p>' : `<p>Il ${n}° pianeta richiede <b>Astrofisica ${need}</b>${astro >= need ? ' (ce l\'hai)' : ` (ora ${astro})`} e una Colonizzatrice. ${astro >= need ? '' : 'Il Piano ci arriva da solo, al momento giusto.'}</p>
       ${spots.length ? `<p>Posti migliori adesso:</p>${spots.map(x => `<div class="row"><div><b>${x.at}</b><div class="mut">A ${x.d} sistemi da casa. ${x.prey ? `${x.prey} pianeti inattivi intorno, buoni per i raid.` : 'Zona tranquilla, pochi inattivi.'} ${x.foe ? `${x.foe} giocator${x.foe > 1 ? 'i' : 'e'} più forti di te entro 8 sistemi.` : 'Nessun giocatore molto più forte entro 8 sistemi.'}</div>${astro >= need ? prep('Prepara la colonizzazione', h, x.at, 1, 7, { colony: 1 }, 'Controlla Colonizzazione e che il posto sia libero|Poi premi Invia tu') : ''}</div></div>`).join('')}<p class="mut">La mappa pubblica si aggiorna una volta a settimana: controlla in Galassia che il posto sia ancora libero.</p>` : `<p>${colonyTip(n, st.planets[h].coord)}</p>`}
       <p>Posizioni 7-9 per i pianeti grandi, 13-15 per il deuterio. I primi due vicini a casa, i successivi più sparsi: voli più lunghi per la notte e più bersagli.</p>`}</section>
+    ${moonCard()}
+    ${lfCard()}
+    ${allyCard()}
     <h2>La strada</h2>${PHASES.map((f, k) => { const now = k === g.k, done = g.k === undefined || k < g.k; return `<details class="card" ${now ? 'open' : ''}><summary>${done ? '<span class="ok">Fatta</span>&nbsp;' : now ? '<span style="color:var(--ac)">Ora</span>&nbsp;' : ''}${k + 1}. ${esc(f.n)}</summary><p>${esc(f.why)}</p><ul>${Object.entries(f.t).map(([id, x]) => { const q = id === 'planets' ? st.planets.length : lvl(sim(h), id); return `<li>${id === 'planets' ? `${x} pianeti` : I[id].q === 's' ? `${num(x)} ${unitName(id)}` : `${I[id].n} ${x}`} <span class="${q >= x ? 'ok' : 'mut'}">(${q >= x ? 'fatto' : `ora ${num(q)}`})</span></li>`; }).join('')}</ul></details>`; }).join('')}
-    <section class="card"><p>L'obiettivo è il <b>posto più alto possibile in classifica senza pagare</b>. Le miniere danno la base, colonie e spedizioni la moltiplicano, i raid sugli inattivi accelerano, difese e fleetsave evitano di tornare indietro.</p><p>L'alleanza non è necessaria per crescere. Senza, rinunci ad aiuti in difesa e attacchi di gruppo: per questo il salvataggio della flotta conta il doppio.</p></section>`;
+    <section class="card"><p>L'obiettivo è il <b>posto più alto possibile in classifica senza pagare</b>. Le miniere danno la base, colonie e spedizioni la moltiplicano, i raid sugli inattivi accelerano, difese e fleetsave evitano di tornare indietro.</p><p>L'alleanza non è obbligatoria, ma senza rinunci ad aiuti in difesa e attacchi di gruppo: il salvataggio della flotta conta il doppio.</p></section>`;
   },
   guide() { return `<h1>Guida completa</h1><p class="mut">Le regole che contano, per situazione. I numeri possono cambiare tra universi: nel dubbio vale quello che mostra il gioco.</p>${GUIDE.map(([t, l], i) => `<details class="card" ${i ? '' : 'open'}><summary>${t}</summary><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></details>`).join('')}`; },
   levels() {
@@ -341,22 +397,21 @@ const V = {
     ${grp('Edifici', x => x.q === 'b', 1)}${grp('Ricerche (tutti i pianeti)', x => x.q === 'r')}${grp('Navi', x => x.q === 's' && !x.d)}${grp('Difese', x => x.d)}`;
   },
   fleet() {
-    const s = sim(pi), d = defence(s), n = night(pi), x = n.list[0], ex = expedition(s, st.server || {}), max = expeditions(s), res = s.p.res.reduce((a, b) => a + b, 0);
+    const s = seat(pi), d = defence(sim(pi)), n = night(pi), x = n.list[0], ex = expedition(s, st.server || {}), max = expeditions(s), res = s.p.res.reduce((a, b) => a + b, 0);
     return `<h1>Flotta e difesa</h1>${planetPick()}
     <h2>Protezione notturna</h2><section class="card"><p class="mut">Dalle ${esc(st.sleep || '23:00')} alle ${esc(st.wake || '07:30')}. Gli orari si cambiano in Altro.</p>${!total(n.ships) ? '<p>Non hai ancora navi da salvare qui. Prima di dormire <b>spendi tutte le risorse</b>: quello che è speso non si ruba.</p>' : `
-    ${x ? `<b class="t" style="font-size:19px">${x.kind === 'deploy' ? 'Schieramento' : 'Trasporto'} verso ${esc(x.to.name)} ${esc(x.to.coord)}, velocità ${x.pct}%</b><p>${x.kind === 'deploy' ? `Arriva dopo ${dur(x.total / 3600)}.` : `Rientra dopo ${dur(x.total / 3600)}. Le risorse a bordo vengono scaricate all'arrivo.`} Carburante ${num(x.fuel)}.</p>${prep('Prepara il volo di stanotte', pi, x.to.coord, 1, x.kind === 'deploy' ? 4 : 3, n.ships, `Carica tutto, velocità ${x.pct}%|Controlla ${x.kind === 'deploy' ? 'Schieramento' : 'Trasporto'}, poi premi Invia tu`)}` : n.far ? `<p>Nessun tuo altro pianeta va bene per questa durata. Soluzione di ripiego: <b>Attacco a un inattivo senza flotta né difese, velocità 10%</b>, ${n.far.d ? `a circa ${n.far.d} sistemi di distanza` : 'anche nel tuo sistema'}. Rientra dopo ${dur(n.far.total / 3600)}, carburante ${num(n.far.fuel)}. Spialo prima. È meno sicuro dello Schieramento.</p>` : '<p>Con questa durata non trovo un volo adatto: accorcia le ore o fonda una colonia più lontana.</p>'}
-    <ol><li>Metti tutto in costruzione o ricerca.</li><li>Carica il resto sulla flotta: stiva ${num(n.hold)}, risorse ${num(res)}.${n.hold < res ? ' Non basta per tutto: deuterio e cristallo prima.' : ''}</li><li>Manda via tutte le navi insieme, meno i satelliti che restano a terra.</li><li>Cambia orario e destinazione ogni sera.</li><li>Collegati prima dell'arrivo e falla ripartire subito.</li></ol>`}</section>
+    ${x ? `<b class="t" style="font-size:19px">${x.kind === 'deploy' ? 'Schieramento' : 'Trasporto'} verso ${esc(x.to.name)} ${esc(x.to.coord)}${x.to.moon ? ' (luna)' : ''}, velocità ${x.pct}%</b><p>${safeText(n, x)}</p><p>${x.kind === 'deploy' ? `Arriva dopo ${dur(x.total / 3600)}.` : `Rientra dopo ${dur(x.total / 3600)}. Le risorse a bordo vengono scaricate all'arrivo.`} Carburante ${num(x.fuel)}.</p>${prep('Prepara il volo di stanotte', pi, x.to.coord, land(x), x.kind === 'deploy' ? 4 : 3, n.ships, `Carica tutto, velocità ${x.pct}%|Controlla ${x.kind === 'deploy' ? 'Schieramento' : 'Trasporto'}, poi premi Invia tu`)}` : n.far ? `<p>Nessun tuo altro pianeta va bene per questa durata. Soluzione di ripiego: <b>Attacco a un inattivo senza flotta né difese, velocità 10%</b>, ${n.far.d ? `a circa ${n.far.d} sistemi di distanza` : 'anche nel tuo sistema'}. Rientra dopo ${dur(n.far.total / 3600)}, carburante ${num(n.far.fuel)}. Spialo prima. È meno sicuro dello Schieramento.</p>` : '<p>Con questa durata non trovo un volo adatto: accorcia le ore o fonda una colonia più lontana.</p>'}
+    <ol><li>Metti tutto in costruzione o ricerca.</li><li>Carica il resto sulla flotta: stiva ${num(n.hold)}, risorse ${num(res)}.${n.hold < res ? ' Non basta per tutto: deuterio e cristallo prima.' : ''}${n.luna ? ' La flotta è sulla luna: le risorse del pianeta restano a terra, spendile o portale prima sulla luna.' : ''}</li><li>Manda via tutte le navi insieme, meno i satelliti che restano a terra.</li><li>Cambia orario e destinazione ogni sera.</li><li>Collegati prima dell'arrivo e falla ripartire subito.</li></ol>`}</section>
     <h2>Spedizioni</h2><section class="card">${max ? `<p>Puoi averne <b>${max}</b> insieme. Per ognuna, al massimo rendimento:</p><b>${num(ex.cargo)} Cargo pesanti${ex.path ? ', 1 Pathfinder' : ''}, 1 Sonda spia${ex.escort ? `, 1 ${unitName(ex.escort)}` : ''}</b><p class="mut">Oppure ${num(ex.small)} Cargo leggeri. Ritrovamento massimo stimato ${num(ex.find)} metallo, la metà in cristallo o un terzo in deuterio. ${st.server?.topScore ? '' : 'Stima senza i punti del primo in classifica.'}</p>${prep('Prepara una spedizione', pi, `${String(s.p.coord).split(':').slice(0, 2).join(':')}:16`, 1, 15, s.p.l.largeCargo ? { largeCargo: ex.cargo, probe: 1, pathfinder: ex.path ? 1 : 0, [ex.escort || 'probe']: 1 } : { smallCargo: ex.small, probe: 1 }, "Controlla Spedizione e un'ora di sosta|Poi premi Invia tu")}<p>Con meno navi va bene lo stesso: porti a casa in proporzione. Posizione 16, un'ora di sosta, e alterna i sistemi perché quelli molto battuti rendono meno. ${ex.path ? '' : 'Quando puoi aggiungi un Pathfinder: raddoppia i ritrovamenti.'}</p>` : '<p>Servono Astrofisica 1 e qualche cargo. Sono tra le fonti di crescita migliori: il piano ci arriva con la prima colonia.</p>'}</section>
     <h2>Difesa consigliata</h2><section class="card"><p class="mut">Stima: basta a rendere poco conveniente rubarti una notte di produzione. Non ferma un giocatore molto più forte.</p>${d.list.length ? d.list.map(x => `<div class="row"><div>${I[x.id].n}</div><div class="${x.have >= x.n ? 'ok' : ''}">${num(x.have)} su ${num(x.n)}</div></div>`).join('') : '<p>Ti serve prima il Cantiere spaziale.</p>'}</section>
     <h2>Quanti cargo mandare</h2><section class="card"><div class="three">${['Metallo', 'Cristallo', 'Deuterio'].map((x, i) => `<label>${x}<input inputmode="numeric" id="c${i}"></label>`).join('')}</div>
     <label>Bottino<select id="pct"><option value=".5">50% (normale)</option><option value=".75">75% (Esploratore su inattivi, bersagli onorevoli)</option><option value="1">100% (banditi)</option></select></label><button class="p" data-do="cargo">Calcola</button><p id="cout" aria-live="polite"></p></section>`;
   },
   free() {
-    const s = sim(pi), t = today(), lf = st.planets.map((p, i) => [p, lifeform(p.lf)]).filter(x => x[0].lf), ex = expeditions(s);
+    const s = sim(pi), t = today(), ex = expeditions(s);
     const extra = { dir: st.directives ? `<span class="ok">${st.directives} da ritirare adesso.</span>` : '', exp: ex ? `Puoi averne ${ex} insieme.` : 'Serve Astrofisica 1.' };
     return `<h1>Gratis oggi</h1><p class="mut">È una lista di promemoria: sono cose da ritirare o fare nel gioco, senza pagare. Tocca la casella quando ne hai fatta una. Ogni giorno le caselle si azzerano.</p>
     <section class="card">${DAILY.map(x => `<label class="row" style="margin:0;color:inherit;font-size:16px"><div>${x.n}<div class="mut">${extra[x.id] || ''} ${x.d}</div></div><input type="checkbox" style="width:28px;flex:none" data-ch="free" data-id="${x.id}" ${t.includes(x.id) ? 'checked' : ''}></label>`).join('')}</section>
-    <h2>Forme di vita</h2><section class="card">${st.planets.length < 4 ? '<p><b>Per ora lasciale stare.</b> Costano risorse che rendono di più in miniere e colonie. Ne riparliamo quando hai qualche colonia avviata.</p>' : lf.length ? lf.map(([p, x]) => `<div class="row"><div>${esc(p.name)}<div class="mut">${x ? `Migliora ${esc(x.n)} al livello ${x.v + 1}` : 'Niente di disponibile ora: aspetta risorse o fine lavori.'}</div></div></div>`).join('') : '<p>Apri una volta la pagina Forme di vita nel gioco: leggo cosa puoi costruire.</p>'}<p class="mut">Servono a sbloccare ricerche con bonus che valgono per tutto l\'impero. Alloggi e cibo crescono insieme, poi il centro di ricerca. Hanno una coda separata, ma usano le stesse risorse delle miniere.</p></section>
     <h2>Da fare una volta</h2><section class="card"><ul>${st.auto && st.cls === 'none' ? '<li><b>Scegli la classe</b>: se apri il gioco più volte al giorno prendi <b>Esploratore</b> (spedizioni in più, crescita rapida all\'inizio); se entri una o due volte prendi <b>Collezionista</b> (+25% miniere). Controlla il costo prima di confermare.</li>' : ''}<li>Entra in un\'alleanza attiva: protezione, consigli e scambi.</li><li>In Impostazioni risorse tieni le miniere al 100% finché l\'energia basta.</li><li>La Materia Oscura trovata non sprecarla per dimezzare i tempi: tienila per scelte che durano.</li></ul></section>`;
   },
   setup() {
@@ -415,7 +470,7 @@ const DO = {
   cargo() { const c = cargos(sim(pi), [0, 1, 2].map(i => int($(`#c${i}`).value)), +$('#pct').value); $('#cout').textContent = `Bottino fino a ${num(c.loot)}: ${num(c.small)} cargo leggeri oppure ${num(c.large)} pesanti.`; },
   simula(d) {
     const r = st.reports.find(x => x.id === d.id), f = {}; document.querySelectorAll('details[open] [data-sim]').forEach(e => { if (e.closest('details').contains(document.querySelector(`[data-do=simula][data-id="${CSS.escape(d.id)}"]`))) f[e.dataset.sim] = Math.min(int(e.value), 1e6); });
-    if (!r || !total(f)) return; focus = r.id; custom = { [r.id]: tryFleet(sim(pi), r, f, st.server || {}, 10) }; draw();
+    if (!r || !total(f)) return; focus = r.id; custom = { [r.id]: tryFleet(seat(pi), r, f, st.server || {}, 10) }; draw();
   },
   recall() { const a = hms('ra'), b = hms('rb'); if (a === null || b === null) { $('#rout').textContent = 'Inserisci partenza e orario dell\'attacco.'; return; } const imp = b < a ? b + 86400 : b; $('#rout').textContent = `Richiama alle ${showT(recallAt(a, imp, int($('#rc').value)))}. Il volo deve durare più di ${dur((recallAt(a, imp, int($('#rc').value)) - a) / 3600)}, altrimenti arriva prima.`; },
   counter() { const a = hms('ka'), b = hms('kb'), c = hms('kc'); if (a === null || b === null || c === null) { $('#kout').textContent = 'Inserisci i tre valori.'; return; } $('#kout').textContent = `La sua flotta rientra alle ${showT(a + b)}. Parti alle ${showT(a + b - c + 3)} per arrivare 3 secondi dopo.${b < c ? ' Il tuo volo è più lungo del suo: devi partire prima che ti colpisca.' : ''}`; },

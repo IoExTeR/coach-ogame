@@ -16,7 +16,7 @@
     return true;
   };
   if (away > 15000 && reload('back' + seen)) return null;
-  const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab',
+  const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
     106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 124: 'astro',
     202: 'smallCargo', 203: 'largeCargo', 204: 'lightFighter', 205: 'heavyFighter', 206: 'cruiser', 207: 'battleship', 208: 'colony', 209: 'recycler', 210: 'probe', 211: 'bomber', 212: 'sat', 213: 'destroyer', 214: 'deathstar', 215: 'battlecruiser', 217: 'crawler', 218: 'reaper', 219: 'pathfinder',
     401: 'rocket', 402: 'lightLaser', 403: 'heavyLaser', 404: 'gauss', 405: 'ionCannon', 406: 'plasmaCannon', 407: 'smallDome', 408: 'largeDome' };
@@ -35,8 +35,10 @@
     if (id && v) out.levels[id] = Number(v.dataset.value);
   }
 
-  const lf = [...document.querySelectorAll('li.technology[data-technology]')].filter(li => /^1[1-4]1\d\d$/.test(li.dataset.technology));
-  if (lf.length) out.lf = lf.map(li => ({ t: Number(li.dataset.technology), n: li.getAttribute('aria-label') || '', v: Number(li.querySelector('.level[data-value]')?.dataset.value || 0), on: li.dataset.status === 'on' }));
+  const lf = [...document.querySelectorAll('li[data-technology]')].filter(li => /^1[1-4][12]\d\d$/.test(li.dataset.technology));
+  const slots = [1, 2, 3].flatMap(t => [...document.querySelectorAll(`div.tier${t}Container li`)].map((li, i) => ({ n: (t - 1) * 6 + i + 1, free: !Number(li.dataset.technology) && !!li.querySelector('.research-allowed') })));
+  if (slots.length) out.slot = slots.find(x => x.free)?.n || 0; // posto di ricerca aperto e ancora da scegliere
+  if (lf.length) out.lf = lf.map(li => ({ t: Number(li.dataset.technology), n: li.getAttribute('aria-label') || '', v: Number(li.querySelector('.level[data-value]')?.dataset.value || 0), on: li.dataset.status !== 'off' }));
   const dir = document.querySelector('.ipiHintCollect');
   out.directives = dir ? parseInt(dir.textContent, 10) || 0 : 0;
 
@@ -46,7 +48,8 @@
   for (const d of document.querySelectorAll('#planetList .smallplanet')) {
     const a = d.querySelector('a.planetlink') || d.querySelector('a'), txt = a ? [...a.attributes].map(x => x.value).join(' ') : '';
     const t = txt.match(/(-?\d+)\s*°\s*C[^\d°-]*(-?\d+)\s*°\s*C/);
-    out.planets.push({ pid: d.id.replace('planet-', ''), name: d.querySelector('.planet-name')?.textContent.trim() || 'Pianeta', at: d.querySelector('.planet-koords')?.textContent.replace(/[^\d:]/g, '') || '', temp: t ? Number(t[2]) : null, fields: (f => f && { used: Number(f[1]), max: Number(f[2]) })(txt.match(/\((\d+)\s*\/\s*(\d+)\)/)) || null });
+    out.planets.push({ pid: d.id.replace('planet-', ''), name: d.querySelector('.planet-name')?.textContent.trim() || 'Pianeta', at: d.querySelector('.planet-koords')?.textContent.replace(/[^\d:]/g, '') || '', temp: t ? Number(t[2]) : null, fields: (f => f && { used: Number(f[1]), max: Number(f[2]) })(txt.match(/\((\d+)\s*\/\s*(\d+)\)/)) || null,
+      moon: (m => { if (!m) return null; const x = [...m.attributes].map(y => y.value).join(' '), id = x.match(/cp=(\d+)/), f = x.match(/\((\d+)\s*\/\s*(\d+)\)/); return id && { id: id[1], fields: f && { used: Number(f[1]), max: Number(f[2]) } }; })(d.querySelector('a.moonlink')) });
   }
 
   const sNow = (Date.now() + (window.timeDiff || 0) + (window.timeZoneDiffSeconds || 0) * 1000) / 1000;
@@ -99,7 +102,7 @@
   // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Al massimo una lettura ogni 12 ore.
   function scan() {
     try {
-      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join(), me = Number(meta('player-id'));
+      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|2', me = Number(meta('player-id'));
       if (!own.length || !me || !/^s\d+-[a-z]+\.ogame\.gameforge\.com$/.test(location.host)) return;
       const old = JSON.parse(localStorage.getItem('coachScan') || 'null');
       if (old && old.key === key && Date.now() - old.at < 43200000) { if (!window.coachScanSent) { window.coachScanSent = true; out.scan = old; } return; }
@@ -107,18 +110,21 @@
       window.coachScanAsked = true;
       const get = (f, tag) => fetch('/api/' + f).then(r => { if (!r.ok) throw f; return r.text(); }).then(t => [...new DOMParser().parseFromString(t, 'text/xml').querySelectorAll(tag)].map(e => k => e.getAttribute(k)));
       const hs = n => get(`highscore.xml?category=1&type=${n}`, 'player');
-      Promise.all([get('players.xml', 'player'), get('universe.xml', 'planet'), hs(0), hs(1), hs(3)]).then(([players, planets, tot, eco, mil]) => {
+      Promise.all([get('players.xml', 'player'), get('universe.xml', 'planet'), hs(0), hs(1), hs(3), get('alliances.xml', 'alliance'), get('highscore.xml?category=2&type=0', 'alliance')]).then(([players, planets, tot, eco, mil, allis, allRank]) => {
         const by = l => new Map(l.map(x => [Number(x('id')), x])), P = by(players), T = by(tot), E = by(eco), M = by(mil), cnt = {}, idx = {}, pl = [], ps = [];
         const n = (m, id, k) => Number(m.get(id)?.(k) || 0), homes = own.map(x => x.split(':').map(Number)), size = out.server?.systems || 499;
         for (const x of planets) cnt[x('player')] = (cnt[x('player')] || 0) + 1;
         for (const x of planets) {
           const [g, s, p] = x('coords').split(':').map(Number), id = Number(x('player'));
           if (!homes.some(h => h[0] === g && Math.min(Math.abs(h[1] - s), size - Math.abs(h[1] - s)) <= 110)) continue;
-          if (idx[id] === undefined) idx[id] = pl.push([id, P.get(id)?.('name') || '', P.get(id)?.('status') || '', n(T, id, 'position'), n(T, id, 'score'), n(E, id, 'score'), n(M, id, 'score'), n(M, id, 'ships'), cnt[id]]) - 1;
+          if (idx[id] === undefined) idx[id] = pl.push([id, P.get(id)?.('name') || '', P.get(id)?.('status') || '', n(T, id, 'position'), n(T, id, 'score'), n(E, id, 'score'), n(M, id, 'score'), n(M, id, 'ships'), cnt[id], n(P, id, 'alliance')]) - 1;
           ps.push([g, s, p, idx[id]]);
         }
+        const size2 = {}, idle = {}, AR = by(allRank); // membri e inattivi di ogni alleanza
+        for (const x of players) { const a = x('alliance'); if (a) { size2[a] = (size2[a] || 0) + 1; if (/i/i.test(x('status') || '')) idle[a] = (idle[a] || 0) + 1; } }
+        const mineAl = n(P, me, 'alliance'), al = allis.map(x => [Number(x('id')), x('tag') || '', x('name') || '', x('open') === '1' ? 1 : 0, n(AR, Number(x('id')), 'position'), n(AR, Number(x('id')), 'score'), size2[x('id')] || 0, idle[x('id')] || 0]).filter(x => x[6]).sort((a, b) => a[4] - b[4]).filter((x, i) => i < 150 || x[0] === mineAl);
         const pts = tot.map(x => Number(x('score'))), dist = [...new Set([1, 2, 3, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000, pts.length])].filter(r => r <= pts.length).map(r => [r, pts[r - 1]]);
-        localStorage.setItem('coachScan', JSON.stringify({ key, at: Date.now(), me: { id: me, rank: n(T, me, 'position'), pts: n(T, me, 'score'), eco: n(E, me, 'score'), mil: n(M, me, 'score') }, n: pts.length, dist, pl, ps }));
+        localStorage.setItem('coachScan', JSON.stringify({ key, at: Date.now(), me: { id: me, rank: n(T, me, 'position'), pts: n(T, me, 'score'), eco: n(E, me, 'score'), mil: n(M, me, 'score'), al: mineAl }, n: pts.length, dist, pl, ps, al }));
       }).catch(() => {});
     } catch (e) { /* senza questi dati il resto del coach funziona lo stesso */ }
   }

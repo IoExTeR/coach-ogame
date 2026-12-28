@@ -91,4 +91,20 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.equal(E.currentGoal(w({ threat: true, p: { ...w().p, l: { ...w().p.l, rocket: 1e5, lightLaser: 1e5, heavyLaser: 1e5, smallDome: 1, lab: 6 } }, tech: { energy: 6, laser: 6, shield: 6 } })).n !== 'Difesa urgente', true);
   const t = Date.now(), busy = E.plan(w({ free: { b: 0, r: 50, s: 50 } }), 25); assert(Date.now() - t < 1000); assert(busy[0].start < 1 && E.I[busy[0].id].q === 'b', 'la coda libera lavora mentre la ricerca è occupata');
   E.plan(w({ free: { b: 90, r: 90, s: 90 } }), 5); }
+{ // lune, forme di vita, alleanze
+  assert.equal(E.moonNext({ l: {} }, {}, 1).id, 'lunarBase'); assert.equal(E.moonNext({ l: { lunarBase: 1 } }, {}, 1).id, 'phalanx');
+  const l = {}; let steps = []; for (let k = 0; k < 40; k++) { const m = E.moonNext({ l }, { hyper: 7 }, 2); if (!m) break; assert(m.used < m.max, 'campi esauriti'); l[m.id] = m.n; steps.push(m.id); }
+  assert(l.phalanx === 8 && l.jumpGate === 1 && steps.length < 40); assert.equal(E.moonNext({ l: { lunarBase: 3, phalanx: 3 } }, {}, 2).id, 'phalanx', 'senza Iperspazio 7 niente portale');
+  assert.deepEqual([1, 2, 5].map(x => E.phalanxRange(x)), [1, 3, 24]); assert.equal(E.phalanxRange(5, 'explorer'), 29); assert.equal(E.moonShot({ debrisFactor: .3 }).n, 1667);
+  assert.deepEqual(E.lfCost(11101, 1), [7, 2, 0]); assert.deepEqual(E.lfCost(11101, 2), [16, 4, 0]);
+  const rich = S({ nPlanets: 6, emp: 6, speed: 10, p: { main: true, temp: 40, l: { metal: 24, crystal: 21, deut: 18, solar: 26, fusion: 6 }, res: [0, 0, 0] }, tech: { energy: 6 } }), poor = S({ nPlanets: 1 });
+  const L = {}, list = () => Array.from({ length: 12 }, (_, i) => ({ t: 12101 + i, n: 'E' + (i + 1), v: L[12101 + i] || 0, on: true }));
+  assert.equal(E.lfPlan(null, rich).v, 'open'); assert.equal(E.lfPlan(list(), poor).v, 'wait'); assert.equal(E.lfPlan([{ t: 12205, v: 1, on: true }], rich).v, 'open', 'solo ricerche: servono gli edifici');
+  let seen = new Set(); for (let k = 0; k < 90; k++) { const x = E.lfPlan(list(), rich); if (x.v !== 'go') break; assert.equal(x.n, (L[x.id] || 0) + 1); for (const [r, n] of Object.entries(E.LFB[x.id][2])) assert(L[r] >= n, `requisito ${r} per ${x.id}`); L[x.id] = x.n; seen.add(x.id); }
+  assert(L[12103] >= 1 && L[12101] >= 21 && L[12102] >= 22, 'apre le ricerche');
+  const eco = E.lfPlan([...list(), { t: 12205, n: 'R', v: 0, on: true }], rich); assert(eco.payback > 0 && Number.isFinite(eco.payback));
+  const pl = [[1, 'io', '', 50, 1000, 800, 10, 5, 1, 0], ...[2, 3, 4].map(id => [id, 'p' + id, id === 4 ? 'i' : '', 9, 3000, 9, 500, 9, 1, 7])], sc = { me: { id: 1, pts: 1000, al: 0 }, pl, ps: [[1, 100, 8, 0], [1, 105, 4, 1], [1, 103, 5, 2], [1, 102, 5, 3]], al: [[7, 'A', 'Aperta', 1, 9, 90000, 20, 3], [8, 'C', 'Chiusa', 0, 1, 9e6, 30, 0], [9, 'M', 'Morta', 1, 2, 9e5, 10, 8]] };
+  const al = E.alliances(sc, '1:100:8', {}); assert.deepEqual(al.map(x => x.id), [7]); assert.equal(al[0].near, 2); assert.deepEqual(E.allies(sc, '1:100:8'), []);
+  sc.me.al = 7; assert.deepEqual(E.allies(sc, '1:100:8').map(x => x.name), ['p3', 'p2']); assert.deepEqual(E.alliances({ me: {}, pl, ps: [] }, '1:100:8'), []);
+  assert(!E.targets(S({ p: { main: true, temp: 40, coord: '1:100:8', l: {}, res: [0, 0, 0] } }), { ...sc, at: 1, n: 9, dist: [[1, 1]] }, {}).some(x => x.at === '1:102:5'), 'non si attacca la propria alleanza'); }
 console.log('OK');

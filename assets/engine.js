@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 16; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 17; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -330,7 +330,7 @@ function targets(s, scan, u = {}, skip = new Set(), count = 10) {
   const out = [];
   for (const [g, sy, p, k] of scan.ps) {
     const x = scan.pl[k], at = `${g}:${sy}:${p}`;
-    if (g !== from[0] || !/i/i.test(x[2]) || /[vba]/.test(x[2]) || skip.has(at)) continue;
+    if (g !== from[0] || !/i/i.test(x[2]) || /[vba]/.test(x[2]) || skip.has(at) || (scan.me.al && x[9] === scan.me.al)) continue;
     const f = flight(s, { smallCargo: 1 }, distance(from, [g, sy, p], u), 100, true, u), hour = guessOutput(x[5] / x[8], u.speed || s.speed);
     const loot = hour.map((v, i) => Math.min(v * 10, capacity(Math.max(1, Math.round(Math.log10(x[5] + 10) * 1.6)))) * .5), mil = x[6] / x[8];
     const risk = x[6] <= 2 ? 0 : mil * 1000 < loot.reduce((a, b) => a + b, 0) * 4 ? 1 : 2;
@@ -344,7 +344,7 @@ function dangers(s, scan, u = {}, count = 4) {
   const from = coord(s.p.coord); if (!scan || !from) return [];
   const k = protection(scan.me.pts, u), seen = {};
   for (const [g, sy, p, i] of scan.ps) {
-    const x = scan.pl[i]; if (g !== from[0] || x[0] === scan.me.id || /[ivba]/i.test(x[2]) || !(x[7] > 0) || (k && x[4] > scan.me.pts * k)) continue;
+    const x = scan.pl[i]; if (g !== from[0] || x[0] === scan.me.id || /[ivba]/i.test(x[2]) || (scan.me.al && x[9] === scan.me.al) || !(x[7] > 0) || (k && x[4] > scan.me.pts * k)) continue;
     const d = ring(sy, from[1], u); if (d <= 60 && (!seen[i] || d < seen[i].d)) seen[i] = { name: x[1], at: `${g}:${sy}:${p}`, d, rank: x[3], mil: x[6], ships: x[7] };
   }
   return Object.values(seen).filter(x => x.mil > scan.me.mil).sort((a, b) => b.mil / (b.d + 5) - a.mil / (a.d + 5)).slice(0, count);
@@ -392,6 +392,59 @@ function forecast(s, pts, marks) {
   }
   return out;
 }
+// ---- lune ----
+const MOON = { lunarBase: { n: 'Avamposto lunare', c: [20000, 40000, 20000] }, phalanx: { n: 'Falange di sensori', c: [20000, 40000, 20000] }, jumpGate: { n: 'Portale iperspaziale', c: [2e6, 4e6, 2e6], p: { hyper: 7 } } };
+const phalanxRange = (l, cls) => Math.round((l < 2 ? l : l * l - 1) * (cls === 'explorer' ? 1.2 : 1));
+function moonNext(m, tech, moons) {
+  const l = m.l || {}, base = l.lunarBase || 0, used = ['lunarBase', 'phalanx', 'jumpGate', 'robot', 'shipyard', 'nanite', 'mStore', 'cStore', 'dStore'].reduce((a, id) => a + (l[id] || 0), 0), max = 1 + 3 * base;
+  const goals = [['lunarBase', 1], ['phalanx', 3], ...(moons > 1 ? [['jumpGate', 1]] : []), ['phalanx', 6], ['phalanx', 8]];
+  const g = goals.find(([id, n]) => (l[id] || 0) < n && Object.entries(MOON[id].p || {}).every(([t, k]) => (tech[t] || 0) >= k)); if (!g) return null;
+  const id = g[0] !== 'lunarBase' && max - used <= 1 ? 'lunarBase' : g[0], n = (l[id] || 0) + 1; // l'ultimo campo libero serve all'Avamposto, altrimenti la luna si blocca
+  return { id, n, name: MOON[id].n, cost: MOON[id].c.map(x => x * 2 ** (n - 1)), used, max, why: id === 'lunarBase' ? 'Ogni livello dà 3 campi, uno lo occupa.' : id === 'phalanx' ? `Raggio ${phalanxRange(n, m.cls)} ${phalanxRange(n, m.cls) === 1 ? 'sistema' : 'sistemi'}.` : 'Sposta la flotta tra due lune all\'istante.' };
+}
+// Una luna nasce dai detriti: 1% ogni 100.000, massimo 20%.
+function moonShot(u = {}, chance = 20) { const df = u.debrisFactor || .3, n = Math.ceil(chance * 1e5 / (4000 * df)); return { n, chance, cost: n * 4000, lost: Math.round(n * 4000 * (1 - df)), recyclers: Math.ceil(chance * 1e5 / 20000) }; }
+
+// ---- forme di vita ---- id: [costo base, crescita, requisiti]; costo del livello n = base * crescita^(n-1) * n
+const LFB = {11101:[[7,2,0],1.2,{}],11102:[[5,2,0],1.23,{}],11103:[[20000,25000,10000],1.3,{11101:21,11102:22}],11104:[[5000,3200,1500],1.7,{11101:41}],11105:[[50000,40000,50000],1.7,{11101:41,11104:1,11108:1,11109:5}],11106:[[9000,6000,3000],1.5,{11101:21,11102:22,11103:5}],11107:[[25000,13000,7000],1.09,{11101:21,11102:22,11103:5,11106:3}],11108:[[50000,25000,15000],1.5,{11101:41,11104:1}],11109:[[75000,20000,25000],1.09,{11101:41,11104:1,11108:1}],11110:[[150000,30000,15000],1.12,{11101:41,11104:1,11108:2}],11111:[[80000,35000,60000],1.5,{11101:41,11104:1,11108:1,11109:6,11105:1}],11112:[[250000,125000,125000],1.2,{11108:5}],12101:[[9,3,0],1.2,{}],12102:[[7,2,0],1.2,{}],12103:[[40000,10000,15000],1.3,{12101:21,12102:22}],12104:[[5000,3800,1000],1.7,{12101:41}],12105:[[50000,40000,50000],1.65,{12101:41,12104:1,12108:1,12109:5}],12106:[[10000,8000,1000],1.4,{12101:21,12102:22,12103:5}],12107:[[20000,15000,10000],1.2,{12101:21,12102:22,12103:5,12106:3}],12108:[[50000,35000,15000],1.5,{12101:41,12104:1}],12109:[[85000,44000,25000],1.4,{12101:41,12104:1,12108:1}],12110:[[120000,50000,20000],1.4,{12101:41,12104:1,12108:2}],12111:[[250000,150000,100000],1.8,{12101:41,12104:1,12108:1,12109:6,12105:1}],12112:[[250000,125000,125000],1.5,{12101:41,12102:22,12104:1,12108:5,12109:6,12105:5,12103:5,12106:3,12107:4,12111:5}],13101:[[6,2,0],1.21,{}],13102:[[5,2,0],1.18,{}],13103:[[30000,20000,10000],1.3,{13101:17,13102:20}],13104:[[5000,3800,1000],1.8,{13101:41}],13105:[[50000,40000,50000],1.8,{13101:41,13104:1,13108:1,13109:5}],13106:[[7500,7000,1000],1.3,{13101:17,13102:20,13103:5}],13107:[[35000,15000,10000],1.5,{13101:17,13102:20,13103:5,13106:3}],13108:[[50000,20000,30000],1.07,{13101:41,13104:1}],13109:[[100000,10000,3000],1.14,{13101:41,13104:1,13108:1}],13110:[[100000,40000,20000],1.5,{13101:41,13104:1,13108:2}],13111:[[55000,50000,30000],1.5,{13101:41,13104:1,13108:1,13109:6,13105:1}],13112:[[250000,125000,125000],1.4,{13101:41,13102:20,13108:5,13103:5,13107:4,13109:6,13105:5,13111:11}],14101:[[4,3,0],1.21,{}],14102:[[6,3,0],1.2,{}],14103:[[20000,20000,30000],1.3,{14101:20,14102:21}],14104:[[7500,5000,800],1.8,{14101:42}],14105:[[60000,30000,50000],1.8,{14101:42,14104:1,14108:1,14109:5}],14106:[[8500,5000,3000],1.25,{14101:20,14102:21,14103:5}],14107:[[15000,15000,5000],1.2,{14101:20,14102:21,14103:5,14106:3}],14108:[[75000,25000,30000],1.05,{14101:42,14104:1}],14109:[[87500,25000,30000],1.2,{14101:42,14104:1,14108:1}],14110:[[150000,30000,30000],1.5,{14101:42,14104:1,14108:2}],14111:[[75000,50000,55000],1.2,{14101:42,14104:1,14108:1,14109:6,14105:1}],14112:[[500000,250000,250000],1.4,{14101:42,14102:21,14103:5,14106:3,14107:4,14104:1,14108:5,14109:6,14105:5,14111:5}]};
+const LFT = {11202:[[7000,10000,5000],1.5,[0.06,0.06,0.06]],11208:[[80000,50000,20000],1.5,[0.06,0.06,0.06]],12202:[[7500,12500,5000],1.5,[0,0.08,0]],12203:[[15000,10000,5000],1.5,[0,0,0.08]],12205:[[25000,20000,10000],1.5,[0.08,0.08,0.08]],12207:[[70000,40000,20000],1.5,[0.08,0,0]],12210:[[85000,40000,35000],1.5,[0.08,0,0]],12211:[[120000,30000,25000],1.5,[0,0.08,0]],12212:[[100000,40000,30000],1.5,[0,0,0.08]],13201:[[10000,6000,1000],1.5,[0,0,0.08]],13206:[[50000,50000,20000],1.5,[0.06,0.06,0.06]],13213:[[200000,100000,100000],1.5,[0.06,0.06,0.06]],14202:[[7500,12500,5000],1.5,[0,0,0.08]],14212:[[100000,40000,30000],1.5,[0.06,0.06,0.06]]}; // ricerche economiche: costo, crescita, % per livello su tutto l'impero
+const LFE = { 11106: [1.5, 0, 0], 11108: [0, 1.5, 1], 12106: [2, 0, 0], 12109: [0, 2, 0], 12110: [0, 0, 2], 13110: [0, 0, 2] }; // edifici economici: % per livello, solo sul pianeta
+const LFR = { 1: 'Umani', 2: "Rock'tal", 3: 'Meca', 4: 'Kaelesh' };
+const lfCost = (id, n) => (LFB[id] || LFT[id])[0].map(x => Math.floor(x * (LFB[id] || LFT[id])[1] ** (n - 1) * n));
+// Prossimo passo delle forme di vita su un pianeta. Va avanti solo se si ripaga in tempi paragonabili alle miniere.
+function lfPlan(list, s) {
+  const L = Object.fromEntries((list || []).map(x => [x.t, x.v])), b = (list || []).find(x => x.t % 1000 < 200); if (!b) return { v: 'open' };
+  const race = Math.floor(b.t / 1000) - 10, home = 10000 + race * 1000 + 101, farm = home + 1, lab = home + 2, prod = production(s), emp = s.emp || s.nPlanets, name = id => list.find(x => x.t === id)?.n;
+  const chain = (id, n, have = {}, out = []) => { if ((have[id] ?? L[id] ?? 0) >= n) return out; for (const [r, k] of Object.entries(LFB[id][2])) chain(+r, k, have, out); for (let k = (have[id] ?? L[id] ?? 0) + 1; k <= n; k++) out.push([id, k]); have[id] = n; return out; };
+  const sum = c => c.reduce((a, [id, n]) => a + msu(lfCost(id, n)), 0), first = c => { // alloggi e cibo crescono insieme
+    const pop = c.filter(x => x[0] === home), food = c.filter(x => x[0] === farm); if (!pop.length && !food.length) return c[0];
+    return food.length && (!pop.length || food[0][1] <= pop[0][1]) ? food[0] : pop[0]; };
+  const mine = bestMine(s).payback, out = [];
+  if (!(L[lab] > 0)) { const c = chain(lab, 1); out.push({ step: first(c), total: sum(c), payback: sum(c) / (msu(prod) * emp) <= 12 ? 0 : Infinity, why: 'Apre le ricerche delle forme di vita.' }); }
+  for (const id of Object.keys(LFE).map(Number).filter(x => Math.floor(x / 1000) - 10 === race)) { const c = chain(id, (L[id] || 0) + 1), gain = msu(LFE[id].map((x, i) => x / 100 * Math.max(0, prod[i]))); out.push({ step: first(c), goal: id, total: sum(c), payback: sum(c) / gain, why: 'Aumenta la produzione di questo pianeta.' }); }
+  for (const x of list) if (LFT[x.t] && x.on) { const c = lfCost(x.t, x.v + 1); out.push({ step: [x.t, x.v + 1], total: msu(c), payback: msu(c) / msu(LFT[x.t][2].map((k, i) => k / 100 * Math.max(0, prod[i]) * emp)), why: 'Aumenta la produzione di tutto l\'impero.' }); }
+  const envoy = L[11201] !== undefined && L[11201] < 1 && list.find(x => x.t === 11201)?.on;
+  out.sort((a, b) => a.payback - b.payback); const x = out[0]; if (!x) return { v: 'done', race };
+  const [id, n] = x.step;
+  return { v: s.nPlanets >= 4 && x.payback <= mine * 1.3 ? 'go' : 'wait', race, id, n, name: name(id), goal: x.goal && x.goal !== id ? name(x.goal) : null, cost: lfCost(id, n), total: x.total, payback: x.payback, mine, why: x.why, envoy };
+}
+// Scelte consigliate per i 18 posti di ricerca: [per tutti, se diverso per Esploratore, per Generale]
+const LFPICK = [['Inviati intergalattici, solo livello 1 e su un pianeta. Sugli altri: energia'], ['Tutte le risorse, oppure cristallo'], ['Deuterio'], ['Stiva dei cargo', 'Navi trovate nelle spedizioni'], ['Tutte le risorse', 'Risorse trovate nelle spedizioni'], ['Tutte le risorse'], ['Metallo'], ['Tutte le risorse'], ['Costo della Tecnologia dei plasma', 0, 'Incrociatori'], ['Metallo'], ['Cristallo', 'Risorse trovate nelle spedizioni'], ['Tutte le risorse, oppure deuterio', 0, 'Navi da battaglia'], ['Tutte le risorse'], ['Cargo pesanti', 0, 'Incrociatori da battaglia'], ['Materia Oscura dalle spedizioni', 0, 'Bombardieri'], ['Corazzate o navi da battaglia'], ['Costi di costruzione e ricerca'], ['Bonus del Collezionista', 'Bonus dell\'Esploratore', 'Bonus del Generale']];
+
+// ---- alleanze ---- scan.al = [[id, sigla, nome, aperta, posizione, punti, membri, inattivi]], pl[9] = alleanza
+function alliances(scan, homeAt, u = {}, count = 4) {
+  const h = coord(homeAt); if (!scan?.al || !h) return [];
+  const near = {}; for (const [g, sy, , k] of scan.ps) { const x = scan.pl[k]; if (x[9] && g === h[0] && ring(sy, h[1], u) <= 60 && !/[iv]/i.test(x[2]) && x[0] !== scan.me.id) (near[x[9]] ||= new Set()).add(x[0]); }
+  return scan.al.filter(a => a[3] && a[6] >= 3 && a[7] / a[6] < .5).map(([id, tag, name, , rank, pts, members, idle]) => {
+    const n = near[id]?.size || 0, avg = pts / members, hard = avg > Math.max(1, scan.me.pts) * 100;
+    return { id, tag, name, rank, members, idle, near: n, avg, hard, score: Math.min(n, 8) * 1.5 + Math.log10(avg + 1) + Math.min(members, 30) / 10 - idle / members * 6 - (hard ? 3 : 0) };
+  }).sort((a, b) => b.score - a.score).slice(0, count);
+}
+function allies(scan, at, u = {}, count = 3) { // compagni attivi vicini, a cui chiedere una difesa
+  const h = coord(at), seen = {}; if (!scan?.me.al || !h) return [];
+  for (const [g, sy, p, k] of scan.ps) { const x = scan.pl[k], d = ring(sy, h[1], u); if (g === h[0] && x[9] === scan.me.al && x[0] !== scan.me.id && x[7] > 0 && !/[iv]/i.test(x[2]) && (!seen[k] || d < seen[k].d)) seen[k] = { name: x[1], at: `${g}:${sy}:${p}`, d, mil: x[6], ships: x[7] }; }
+  return Object.values(seen).sort((a, b) => a.d - b.d).slice(0, count);
+}
 const rankAt = (scan, pts) => { let r = scan.n; for (const [k, p] of scan.dist) if (pts >= p) { r = k; break; } return r; };
 
 // Dove colonizzare: posizione 8 per campi e metallo, poi le vicine; le fredde rendono di più in deuterio.
@@ -411,11 +464,6 @@ function universeTips(u) {
   return t;
 }
 const expeditions = s => (s.tech.astro ? Math.floor(Math.sqrt(s.tech.astro)) : 0) + (s.cls === 'explorer' && s.tech.astro ? 2 : 0);
-// Forme di vita: alloggi e cibo (edifici 01 e 02) crescono insieme, poi il meno sviluppato tra quelli che il gioco dà per disponibili.
-function lifeform(list) {
-  const on = (list || []).filter(x => x.on), base = on.filter(x => x.t % 100 <= 2);
-  return (base.length ? base : on).sort((a, b) => a.v - b.v || a.t - b.t)[0];
-}
 const DAILY = [
   { id: 'dir', n: 'Direttive', d: 'Missioni guidate che regalano risorse. Riscuotile appena completate: seguono quasi le stesse mosse del piano.' },
   { id: 'rew', n: 'Ricompense', d: 'Se nel menu compare Ricompense, c\'è un evento: apri e ritira i premi gratuiti.' },
@@ -608,7 +656,7 @@ function fleetsave(s, others, hours, u = {}) {
       else if (2 * f.sec >= need) list.push({ to: o, pct, kind: 'transport', ...f, total: 2 * f.sec });
     }
   }
-  list.sort((x, y) => (x.kind === 'deploy' ? 0 : 1) - (y.kind === 'deploy' ? 0 : 1) || x.fuel - y.fuel);
+  list.sort((x, y) => (x.kind === 'deploy' ? 0 : 1) - (y.kind === 'deploy' ? 0 : 1) || (y.to.moon ? 1 : 0) - (x.to.moon ? 1 : 0) || x.fuel - y.fuel); // una luna di arrivo batte il carburante: la falange non la vede
   let far = null; // senza altri pianeti adatti: quanto lontano deve stare il bersaglio, andata e ritorno
   for (let d = 0; !list.length && !far && d <= Math.floor((u.systems || 499) / 2); d++) {
     const f = flight(s, ships, d ? 2700 + 95 * d : 1020, 10, true, u);
@@ -624,4 +672,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, lifeform, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { VERSION, MOON, moonNext, moonShot, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
