@@ -7,17 +7,20 @@
     location.replace(`${location.pathname}?page=ingame&component=${page}${n('cp') ? `&cp=${n('cp')}` : ''}${extra[2] ? `&openTech=${extra[2]}` : ''}${page === 'galaxy' && n('galaxy') ? `&galaxy=${n('galaxy')}&system=${n('system')}` : ''}#coach=${[extra[2], extra[3], extra[4]].map(x => x || 0).join('.')}`);
     return null;
   }
+  // Perché il gioco ha detto no: lo racconta la pagina successiva, così il registro dell'autopilota è leggibile.
+  const why = t => { try { sessionStorage.coachWhy = String(t).replace(/\s+/g, ' ').trim().slice(0, 160); } catch (e) { /* senza memoria di sessione resta solo il rifiuto */ } };
+  const answer = () => setTimeout(() => why([...document.querySelectorAll('#errorBoxNotifyContent, #errorBoxDecisionContent, #fadeBoxContent, .ui-dialog-content')].filter(x => x.offsetParent && x.textContent.trim()).map(x => x.textContent)[0] || 'nessuna risposta dal gioco'), 6000); // se l'ordine passa, la pagina cambia prima
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
-      const f = document.getElementById('fleet' + t), a = f && !/^(1|true)$/.test(f.dataset.returnFlight || '') && f.querySelector('.reversal a'); if (args.get('component') !== 'movement' || !a) return 'no';
+      const f = document.getElementById('fleet' + t), a = f && !/^(1|true)$/.test(f.dataset.returnFlight || '') && f.querySelector('.reversal a'); if (args.get('component') !== 'movement' || !a) { why('volo non trovato o non richiamabile'); return 'no'; }
       a.click(); return 'via';
     }
     const li = document.querySelector(`li.technology[data-technology="${t}"]`), lv = Number(li?.querySelector('.level[data-value]')?.dataset.value);
-    if (!li || li.dataset.status !== 'on' || window.planetMoveInProgress || (l > 0 && lv !== l - 1)) return 'no';
-    if (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') { buildListActionBuild(t, n, 1); return 'via'; } // la stessa funzione del pulsante Migliora
-    const b = n === 1 && li.querySelector('button.upgrade'); if (!b || b.disabled) return 'no';
-    b.click(); return 'via';
+    if (!li || li.dataset.status !== 'on' || window.planetMoveInProgress || (l > 0 && lv !== l - 1)) { why(!li ? `voce ${t} assente dalla pagina` : li.dataset.status !== 'on' ? `voce ${t} non avviabile (stato ${li.dataset.status})` : window.planetMoveInProgress ? 'spostamento del pianeta in corso' : `livello in pagina ${lv}, atteso ${l - 1}`); return 'no'; }
+    if (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') { answer(); buildListActionBuild(t, n, 1); return 'via'; } // la stessa funzione del pulsante Migliora
+    const b = n === 1 && li.querySelector('button.upgrade'); if (!b || b.disabled) { why('pulsante Migliora assente'); return 'no'; }
+    answer(); b.click(); return 'via';
   }
   phone(); ads();
   const meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
@@ -105,6 +108,11 @@
       if (t && !t.classList.contains('active')) { if (!window.coachTab && typeof ogame !== 'undefined') { window.coachTab = true; ogame.messages.loadSubTab(20); } return 'wait'; }
       if (!document.querySelector('.rawMessageData') && window.coachWait < 4) return 'wait';
     } else if (Number(document.getElementById('system_input')?.value) !== Number(args.get('system')) || ![...document.querySelectorAll('[id^="galaxyRow"] .cellPlanet')].some(r => r.childElementCount)) return 'wait';
+  }
+
+  if (window.coachPilot) {
+    try { if (sessionStorage.coachWhy) { out.why = sessionStorage.coachWhy; sessionStorage.removeItem('coachWhy'); } } catch (e) { /* vedi sopra */ }
+    out.page = { comp, tech: document.querySelectorAll('li.technology[data-technology][data-status]').length, build: (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') || !!document.querySelector('li.technology button.upgrade'), spy: !!document.querySelector('[data-subtab-id="20"]') };
   }
 
   // rapporti di spionaggio aperti nei messaggi
@@ -199,19 +207,20 @@
 
   // Autopilota: preme Avanti e Invia come farebbe il giocatore, solo se la pagina mostra proprio il volo chiesto. Agli avvisi del gioco (bersaglio forte, troppi attacchi) non risponde: il volo resta fermo.
   function sendFleet() {
-    const want = { m: Number(args.get('mission')), at: ['galaxy', 'system', 'position'].map(k => Number(args.get(k))).join(':') }; let k = 0, step = 0;
+    const want = { m: Number(args.get('mission')), at: ['galaxy', 'system', 'position'].map(k => Number(args.get(k))).join(':') }; let step = 0; const start = Date.now();
     if (![1, 3, 4, 6, 7, 8, 15].includes(want.m)) return;
     const type = Number(args.getAll('type').at(-1));
     const t = setInterval(() => {
       try {
         const f = typeof fleetDispatcher === 'undefined' ? null : fleetDispatcher, b = id => document.getElementById(id);
-        if (++k > 50) return clearInterval(t);
+        if (!args.toString().includes('am2')) { clearInterval(t); return why(f && b('continueToFleet2') && b('sendFleet') ? 'PROVA ok' : 'PROVA modulo Flotta non riconosciuto'); } // controllo generale: nessuna nave, nessun invio
+        if (Date.now() - start > 15000) { clearInterval(t); return why(!f ? 'modulo Flotta non riconosciuto' : `invio fermo: passo ${f.currentPage}, navi ${f.shipsToSend.length}, missione ${f.mission} invece di ${want.m}, bersaglio ${[f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':')}`); }
         if (!f || !f.shipsToSend.length || f.fetchTargetPlayerDataTimeout || (extra[0] === 5 && !window.coachLoaded)) return;
         const at = [f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':');
         if (step === 0 && f.currentPage === 'fleet1' && !b('continueToFleet2').classList.contains('off')) { step = 1; b('continueToFleet2').click(); return; }
         if (step !== 1 || f.currentPage !== 'fleet2' || Number(f.mission) !== want.m || at !== want.at || (want.m !== 15 && Number(f.targetPlanet.type) !== type) || b('sendFleet').classList.contains('off')) return;
-        clearInterval(t); b('sendFleet').click();
-      } catch (e) { clearInterval(t); }
+        clearInterval(t); answer(); b('sendFleet').click();
+      } catch (e) { clearInterval(t); why('modulo Flotta: ' + e.message); }
     }, 300);
   }
 

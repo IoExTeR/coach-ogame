@@ -122,9 +122,11 @@ function syncOps(ev, now) {
   }
 }
 const checks = o => !st.pilotPause && !!st.pilot?.[o.kind]?.m && canRaid() && !(o.spied < 0) && !o.ok && (o.kind === 'pvp' || o.hit - o.go > 20 * MINUTE);
-function probeTime(o) { // la sonda parte in modo che il rapporto arrivi circa 4 minuti prima dell'impatto
+// Il rapporto arriva 2 minuti e mezzo prima dell'impatto con il pacchetto 3.11, che rispetta gli orari al secondo; 4 minuti con quelli prima.
+const LEAD = () => native?.pilotState ? 2.5 : 4;
+function probeTime(o) {
   const i = st.planets.findIndex(p => p.coord === o.from), f = i >= 0 && flight(seat(i), { probe: 1 }, distance(coord(o.from), coord(o.to), st.server || {}), 100, true, st.server || {}); if (!f) return null;
-  return { i, fly: f.sec * 1000, from: o.hit - f.sec * 1000 - 4 * MINUTE, last: o.hit - f.sec * 1000 - 1.5 * MINUTE };
+  return { i, fly: f.sec * 1000, from: o.hit - f.sec * 1000 - LEAD() * MINUTE, last: o.hit - f.sec * 1000 - 1.5 * MINUTE };
 }
 function judge(o, r) { // perché tornare indietro, o niente
   if (r.vac) return 'è in vacanza';
@@ -238,8 +240,29 @@ function side() {
 }
 // Un passo alla volta: { go, cp } apre una pagina (in Galassia anche g e s), { t, n, l } avvia una voce, { fly } invia un volo, { end } chiude il giro e dice tra quanti minuti tornare.
 function pilotStep(first, done) { const s = pilotTurn(first, done); if (tour) tour.page = s.go || ''; return s; }
+// Dopo una spiata nemica di solito arriva l'attacco: per 20 minuti si guarda spesso.
+const wary = now => does('save') && (st.fast || (st.foes || []).some(x => x.m === 6 && x.at > now - 20 * MINUTE && x.at < now + 60 * MINUTE));
+// Controllo generale: apre le pagine che servono, senza avviare né inviare nulla, e dice cosa riesce a leggere.
+let seenPage = null; // ultima lettura fatta da un giro
+const TESTS = [
+  ['Pianeti, risorse e voli', () => ({ go: 'overview' }), d => d.planets.length && d.res.every(x => x !== null) && !!d.events],
+  ['Edifici', () => ({ go: 'supplies' }), d => d.levels.metal >= 0 && d.page.build], ['Ricerche', () => ({ go: 'research' }), d => d.levels.energy >= 0 && d.page.build],
+  ['Cantiere', () => ({ go: 'shipyard' }), d => d.page.tech > 5], ['Difese', () => ({ go: 'defenses' }), d => d.levels.rocket >= 0],
+  ['Rapporti di spionaggio', () => ({ go: 'messages' }), d => d.page.spy], ['Movimenti', () => ({ go: 'movement' }), d => d.page.comp === 'movement' && (d.fleets.length > 0 || !(d.events || []).some(x => !x.foe && !x.back))],
+  ['Galassia', p => { const [g, s] = coord(p.coord); return { go: 'galaxy', g, s }; }, d => !!d.gal], ['Invio delle flotte', p => ({ fly: `&cp=${int(p.pid)}&type=1&mission=3` })],
+];
+function checkup(first) {
+  const p = st.planets[home()], c = st.check; if (first) c.i = 0;
+  if (c.i > 0 && c.i <= TESTS.length) { const [n, , ok] = TESTS[c.i - 1]; if (ok) { let v = false; try { v = !!seenPage && !!ok(seenPage); } catch (e) { /* dato assente: non riuscito */ } c.r.push([n, v ? 1 : 0]); } }
+  seenPage = null;
+  if (c.i < TESTS.length) { const s = TESTS[c.i++][1](p); return s.fly ? s : { ...s, cp: +p.pid }; }
+  if (c.i === TESTS.length) { c.i++; return { go: 'overview', cp: +p.pid }; } // il modulo Flotta risponde alla pagina dopo
+  c.r.push([TESTS.at(-1)[0], c.fleet ? 1 : 0]); c.on = false; c.at = Date.now(); save(); if (tab === 'auto') draw();
+  return { end: 1 };
+}
 function pilotTurn(first, done) {
-  if (first || !tour) tour = { seen: {}, pages: 0, made: 0, here: '', page: '', quick: false };
+  if (st.check?.on) { if (Date.now() - st.check.from < 5 * MINUTE) return checkup(first); st.check.on = false; }
+  if (first || !tour) tour = { seen: {}, pages: 0, made: 0, here: '', page: '', quick: wary(Date.now()) && Date.now() < (st.full || 0) - MINUTE };
   const again = pid => { tour.seen[pid + 'overview'] = 0; tour.here = ''; };
   if (tour.pend) {
     const x = tour.pend; tour.pend = null;
@@ -288,7 +311,9 @@ function pilotTurn(first, done) {
   const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : planFor(i, 20).find(auto)?.start ?? 1), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []));
   const probes = does('raid') || does('pvp') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   if (does('pvp')) for (const r of st.reports || []) { const t = verdict(r, mainFleet()).v === 'go' ? recheck(r) : 0; if (t) probes.push(Math.max(1, (t - now) / 60000)); }
-  const quick = tour.quick, end = probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, quick ? 5 : Math.ceil(next * 60) + 1), at = deadline(now);
+  const quick = tour.quick, plain = probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
+  if (!quick || !(st.full > now)) st.full = now + plain * 60000; // un controllo veloce non sposta il giro normale
+  const end = Math.max(1, Math.min(wary(now) ? 2 : 120, Math.round((st.full - now) / 60000)));
   tour = null; save();
   return at < now + end * 60000 ? { end: Math.max(1, Math.round((at - now) / 60000)), at } : { end };
 }
@@ -373,6 +398,7 @@ function fromGame(json) {
   for (const x of d.events || []) if (x.foe && HOSTILE[x.m] && !(st.foes ||= []).some(f => f.id === x.id)) st.foes.push({ id: x.id, m: x.m, to: x.to, at: x.at });
   st.foes = (st.foes || []).filter(x => now - x.at < 72 * H);
   if (d.fleets) moves = d.fleets;
+  if (d.page) { seenPage = d; if (d.why?.startsWith('PROVA')) { if (st.check) st.check.fleet = d.why === 'PROVA ok'; } else if (d.why && tour) pilotNote(`Motivo del rifiuto: ${d.why}.`); }
   if (!tour && now - (st.last || 0) > 1800000) st.visits = [...(st.visits || []).filter(t => now - t < 7 * 24 * H), now]; // quante volte al giorno apri il gioco
   if (!tour) st.last = now;
   st.hits = (st.hits || []).filter(h => now - h.at < 86400000);
@@ -799,10 +825,11 @@ const V = {
     <section class="card"><p id="pstate">${pilotNow()}</p>${pilotInfo()?.battery === false ? '<p><b>Android può bloccare l\'autopilota per risparmiare batteria.</b></p><button data-do="battery">Permetti di lavorare sempre</button>' : ''}
     <div class="btns">${autoOn() ? '<button class="p" data-do="pilotnow">Fai un giro adesso</button>' : ''}${Object.keys(JOBS).some(k => c(k).m) ? `<button data-do="pilotpause">${st.pilotPause ? 'Riprendi' : 'Metti in pausa'}</button>` : ''}</div></section>
     <section class="card">${Object.entries(JOBS).map(([k, [t, d]]) => `<div class="auto"><label><b style="color:var(--fg,#e8eef6)">${t}</b><br>${d}${RAID[k] && !canRaid() ? '<br><b>Serve il pacchetto 3.10.</b>' : ''}<select data-ch="pilot" data-k="${k}" ${RAID[k] && !canRaid() ? 'disabled' : ''}>${['Manuale', 'Automatico, sempre', 'Automatico, in una fascia oraria'].map((x, m) => `<option value="${m}" ${c(k).m === m ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-      ${c(k).m === 2 ? `<div class="two"><label>Dalle<input type="time" data-ch="pilottime" data-k="${k}" data-e="a" value="${c(k).a || '23:00'}"></label><label>Alle<input type="time" data-ch="pilottime" data-k="${k}" data-e="z" value="${c(k).z || '07:30'}"></label></div>` : ''}${k === 'pvp' && canRaid() ? `<label>Chi attaccare<select data-ch="prey" data-k="ally">${[['none', 'Solo chi non ha un\'alleanza'], ['small', 'Anche alleanze fino a 5 membri'], ['any', 'Tutti, tranne i miei alleati']].map(([v, t]) => `<option value="${v}" ${(st.prey?.ally || 'none') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      ${c(k).m === 2 ? `<div class="two"><label>Dalle<input type="time" data-ch="pilottime" data-k="${k}" data-e="a" value="${c(k).a || '23:00'}"></label><label>Alle<input type="time" data-ch="pilottime" data-k="${k}" data-e="z" value="${c(k).z || '07:30'}"></label></div>` : ''}${k === 'save' && c(k).m ? `<label>Ricerca di attacchi<select data-ch="fast"><option value="">Ogni 5 minuti, ogni 2 dopo una spiata</option><option value="1" ${st.fast ? 'selected' : ''}>Sempre ogni 2 minuti: più sicura, più batteria e più accessi</option></select></label>` : ''}${k === 'pvp' && canRaid() ? `<label>Chi attaccare<select data-ch="prey" data-k="ally">${[['none', 'Solo chi non ha un\'alleanza'], ['small', 'Anche alleanze fino a 5 membri'], ['any', 'Tutti, tranne i miei alleati']].map(([v, t]) => `<option value="${v}" ${(st.prey?.ally || 'none') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Quanto deboli<select data-ch="prey" data-k="str">${[[.25, 'Molto: fino a un quarto della mia forza militare'], [.5, 'Fino a metà della mia'], [1, 'Fino alla mia']].map(([v, t]) => `<option value="${v}" ${(st.prey?.str || .5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}</div>`).join('')}</section>
-    <details class="card"><summary>Come attacca e come si protegge</summary><ul><li><b>Prima di partire:</b> spia e simula la battaglia. Un giocatore attivo lo spia due volte, ad almeno 17 minuti: se risulta collegato, ha speso le risorse o ha aggiunto difese, lascia perdere.</li><li><b>In volo:</b> rispia circa 4 minuti prima dell'impatto. Lo fa sempre con gli attivi, con gli inattivi se il volo supera 20 minuti.</li><li><b>Se qualcosa è cambiato:</b> richiama la flotta. Il carburante è perso, le navi no.</li><li><b>A casa:</b> se un attacco arriverebbe subito dopo il rientro della flotta, la richiama prima. Se la flotta fa in tempo a rientrare, la fa ripartire.</li><li><b>Posti flotta:</b> ne tiene liberi per i ricontrolli e per il salvataggio.</li></ul><p class="mut">Restano scoperti gli ultimi 3 minuti circa: navi che arrivano sul bersaglio dopo il ricontrollo non si possono vedere.</p></details>
+    <details class="card"><summary>Come attacca e come si protegge</summary><ul><li><b>Prima di partire:</b> spia e simula la battaglia. Un giocatore attivo lo spia due volte, ad almeno 17 minuti: se risulta collegato, ha speso le risorse o ha aggiunto difese, lascia perdere.</li><li><b>In volo:</b> rispia ${LEAD() < 3 ? '2 minuti e mezzo' : 'circa 4 minuti'} prima dell'impatto. Lo fa sempre con gli attivi, con gli inattivi se il volo supera 20 minuti.</li><li><b>Se qualcosa è cambiato:</b> richiama la flotta. Il carburante è perso, le navi no.</li><li><b>A casa:</b> se un attacco arriverebbe subito dopo il rientro della flotta, la richiama prima. Se la flotta fa in tempo a rientrare, la fa ripartire.</li><li><b>Se ti spiano:</b> per 20 minuti guarda ogni 2 minuti se parte un attacco.</li><li><b>Posti flotta:</b> ne tiene liberi per i ricontrolli e per il salvataggio.</li></ul><p class="mut">Restano scoperti gli ultimi ${LEAD() < 3 ? '2' : '3'} minuti circa: navi che arrivano sul bersaglio dopo il ricontrollo non si possono vedere.</p></details>
     ${st.ops?.length ? `<h2>Attacchi in volo</h2><section class="card">${st.ops.map(o => { const t = checks(o) && !o.spied && probeTime(o); return `<div class="row"><div><b>${esc(o.to)}</b><div class="mut">${o.back ? `Da richiamare: ${esc(o.back)}` : o.ok ? 'Ricontrollato' : o.spied > 0 ? 'Aspetto il rapporto di controllo' : t && t.last > Date.now() ? `Ricontrollo alle ${clock(t.from)}` : 'Senza ricontrollo'}</div></div><div>${clock(o.hit)}</div></div>`; }).join('')}</section>` : ''}
+    ${canRaid() ? `<section class="card"><b>Funziona sul tuo telefono?</b><p class="mut">Apre le pagine del gioco una per una e dice cosa riesce a leggere. Non costruisce e non invia nulla.</p><button data-do="check" ${st.check?.on && Date.now() - st.check.from < 300000 ? 'disabled' : ''}>${st.check?.on && Date.now() - st.check.from < 300000 ? `Controllo in corso, ${Math.min(st.check.i, TESTS.length)} di ${TESTS.length}` : 'Fai il controllo generale'}</button>${st.check?.at ? `<ul>${st.check.r.map(([n, v]) => `<li>${v ? '<span class="ok">Sì</span>' : '<b style="color:#ff9b9b">No</b>'} ${n}</li>`).join('')}</ul><p class="mut">${when(st.check.at)}. ${st.check.r.every(x => x[1]) ? 'Tutto a posto.' : 'Mandami uno screenshot di questo elenco.'}</p>` : ''}</section>` : ''}
     <section class="card"><label>Ritmo: tempo minimo tra un giro e l'altro (dopo una spiata, con gli attacchi accesi, torna prima)<select data-ch="pace">${[[5, '5 minuti: rende di più'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora: meno accessi al gioco']].map(([v, t]) => `<option value="${v}" ${(st.pace || 5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p>Obiettivo che segue: <b>${g}</b>.</p><button data-do="tab" data-t="setup">Cambia obiettivo e orari di sonno</button>
     <p>${st.pilot?.save?.m ? st.guard ? `Controllo attacchi ogni ${st.guard} minuti: se ne arriva uno, la flotta parte da sola.` : '<b style="color:#ff9b9b">La guardia attacchi è spenta:</b> accendila nel Piano, altrimenti gli attacchi si scoprono solo ai giri dell\'autopilota.' : 'Con la protezione accesa parte anche la guardia attacchi.'}</p>
     <p class="mut">Restano a te la classe, la scelta delle ricerche delle forme di vita e l'alleanza. Il coach ti dice quando servono. Non usa mai Materia Oscura. OGame vieta l'automazione: puoi essere bannato.</p></section>
@@ -923,15 +950,16 @@ const DO = {
   tab(d) { tab = d.t; draw(); scrollTo(0, 0); },
   update() { native.update(); },
   timer(d) { const m = d.m === '0' ? 0 : Math.min(int($('#tmin').value), 2880); st.timer = m ? Date.now() + m * 60000 : 0; commit(); },
-  pilotnow() { native.pilotNow(); hint = { t: 'Autopilota al lavoro', s: 'Il giro dura da pochi secondi a qualche minuto', until: Date.now() + 15000 }; bar(); },
+  pilotnow() { st.full = 0; save(); native.pilotNow(); hint = { t: 'Autopilota al lavoro', s: 'Il giro dura da pochi secondi a qualche minuto', until: Date.now() + 15000 }; bar(); },
   pilotall() {
     ask('Tutto in automatico?', '<p>Il coach gioca al posto tuo per l\'obiettivo del Piano: costruisce, vola, spia e attacca, anche giocatori attivi. Chi viene attaccato può rispondere. Le fasce orarie che hai già scelto restano.</p>', 'Accendi tutto', () => {
-      st.pilot = Object.fromEntries(Object.keys(JOBS).map(k => [k, { a: '23:00', z: '07:30', ...st.pilot?.[k], m: st.pilot?.[k]?.m || 1 }])); st.pilotPause = false;
+      st.pilot = Object.fromEntries(Object.keys(JOBS).map(k => [k, { a: '23:00', z: '07:30', ...st.pilot?.[k], m: st.pilot?.[k]?.m || 1 }])); st.pilotPause = false; st.full = 0;
       if (!st.guard) { st.guard = 5; native.guard(5); }
       native.pilot(1); best = null; commit();
     });
   },
   battery() { native.askBattery(); },
+  check() { st.check = { on: true, from: Date.now(), i: 0, r: [] }; tour = null; commit(); native.pilotNow(); },
   pilotpause() { st.pilotPause = !st.pilotPause; native.pilot(autoOn() ? 1 : -1); commit(); },
   ringtest() { st.test = Date.now() + 5000; save(); },
   see() { native.askSee(); },
@@ -965,10 +993,12 @@ const CH = {
   planet(e) { pi = +e.value; draw(); },
   lvl(e) { const k = e.dataset.id, v = Math.min(int(e.value), I[k].q === 's' ? 1e9 : 60); accrue(pi); (I[k].q === 'r' ? st.tech : st.planets[pi].l)[k] = v; e.value = v; save(); },
   pilot(e) {
+    st.full = 0; // una scelta nuova vale dal prossimo giro
     const k = e.dataset.k; st.pilot = { ...st.pilot, [k]: { a: '23:00', z: '07:30', ...st.pilot?.[k], m: +e.value } }; if (+e.value) st.pilotPause = false;
     if (k === 'save' && +e.value && !st.guard) { st.guard = 5; native.guard(5); } // senza guardia un attacco si scoprirebbe tardi
     native.pilot(autoOn() ? 1 : -1); best = null; commit();
   },
+  fast(e) { st.fast = !!e.value; if (autoOn()) native.pilot(1); save(); },
   prey(e) { st.prey = { ...st.prey, [e.dataset.k]: e.dataset.k === 'str' ? +e.value : e.value }; best = null; save(); },
   pace(e) { st.pace = +e.value; save(); },
   pilottime(e) { if (/^\d\d:\d\d$/.test(e.value)) { st.pilot[e.dataset.k][e.dataset.e] = e.value; save(); } },
@@ -981,7 +1011,7 @@ const CH = {
 addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) DO[b.dataset.do](b.dataset); });
 addEventListener('change', e => { const f = CH[e.target.dataset.ch]; if (f) f(e.target); });
 const refresh = () => { if (st && !$('#dlg').open && !document.hidden) { if (tick()) save(); if (tab === 'plan' && !document.activeElement?.matches('input,select')) draw(); } };
-setInterval(refresh, 30000); setInterval(() => { const e = $('#pstate'); if (e && !document.hidden) e.innerHTML = pilotNow(); }, 3000); document.addEventListener('visibilitychange', refresh);
+setInterval(refresh, 30000); setInterval(() => { const e = $('#pstate'); if (e && !document.hidden) { e.innerHTML = pilotNow(); if (st.check?.on && document.activeElement?.tagName !== 'SELECT') draw(); } }, 3000); document.addEventListener('visibilitychange', refresh);
 
 if (!st) { st = { speed: 1, rspeed: 1, cls: 'none', goal: 'guided', sleep: '23:00', daily: '18:07', tech: {}, planets: [newPlanet('Pianeta madre', 40)], jobs: [] }; tab = 'setup'; }
 st.daily ??= '18:07';
