@@ -91,6 +91,14 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.equal(E.currentGoal(w({ threat: true, p: { ...w().p, l: { ...w().p.l, rocket: 1e5, lightLaser: 1e5, heavyLaser: 1e5, smallDome: 1, lab: 6 } }, tech: { energy: 6, laser: 6, shield: 6 } })).n !== 'Difesa urgente', true);
   const t = Date.now(), busy = E.plan(w({ free: { b: 0, r: 50, s: 50 } }), 25); assert(Date.now() - t < 1000); assert(busy[0].start < 1 && E.I[busy[0].id].q === 'b', 'la coda libera lavora mentre la ricerca è occupata');
   E.plan(w({ free: { b: 90, r: 90, s: 90 } }), 5); }
+{ // difesa che cresce con la produzione: solo ciò che è sbloccato, mai prima della prima colonia, mai un ciclo senza fine
+  const g = (l, o = {}) => S({ speed: 5, rspeed: 5, nPlanets: 2, tech: { energy: 6, laser: 6, spy: 6, computer: 4, astro: 3, hyper: 3, combustion: 6, impulse: 3, shield: 2, armour: 2, weapon: 3 }, ...o, p: { main: true, temp: 40, l: { metal: 24, crystal: 21, deut: 18, solar: 26, robot: 6, shipyard: 6, lab: 6, mStore: 12, cStore: 12, dStore: 12, smallCargo: 5, probe: 3, rocket: 15, lightLaser: 10, ...l }, res: [0, 0, 0], ...o.p } });
+  const a = E.currentGoal(g({})), val = t => Object.entries(t).reduce((x, [id, n]) => x + E.cost(id, n).reduce((y, c, i) => y + c * [1, 1.5, 3][i], 0), 0), pr = E.production(g({})), hour = pr[0] + pr[1] * 1.5 + pr[2] * 3;
+  assert.equal(a.n, 'Difesa in proporzione'); assert(a.t.gauss > 0 && !a.t.plasmaCannon && a.t.rocket > 15 && a.k >= 0); assert(val(a.t) < 6 * hour, 'spesa ' + val(a.t) / hour);
+  assert(E.currentGoal(g({ metal: 28, crystal: 25, deut: 22, solar: 30 })).t.rocket > a.t.rocket); assert.notEqual(E.currentGoal(g(a.t)).n, a.n); // cresce con le miniere, e una volta fatta si passa oltre
+  assert.equal(E.currentGoal(g({}, { nPlanets: 1 })).n, 'Prima colonia'); assert.notEqual(E.currentGoal(g({}, { goal: 'eco' })).n, a.n);
+  assert.equal(E.currentGoal(g({ metal: 28, crystal: 25, deut: 22, solar: 30, robot: 10, rocket: 60, lightLaser: 40, smallDome: 1 }, { p: { main: false } })).n, a.n); // anche le colonie
+  const p = E.plan(g({}), 40); assert(p.some(x => x.id === 'gauss') && p.filter(x => E.I[x.id]?.d).length < 10 && p.some(x => x.id === 'colonize')); assert(E.currentGoal(g({}, { threat: true })).k >= 0); }
 { // lune, forme di vita, alleanze
   assert.equal(E.moonNext({ l: {} }, {}, 1).id, 'lunarBase'); assert.equal(E.moonNext({ l: { lunarBase: 1 } }, {}, 1).id, 'phalanx');
   const l = {}; let steps = []; for (let k = 0; k < 40; k++) { const m = E.moonNext({ l }, { hyper: 7 }, 2); if (!m) break; assert(m.used < m.max, 'campi esauriti'); l[m.id] = m.n; steps.push(m.id); }

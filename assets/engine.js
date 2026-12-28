@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 29; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 30; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -185,17 +185,28 @@ function bestMine(s) {
   return (ok.length ? ok : out).sort((a, b) => a.payback - b.payback)[0];
 }
 
+// Difesa che cresce con la produzione: vale quanto il bottino di circa 10 ore, metà di ciò che c'è a terra, quindi la spesa totale resta intorno a 5 ore di produzione.
+// Solo ciò che è già sbloccato. Le quantità salgono a scatti di un quarto, altrimenti ogni livello di miniera chiederebbe qualche pezzo in più.
+function shield(s) {
+  if ((s.p.l.rocket || 0) < 15) return null; // prima le difese di base delle tappe
+  const step = n => { let k = 5; while (k * 1.25 <= n) k = Math.ceil(k * 1.25); return k; };
+  const t = Object.fromEntries(defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list.map(x => [x.id, I[x.id].max || (x.n < 5 ? x.n : step(x.n))]));
+  return missing(s, t).length ? { n: 'Difesa in proporzione', why: 'Produci di più, quindi c\'è più da rubare: le difese salgono insieme, con una spesa di poche ore di produzione.', h: AFFORD * s.speed, t } : null; // la notte dura uguale a ogni velocità
+}
+
 function currentGoal(s) {
   if (s.threat && s.goal === 'guided') { // qualcuno ti ha preso di mira: difese in proporzione a ciò che può rubare
     const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), k = Math.min(1, 2 * msu(production(s)) / Math.max(1, d.loot)); // al massimo due ore di produzione, poi si cresce
     const t = Object.fromEntries(d.list.filter(x => ['rocket', 'lightLaser', 'heavyLaser', 'smallDome'].includes(x.id)).map(x => [x.id, x.id === 'smallDome' ? 1 : Math.ceil(x.n * k / 10) * 10]));
     if (!total(t)) t.rocket = 10;
-    if (missing(s, t).length) return { n: 'Difesa urgente', why: 'Ti hanno spiato o attaccato da poco: prima si rende il pianeta poco conveniente, poi si torna a crescere.', urgent: true, t };
+    const at = PHASES.findIndex(f => missing(s, f.t).length);
+    if (missing(s, t).length) return { n: 'Difesa urgente', why: 'Ti hanno spiato o attaccato da poco: prima si rende il pianeta poco conveniente, poi si torna a crescere.', urgent: true, t, ...(s.p.main && at >= 0 ? { k: at } : {}) };
   }
-  if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); if (f) return { ...f }; }
+  if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); const d = !f && shield(s); if (f || d) return { ...(f || d) }; }
   if (!s.p.main || s.goal === 'eco') return { n: s.p.main ? 'Crescita economica' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} };
   if (s.goal !== 'guided') return { n: s.goal.id === 'planets' ? `${s.goal.n} pianeti` : `${I[s.goal.id].n} ${s.goal.n}`, why: 'Obiettivo scelto da te.', t: { [s.goal.id]: s.goal.n } };
-  const k = PHASES.findIndex(f => missing(s, f.t).length);
+  const k = PHASES.findIndex(f => missing(s, f.t).length), guard = (k < 0 || k > 3) && shield(s); // dopo la prima colonia: prima ogni ora di produzione serve a crescere
+  if (guard) return { ...guard, ...(k < 0 ? {} : { k }) };
   return k < 0 ? { n: 'Percorso completato', why: 'Continua a far crescere miniere e flotta.', t: {} } : { ...PHASES[k], k };
 }
 
