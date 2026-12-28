@@ -67,11 +67,9 @@ function rings(a) {
   });
 }
 const listens = () => native?.listens ? native.listens() : !!native?.lite && !lite; // il pacchetto sa leggere le notifiche dell'app ufficiale?
+// L'app ufficiale Android non ha il permesso di mandare notifiche (scheda Play Store, dicembre 2026): da lì un attacco non si può sapere.
 function attackAlarm() {
-  const name = '<b>Attacco con l\'app chiusa</b>';
-  if (!listens()) return `<p>${name}: serve il pacchetto <b>3.7 con allarme attacchi</b>.</p>`;
-  if (native.canListen()) return `<p>${name}: <span class="ok">attivo.</span> Suona quando l'app ufficiale OGame ti avvisa di un attacco, anche di notte. Deve restare installata, con l'account collegato e gli avvisi di attacco accesi.</p>`;
-  return `<p>${name}: <b style="color:#ff9b9b">da attivare.</b></p><ol><li>Installa l'app ufficiale OGame, entra nel tuo account e accendi gli avvisi di attacco.</li><li>Premi Attiva e consenti Coach OGame.</li><li>Se Android dice "impostazione con limitazioni": Impostazioni, App, Coach OGame, tre puntini, Consenti impostazioni con limitazioni. Poi riprova.</li></ol><button class="p" data-do="listen">Attiva</button>`;
+  return `<p><b>Attacchi:</b> se l'attacco è già partito quando apri il gioco qui dentro, la sveglia suona 10 minuti prima dell'impatto, anche ad app chiusa. Se parte dopo che hai chiuso, nessuno può avvisarti: prima di staccare fai partire la flotta e spendi le risorse.</p>`;
 }
 function ringCard() {
   if (!native) return '';
