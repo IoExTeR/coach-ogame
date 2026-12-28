@@ -1279,7 +1279,7 @@ const V = {
     ${actCard()}
     <h2>${st.planets.length > 1 ? 'I tuoi pianeti' : 'Risorse'}</h2>${planetPick()}
     <section class="card"><div class="three res">${['Metallo', 'Cristallo', 'Deuterio'].map((x, i) => { const cap = capacity(p.l[STORES[i]]), w = Math.min(100, p.res[i] / cap * 100); return `<div style="--w:${w.toFixed(0)}%;--c:${w > 95 ? 'var(--bad)' : ['#9fb4c9', '#6fc3ff', '#5fe0c0'][i]}"><span class="mut">${x}</span><b>${brief(p.res[i])}</b><i></i><span class="mut">+${brief(pr[i])}/h</span></div>`; }).join('')}</div>
-    <p class="mut">Energia ${num(e.made - e.used)}. La barra mostra quanto è pieno il deposito.${st.auto ? ` Lette ${when(p.at)}.` : ''}</p>${st.auto ? '' : '<button data-do="res">Correggi risorse</button>'}</section>
+    <div class="btns"><button data-do="world" data-i="${pi}">Guarda ${esc(p.name)} in 3D</button></div><p class="mut">Energia ${num(e.made - e.used)}. La barra mostra quanto è pieno il deposito.${st.auto ? ` Lette ${when(p.at)}.` : ''}</p>${st.auto ? '' : '<button data-do="res">Correggi risorse</button>'}</section>
     ${jobs.length ? `<h2>In corso</h2><section class="card">${jobs.map(j => `<div class="row"><div>${label(j)}<div class="mut">Finisce ${when(j.end)}, tra ${dur((j.end - Date.now()) / H)}</div></div>${st.auto ? '' : `<button data-do="cancel" data-k="${j.k}">Annulla</button>`}</div>`).join('')}</section>` : ''}
     ${st.auto ? modeCard() : ''}
     ${acts().length ? '' : `<section class="card next"><span class="mut">Prossima costruzione su ${esc(p.name)}</span><b class="t">${label(n)}</b><p>${n.id === 'colonize' ? colonyTip(n.n, st.planets[home()].coord) : `${esc(n.why)}. Pagina ${PAGE(n.id)}.`}</p>
@@ -1315,7 +1315,7 @@ const V = {
       <p>${prot ? `<b>Protezione principianti:</b> chi ha più di ${prot} volte i tuoi punti non può attaccarti. Finisce del tutto a ${num(st.server.newbieProtectionLimit)} punti. Gli altri possono già attaccarti.` : st.server?.newbieProtectionLimit ? 'La protezione principianti è finita: flotta e risorse vanno salvate sempre.' : ''}</p><p class="mut">Classifica letta ${when(sc.at)}, si aggiorna ogni 12 ore.</p>` : '<p>Apri il gioco e cambia pagina una volta: leggo la classifica e la mappa dell\'universo.</p>'}
       <button data-do="forecast">Dove arrivo con questo piano?</button><div id="fore" aria-live="polite">${foreHtml}</div></section>
     <h2>Pianeti</h2>${st.planets.map((p, i) => { const v = planetView(p, i === h, i === bunkerAt()), s = planFor(i, 1)[0], lag = i !== h && st.planets.length > 1 && mine(i) < best * .35, c = v.v === 'drop' ? '#ff9b9b' : v.v === 'keep' ? 'var(--ok)' : 'var(--ac)';
-      return `<section class="card"><b class="t">${esc(p.name)} <span class="mut">${esc(p.coord || '')}</span></b><p>${v.role}${p.fields ? `. Campi ${p.fields.used}/${p.fields.max}` : ''}.</p>${v.t ? `<p style="color:${c}">${v.t}</p>` : ''}${v.v === 'drop' ? '<p>Nel gioco: Panoramica, tocca il nome del pianeta, Abbandona. Prima porta via risorse e navi. Il posto si libera dopo un giorno o due.</p>' : st.auto && !p.seen?.metal ? '<p>Aprilo una volta nel gioco: non ho ancora letto i suoi edifici.</p>' : `${lag ? '<p style="color:var(--ac)">È rimasto indietro: portaci risorse con i cargo e tieni la coda sempre piena.</p>' : ''}<p>Prossima mossa: <b>${label(s)}</b>${s.start < 1 / 60 ? ', adesso' : `, ${when(Date.now() + s.start * H)}`}.</p>`}<button data-do="see1" data-i="${i}">Piano di questo pianeta</button></section>`; }).join('')}
+      return `<section class="card"><b class="t">${esc(p.name)} <span class="mut">${esc(p.coord || '')}</span></b><p>${v.role}${p.fields ? `. Campi ${p.fields.used}/${p.fields.max}` : ''}.</p>${v.t ? `<p style="color:${c}">${v.t}</p>` : ''}${v.v === 'drop' ? '<p>Nel gioco: Panoramica, tocca il nome del pianeta, Abbandona. Prima porta via risorse e navi. Il posto si libera dopo un giorno o due.</p>' : st.auto && !p.seen?.metal ? '<p>Aprilo una volta nel gioco: non ho ancora letto i suoi edifici.</p>' : `${lag ? '<p style="color:var(--ac)">È rimasto indietro: portaci risorse con i cargo e tieni la coda sempre piena.</p>' : ''}<p>Prossima mossa: <b>${label(s)}</b>${s.start < 1 / 60 ? ', adesso' : `, ${when(Date.now() + s.start * H)}`}.</p>`}<div class="btns"><button data-do="see1" data-i="${i}">Piano di questo pianeta</button><button data-do="world" data-i="${i}">Guardalo in 3D</button></div></section>`; }).join('')}
     <h2>Prossimo pianeta</h2><section class="card">${n > 12 ? '<p>Hai già molti pianeti: cresci su quelli che hai.</p>' : `<p>Il ${n}° pianeta richiede <b>Astrofisica ${need}</b>${astro >= need ? ' (ce l\'hai)' : ` (ora ${astro})`} e una Colonizzatrice. ${astro >= need ? '' : 'Il Piano ci arriva da solo, al momento giusto.'}</p>
       ${spots.length ? `<p>Vai a <b>${spots[0].at}</b>.</p><p class="mut">${spotWhy(spots[0])}</p>${astro >= need ? colonyBtn(h, spots[0].at) || '<p>Ti manca la Colonizzatrice: è nel Piano.</p>' : ''}<p class="mut">Il posto si ricalcola se qualcuno lo occupa.</p>` : `<p>${colonyTip(n, st.planets[h].coord)}</p>`}
 `}</section>
@@ -1366,6 +1366,36 @@ const V = {
   },
 };
 const NAV = [['plan', 'Piano', 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01', ['free']], ['auto', 'Auto', 'M13 2 4 14h7l-1 8 9-12h-7z'], ['war', 'Attacco', 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M12 2v5M12 17v5M2 12h5M17 12h5'], ['fleet', 'Difesa', 'M12 3 4 6v6c0 5 3.500 8 8 9 4.500-1 8-4 8-9V6z'], ['empire', 'Impero', 'M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12M3 16c4 2 14-2 18-8'], ['setup', 'Altro', 'M5 12h.01M12 12h.01M19 12h.01', ['guide', 'levels']]];
+// ---- Pianeta in 3D (world.js): qui solo i dati, letti dal gioco ----
+const FLIGHT = { 1: 'Attacco', 2: 'Attacco di gruppo', 3: 'Trasporto', 4: 'Schieramento', 5: 'Difesa', 6: 'Spionaggio', 7: 'Colonizzazione', 8: 'Recupero detriti', 9: 'Distruzione luna', 10: 'Missili', 15: 'Spedizione' };
+function worldData(i) {
+  accrue(i); const p = st.planets[i], c = coord(p.coord) || [1, 1, 8], now = Date.now(), lf = (p.lf || []).filter(x => x.t % 1000 < 200), E = (st.events || []).filter(x => x.at > now && (x.from === p.coord || x.to === p.coord));
+  const flights = E.filter(x => !x.back || !E.some(y => !y.back && y.m === x.m && y.from === x.from && y.to === x.to && y.at < x.at)).map(x => { // del viaggio di andata e ritorno si vede una flotta sola
+    const inb = (x.back ? x.from : x.to) === p.coord, other = x.from === p.coord ? x.to : x.from, ships = Object.keys(x.ships || {}).map(n => NAMES[n.toLowerCase()]).filter(k => I[k]).sort((a, b) => I[b].c[0] - I[a].c[0]);
+    return { id: x.id, m: x.m, foe: x.foe, inb, at: x.at, ships, other: coord(other), fresh: true, label: () => `${x.foe ? HOSTILE[x.m] || 'Ostile' : FLIGHT[x.m] || 'Volo'} ${inb ? 'da' : 'per'} ${other}<br><b>${inb ? 'arriva' : x.back ? 'torna' : 'lì'} tra ${dur((x.at - Date.now()) / H)}</b>` }; });
+  const near = new Map(); for (const [g, s, q, k] of st.scan?.ps || []) if (g === c[0] && s === c[1]) { const w = st.scan.pl[k]; near.set(q, { p: q, t: `${q}. ${esc(w[1])}`, who: w }); }
+  st.planets.forEach((x, k) => { const q = coord(x.coord); if (q && q[0] === c[0] && q[1] === c[1]) near.set(q[2], { p: q[2], t: esc(x.name), own: k, temp: x.temp }); });
+  return { i, pid: p.pid || i, name: esc(p.name), coord: p.coord || '1:1:8', sys: `${c[0]}:${c[1]}`, pos: c[2], temp: p.temp, seed: World.hashOf(`${p.coord}`), l: { ...p.l }, used: p.fields?.used, fill: STORES.map((k, n) => p.res[n] / capacity(p.l[k])), jobs: st.jobs.filter(j => j.pi === i && j.q !== 'r' && j.end > now).map(j => ({ id: j.id, n: j.n, end: j.end })), life: lf.reduce((a, x) => a + x.v, 0), race: lf[0] ? Math.floor(lf[0].t / 1000) % 10 - 1 : 0, moon: p.moon ? esc(p.moon.name || 'Luna') : null, flights, near: [...near.values()] };
+}
+const worldSig = d => JSON.stringify([d.l, d.used, d.jobs, d.life, d.moon, d.fill.map(x => Math.round(x * 10)), d.flights.map(x => x.id)]);
+const WORLD = {
+  list: () => st.planets.map((p, i) => [i, esc(p.name)]), get: i => { pi = i; const d = worldData(i); worldLast = worldSig(d); return d; },
+  name: (i, k, n) => k === 'hq' ? 'Centro' : k === 'life' ? 'Forme di vita' : k === 'moon' ? 'Luna' : I[k]?.q === 's' ? `${I[k].max ? I[k].n : `${num(st.planets[i].l[k] || n || 0)} × ${I[k].n}`}` : `${I[k]?.n || k} <b>${n || 0}</b>`,
+  sum: i => { const p = st.planets[i], l = p.l, n = f => Object.keys(I).filter(k => f(I[k])).reduce((a, k) => a + (l[k] || 0), 0); return `${num(n(x => x.q === 'b'))} livelli di edifici, ${num(n(x => x.q === 's' && !x.d))} navi, ${num(n(x => x.d))} difese.`; },
+  about(i, x) {
+    if (x.flight) { const f = x.flight; return `<b>${f.label().replace('<br><b>', ', ').replace('</b>', '')}</b>${f.ships.length ? f.ships.map(k => I[k].n).join(', ') : f.foe ? 'Non so con quali navi.' : ''}`; }
+    if (x.who) return `<b>${x.who.t}</b>${x.who.who ? `Posizione ${x.who.p}, ${num(x.who.who[4])} punti${/i/i.test(x.who.who[2] || '') ? ', inattivo' : ''}.` : ''}`;
+    const p = st.planets[i], k = x.k, j = st.jobs.find(j => j.pi === i && j.id === k && j.end > Date.now()), s = STORES.indexOf(k), m = MINES.indexOf(k), pr = production(sim(i));
+    if (k === 'hq') return `<b>${esc(p.name)} ${esc(p.coord || '')}</b>${p.fields ? `${p.fields.used} campi su ${p.fields.max}. ` : ''}${WORLD.sum(i)}`;
+    if (k === 'moon') return `<b>${esc(p.moon?.name || 'Luna')}</b>${Object.entries(p.moon?.l || {}).filter(([q, v]) => MOON[q] && v).map(([q, v]) => `${MOON[q].n} ${v}`).join(', ') || 'Ancora senza edifici.'}`;
+    if (k === 'life') return '<b>Forme di vita</b>Il quartiere cresce con i loro edifici.';
+    if (!I[k]) return '';
+    return `<b>${WORLD.name(i, k, p.l[k]).replace(/<[^>]+>/g, '')}</b>${m >= 0 ? `Produce ${num(pr[m])} ogni ora. ` : ''}${s >= 0 ? `Pieno al ${Math.round(clampPct(p.res[s] / capacity(p.l[k])))}%. ` : ''}${j ? `In costruzione${I[k].q === 'b' ? ` il livello ${j.n}` : `: ${num(j.n)}`}, finisce ${when(j.end)}.` : ''}`;
+  },
+};
+const clampPct = x => Math.min(100, Math.max(0, x * 100));
+let worldLast = '';
+function worldTick() { const w = World.now; if (!w || w.dead) return; const d = worldData(Math.min(w.D.i, st.planets.length - 1)), s = worldSig(d); if (s !== worldLast) { worldLast = s; w.set(d); } } // il gioco è cambiato: cambia anche la colonia
 let drawn = '';
 function draw() {
   const key = d => d.querySelector('summary').textContent.replace(/[\d:]+/g, ''), was = drawn === tab ? new Map([...document.querySelectorAll('#app details')].map(d => [key(d), d.open])) : new Map(); // quello che hai aperto resta aperto
@@ -1389,6 +1419,7 @@ function planetForm(i) {
   });
 }
 const DO = {
+  world(d) { World.open(WORLD.get(+d.i), WORLD); },
   pick(d) { pi = +d.i; const x = $('.chips').scrollLeft; draw(); $('.chips').scrollLeft = x; },
   see1(d) { pi = +d.i; tab = 'plan'; draw(); scrollTo(0, 0); },
   forecast() { foreHtml = foreText(); $('#fore').innerHTML = foreHtml; },
@@ -1484,7 +1515,7 @@ const CH = {
 addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) DO[b.dataset.do](b.dataset); });
 addEventListener('change', e => { const f = CH[e.target.dataset.ch]; if (f) f(e.target); });
 const refresh = () => { if (st && !$('#dlg').open && !document.hidden) { if (tick()) save(); if (tab === 'plan' && !document.activeElement?.matches('input,select')) draw(); } };
-setInterval(refresh, 30000); setInterval(() => { openRound(); showPilot(); if ($('#pstate') && !document.hidden && st.check?.on && document.activeElement?.tagName !== 'SELECT') draw(); }, 3000); document.addEventListener('visibilitychange', refresh);
+setInterval(refresh, 30000); setInterval(() => { openRound(); showPilot(); worldTick(); if ($('#pstate') && !document.hidden && st.check?.on && document.activeElement?.tagName !== 'SELECT') draw(); }, 3000); document.addEventListener('visibilitychange', refresh);
 
 if (!st) { st = { speed: 1, rspeed: 1, cls: 'none', goal: 'guided', sleep: '23:00', daily: '18:07', tech: {}, planets: [newPlanet('Pianeta madre', 40)], jobs: [] }; tab = 'setup'; }
 if (st.pilot && !st.pilot.fix && st.pilot.save?.m) st.pilot.fix = { a: '23:00', z: '07:30', m: 1 }; // chi aveva già l'autopilota: riparazioni e rifornimenti partono accesi
