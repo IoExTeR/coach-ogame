@@ -11,6 +11,7 @@ import android.widget.*;
 
 /** Sopra il gioco, sotto la striscia del coach. Il coach completo si apre toccando la striscia. */
 public class MainActivity extends Activity {
+    static boolean visible;
     private static final String GAME_HOST = "s\\d+-[a-z]+\\.ogame\\.gameforge\\.com";
     private WebView game, coach; // game = finestra in primo piano, le altre restano in windows
     private final java.util.ArrayList<WebView> windows = new java.util.ArrayList<>();
@@ -125,8 +126,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); openFrom(i); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); game.saveState(b); }
-    @Override protected void onResume() { super.onResume(); resumed = true; for (WebView w : windows) w.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), false, core::load); }
-    @Override protected void onPause() { resumed = false; main.removeCallbacks(poll); for (WebView w : windows) w.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; visible = true; Ring.stop(this); for (WebView w : windows) w.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), false, core::load); }
+    @Override protected void onPause() { resumed = false; visible = false; main.removeCallbacks(poll); for (WebView w : windows) w.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
     @Override protected void onDestroy() { core.onBar.remove(bar); if (coach.getParent() == top) top.removeView(coach); core.detach(this); top.removeAllViews(); for (WebView w : windows) w.destroy(); super.onDestroy(); }
     @Override public void onBackPressed() {
         if (coach.getVisibility() == View.VISIBLE) panel(false); else if (game.canGoBack()) game.goBack(); else if (windows.size() > 1) close(game); else super.onBackPressed();

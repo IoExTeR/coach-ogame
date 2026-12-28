@@ -28,7 +28,10 @@ public class Alarms extends BroadcastReceiver {
     static void set(Context c, int id, JSONObject a) throws JSONException {
         AlarmManager m = c.getSystemService(AlarmManager.class);
         long at = a.getLong("at");
-        if (Build.VERSION.SDK_INT < 31 || m.canScheduleExactAlarms()) m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(c, id));
+        boolean exact = Build.VERSION.SDK_INT < 31 || m.canScheduleExactAlarms();
+        // la sveglia usa il canale di Android per le sveglie: non viene rimandata dal risparmio energetico
+        if (a.optInt("ring") > 0 && exact) m.setAlarmClock(new AlarmManager.AlarmClockInfo(at, PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).putExtra("coach", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)), pending(c, id));
+        else if (exact) m.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(c, id));
         else m.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(c, id));
     }
 
@@ -44,6 +47,9 @@ public class Alarms extends BroadcastReceiver {
                     // dopo un riavvio gli avvisi scaduti suonano subito
                     if (a.getLong("at") <= System.currentTimeMillis() + 1000) {
                         show(c, i, a);
+                        // 1: suona se non stai già usando l'app. 2: suona sempre. Mai per avvisi vecchi, per esempio dopo un riavvio
+                        int r = a.optInt("ring"); boolean fresh = System.currentTimeMillis() - a.getLong("at") < 600000;
+                        if (fresh && (r > 1 || (r == 1 && !MainActivity.visible))) Ring.start(c, a.getString("title"), a.getString("text"));
                         if (!a.optBoolean("daily")) { a.put("done", true); continue; }
                         long at = a.getLong("at");
                         while (at <= System.currentTimeMillis() + 1000) at += DAY;

@@ -39,12 +39,35 @@ function save() {
   const now = Date.now(), a = st.jobs.map(j => { const n = planFor(j.pi, 1)[0]; return { at: j.end, title: `${label(j)}: finito`, text: `${st.planets[j.pi].name}. Prossima mossa: ${label(n)}.` }; });
   st.planets.forEach((p, i) => { if (st.auto && !p.seen?.metal) return; const n = planFor(i, 1)[0], at = now + n.start * H; if (n.start > 1 / 60 && Number.isFinite(at) && !st.jobs.some(j => j.pi === i && Math.abs(j.end - at) < 60000)) a.push({ at: now + n.start * H, title: `Puoi avviare: ${label(n)}`, text: `${p.name}. ${n.why}.` }); });
   for (const t of (st.events || []).filter(x => x.at > now)) {
-    if (t.foe && HOSTILE[t.m] && t.m !== 6 && t.at - 600000 > now) a.push({ at: t.at - 600000, title: 'Attacco tra 10 minuti', text: `Su ${t.to}. Apri il coach: ti dico cosa salvare.` });
+    if (t.foe && HOSTILE[t.m] && t.m !== 6 && t.at - 600000 > now) a.push({ at: t.at - 600000, ring: 2, title: 'Attacco tra 10 minuti', text: `Su ${t.to}. Apri il coach: ti dico cosa salvare.` });
     if (!t.foe && (t.back || t.m === 4)) a.push({ at: t.at, title: 'Flotta arrivata', text: `${t.back ? t.from : t.to}. Non lasciarla ferma: usala o falla ripartire.` });
   }
-  if (st.sleep) { const d = new Date(), [h, m] = st.sleep.split(':'); d.setHours(h, m, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); a.push({ at: +d, daily: true, title: 'Metti al sicuro la flotta', text: nightText() }); }
+  if (st.sleep) { const d = new Date(), [h, m] = st.sleep.split(':'); d.setHours(h, m, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); a.push({ at: +d, daily: true, ring: 1, title: 'Metti al sicuro la flotta', text: nightText() }); }
   if (st.daily) { const d = new Date(), [h, m] = st.daily.split(':'); d.setHours(h, m, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); a.push({ at: +d, daily: true, title: 'Cose gratis di oggi', text: 'Direttive, spedizioni, premi e inattivi: apri il coach, Piano, Cose gratis di oggi.' }); }
-  native.alarms(JSON.stringify(a));
+  if (st.timer > now) a.push({ at: st.timer, ring: 2, always: true, title: 'Timer finito', text: st.auto && acts()[0] ? `Adesso: ${acts()[0].t}.` : 'Torna al gioco.' });
+  if (st.test > now) a.push({ at: st.test, ring: 2, always: true, title: 'Prova sveglia', text: 'Se la senti anche con il telefono in silenzioso, è tutto a posto.' });
+  native.alarms(JSON.stringify(rings(a)));
+}
+// Quali avvisi suonano come sveglia. Mentre dormi solo gli attacchi e il timer; almeno 10 minuti tra una sveglia e l'altra.
+function rings(a) {
+  const mode = st.ring || 'all', at = t => { const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); }, min = (x, d) => { const [h, m] = (x || d).split(':'); return +h * 60 + +m; };
+  const from = min(st.sleep, '23:00'), to = min(st.wake, '07:30'), asleep = t => from < to ? at(t) > from && at(t) < to : at(t) > from || at(t) < to; let last = 0;
+  return a.sort((x, y) => x.at - y.at).map(x => {
+    let ring = mode === 'off' && !x.always ? 0 : x.ring || (mode === 'all' || (mode === 'fleet' && x.title === 'Flotta arrivata') ? 1 : 0);
+    if (ring === 1 && (asleep(x.at) || (!x.ring && x.at - last < 600000))) ring = 0;
+    if (ring) last = x.at;
+    return { ...x, ring };
+  });
+}
+function ringCard() {
+  if (!native) return '';
+  const vol = native.ringVolume ? native.ringVolume() : -1, left = st.timer - Date.now();
+  if (vol < 0) return '<h2>Sveglia e timer</h2><section class="card"><p>La sveglia che suona anche in silenzioso richiede il pacchetto <b>3.6</b>: installalo una volta sopra questo.</p></section>';
+  return `<h2>Sveglia e timer</h2><section class="card">${vol ? '' : '<p style="color:#ff9b9b"><b>Il volume Sveglia del telefono è a zero:</b> alzalo, altrimenti non senti nulla.</p>'}
+  <label>Quando suonare<select data-ch="set" data-k="ring">${[['all', 'Per ogni mossa pronta, flotte e attacchi'], ['fleet', 'Solo flotte, attacchi e promemoria notte'], ['off', 'Mai, tranne il timer']].map(([v, t]) => `<option value="${v}" ${(st.ring || 'all') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  <p class="mut">Usa il volume Sveglia, non quello delle notifiche. Tra ${esc(st.sleep || '23:00')} e ${esc(st.wake || '07:30')} suona solo per gli attacchi letti dal gioco e per il timer.</p>
+  ${left > 0 ? `<p>Timer: suona ${when(st.timer)}.</p><button data-do="timer" data-m="0">Annulla il timer</button>` : `<label>Timer, in minuti<input id="tmin" inputmode="numeric" value="30"></label><button data-do="timer">Avvia il timer</button>`}
+  <button data-do="ringtest">Prova la sveglia tra 5 secondi</button></section>`;
 }
 const commit = () => { save(); draw(); bar(); };
 
@@ -522,6 +545,7 @@ const V = {
     ${whyCard()}
     ${sideCard()}
     ${awayCard()}
+    ${ringCard()}
     <button data-do="tab" data-t="free">Cose gratis di oggi</button>
     ${jobs.length ? `<h2>In corso</h2><section class="card">${jobs.map(j => `<div class="row"><div>${label(j)}<div class="mut">Finisce ${when(j.end)}</div></div>${st.auto ? '' : `<button data-do="cancel" data-k="${j.k}">Annulla</button>`}</div>`).join('')}</section>` : ''}
     <h2>Risorse stimate</h2><section class="card"><div class="three">${['Metallo', 'Cristallo', 'Deuterio'].map((x, i) => `<div><span class="mut">${x}</span><br>${num(p.res[i])}<br><span class="mut">${num(pr[i])}/h</span></div>`).join('')}</div>
@@ -619,6 +643,8 @@ const DO = {
   go(d) { const [t, s] = d.tip.split('|'); hint = { t, s, until: Date.now() + 60000 }; const a = (best || []).find(x => x.b.includes(`data-q="${esc(d.q)}"`)); if (a) { const now = Date.now(); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(x => now - x[1] < 480000)), [a.t]: now }; best = null; save(); } if (native?.go) native.go(d.q.replace('type=N', `type=${Date.now() % 1e9}`)); bar(); },
   tab(d) { tab = d.t; draw(); scrollTo(0, 0); },
   update() { native.update(); },
+  timer(d) { const m = d.m === '0' ? 0 : Math.min(int($('#tmin').value), 2880); st.timer = m ? Date.now() + m * 60000 : 0; commit(); },
+  ringtest() { st.test = Date.now() + 5000; save(); },
   see() { native.askSee(); },
   listen() { native.askListen(); },
   diag() { native.share(JSON.stringify({ ...st, reports: undefined, events: undefined, scan: undefined, hits: undefined, foes: undefined, visits: undefined, log: undefined, reading: undefined, debris: undefined, looked: undefined, busy: undefined, moves: undefined, did: undefined, loss: undefined, uniName: undefined, planets: st.planets.map(p => ({ ...p, name: '', coord: '' })) })); },

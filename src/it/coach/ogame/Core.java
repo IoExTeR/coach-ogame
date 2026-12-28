@@ -55,6 +55,8 @@ class Core {
         @JavascriptInterface public void save(String s) { p().edit().putString("state", s).apply(); }
         @JavascriptInterface public String event() { return p().getString("event", "null"); }
         @JavascriptInterface public void alarms(String json) { Alarms.replace(app, json); }
+        /** Volume delle sveglie da 0 a 100. Se il metodo manca, il pacchetto installato non sa suonare. */
+        @JavascriptInterface public int ringVolume() { android.media.AudioManager m = app.getSystemService(android.media.AudioManager.class); int s = android.media.AudioManager.STREAM_ALARM; return 100 * m.getStreamVolume(s) / Math.max(1, m.getStreamMaxVolume(s)); }
         @JavascriptInterface public void openGame() { view.post(() -> onGame.run()); }
         /** Apre nel gioco la pagina Flotta con bersaglio e navi gia' scritti, come fanno i link del gioco. Non invia mai: solo questi parametri, solo numeri. */
         @JavascriptInterface public void go(String q) {
