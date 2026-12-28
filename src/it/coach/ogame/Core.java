@@ -61,6 +61,9 @@ class Core {
         }
         private boolean enabled(String key) { String on = Settings.Secure.getString(app.getContentResolver(), key); return on != null && on.contains(app.getPackageName() + "/"); }
         @JavascriptInterface public boolean canListen() { return enabled("enabled_notification_listeners"); }
+        @JavascriptInterface public boolean lite() {
+            return app.getPackageManager().resolveService(new Intent(app, Watcher.class), 0) == null;
+        }
         @JavascriptInterface public boolean canSee() { return enabled("enabled_accessibility_services"); }
         @JavascriptInterface public void askListen() { open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
         @JavascriptInterface public void askSee() { open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
