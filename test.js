@@ -193,4 +193,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.equal(E.startable(s, far, {}, true).r.id, f.id); assert.equal(E.startable(s, far, {}).r, undefined); assert.equal(E.startable(s, far, { r: 2 }, true).r, undefined); assert.equal(E.startable(s, far, { lab: 2 }, true).r, undefined);
   assert.equal(E.filler(s, [{ ...far[0], start: 0 }]), null); assert.equal(E.filler({ ...s, nPlanets: 4 }, far), null); assert.equal(E.filler({ ...s, goal: 'eco' }, far), null); assert.equal(E.filler({ ...s, p: { ...s.p, main: false } }, far), null);
 }
+{ // missili: gli anti balistici assorbono, l'armatura conta, un bersaglio povero non vale i missili
+  const d = { rocket: 100, gauss: 10, abm: 5 };
+  assert.equal(E.blast(d, 5, 'rocket').rocket, 100); assert.equal(E.blast(d, 5, 'rocket').abm, undefined); assert.equal(E.blast(d, 6, 'rocket').rocket, 40); assert.equal(E.blast(d, 6, 'rocket', 0, 10).rocket, 70); assert.equal(E.blast(d, 6, 'gauss').gauss, 7); assert.equal(E.ipmRange(1), 4); assert.equal(E.ipmRange(0), 0);
+  const s = { speed: 10, cls: 'none', tech: { weapon: 8, shield: 8, armour: 8, combustion: 8, impulse: 6 }, p: { coord: '1:10:5', l: { largeCargo: 300, cruiser: 5 }, res: [1e6, 1e6, 1e6] } }, r = { id: 'x', at: '1:12:5', time: Date.now(), res: [4e6, 2e6, 1e6], pct: 50, activity: -1, fleet: {}, def: { gauss: 20, rocket: 50 }, tech: {}, idle: true };
+  const v = E.volley(s, r, {}, 60); assert(v && v.n > 0 && v.n <= 60 && v.net > 0 && v.prio === 'gauss'); assert.equal(E.volley(s, { ...r, res: [1e4, 0, 0] }, {}, 60), null); assert.equal(E.volley(s, { ...r, def: {} }, {}, 60), null); assert.equal(E.volley(s, r, {}, 0), null); assert.equal(E.volley(s, { ...r, hidDef: true }, {}, 60), null);
+}
 console.log('OK');

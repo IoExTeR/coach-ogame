@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 45; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 46; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -62,6 +62,7 @@ const I = {
   ionCannon: { n: 'Cannone ionico', q: 's', d: 1, c: [5000, 3000, 0], p: { shipyard: 4, ion: 4 } },
   plasmaCannon: { n: 'Cannone al Plasma', q: 's', d: 1, c: [50000, 50000, 30000], p: { shipyard: 8, plasma: 7 } },
   abm: { n: 'Missili anti balistici', q: 's', d: 1, c: [8000, 0, 2000], p: { silo: 2 } },
+  ipm: { n: 'Missili interplanetari', q: 's', d: 1, c: [12500, 2500, 10000], p: { silo: 4, impulse: 1 } },
   smallDome: { n: 'Cupola scudo piccola', q: 's', d: 1, max: 1, c: [10000, 10000, 0], p: { shipyard: 1, shield: 2 } },
   largeDome: { n: 'Cupola scudo potenziata', q: 's', d: 1, max: 1, c: [50000, 50000, 0], p: { shipyard: 6, shield: 6 } },
 };
@@ -891,6 +892,25 @@ function raid(s, r, u = {}, now = Date.now()) {
   return { v: 'no', t: need.length ? 'Con le navi che hai non vinci in modo sicuro.' : 'Troppo forte per te adesso.', warn, foe, need: need.slice(0, 3), lose: tries.length ? Math.max(...tries.map(t => t.win)) : 0 };
 }
 
+// Missili interplanetari per aprire la strada a un attacco. Raggio 5 sistemi per livello di Impulso meno uno; 12.000 danni, più il 10% per livello di Armi; ogni anti balistico ne ferma uno.
+const ipmRange = impulse => Math.max(0, 5 * (impulse || 0) - 1), WALL = ['rocket', 'lightLaser', 'heavyLaser', 'gauss', 'ionCannon', 'plasmaCannon', 'smallDome', 'largeDome'];
+function blast(def, n, prio, weapon = 0, armour = 0) {
+  let dmg = Math.max(0, n - (def.abm || 0)) * 12000 * (1 + weapon / 10); const left = { ...def, abm: Math.max(0, (def.abm || 0) - n) };
+  for (const id of [prio, ...WALL.filter(x => x !== prio)]) { const hull = (I[id].c[0] + I[id].c[1]) / 10 * (1 + armour / 10), k = Math.min(left[id] || 0, Math.floor(dmg / hull)); if (k) { left[id] -= k; dmg -= k * hull; } if (left[id] > 0) break; }
+  return Object.fromEntries(Object.entries(left).filter(x => x[1] > 0));
+}
+// Quanti missili rendono conveniente un bersaglio che adesso le difese proteggono. null = i missili non bastano o costano più del guadagno.
+function volley(s, r, u = {}, max = 0, now = Date.now()) {
+  if (!(max > 0) || r.hidDef || r.hidFleet || r.vac || r.moon || !WALL.some(id => r.def?.[id] > 0) || raid(s, r, u, now).v === 'go') return null;
+  const price = msu(cost('ipm', 1)), prio = WALL.filter(id => r.def[id] > 0).sort((a, b) => msu(cost(b, 1)) * r.def[b] - msu(cost(a, 1)) * r.def[a])[0]; let best = null;
+  if (msu(r.res) * r.pct / 100 <= price * ((r.def.abm || 0) + 1)) return null;
+  for (let n = (r.def.abm || 0) + 1, i = 0; i < 9; i++) {
+    const x = raid(s, { ...r, def: blast(r.def, n, prio, s.tech.weapon, r.tech?.armour) }, u, now), net = x.v === 'go' ? x.gain - n * price : 0;
+    if (net > 0 && (!best || net > best.net)) best = { n, prio, net, cost: n * price }; else if (best) break; if (n >= max) break; n = Math.min(max, Math.ceil(n * 1.6));
+  }
+  return best;
+}
+
 // Richiamo: una flotta richiamata impiega a tornare quanto ha già volato.
 const recallAt = (start, impact, late = 60000) => start + (impact + late - start) / 2;
 // Fleetsave: schieramento verso un tuo pianeta che arriva quando sei sveglio, con il minor carburante.
@@ -922,4 +942,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

@@ -29,6 +29,13 @@
       .then(x => x.json()).then(d => { if (d.status === 'OK' || d.id > 0) location.replace(`${location.pathname}?page=ingame&component=overview`); else why(`messaggio non accettato: ${d.status || d.error || 'nessun motivo'}`); }).catch(() => why('la chat non ha risposto'));
     return 'via';
   }
+  if (extra[0] === 9 && window.coachSend) { // ordini senza volo: Mercante, missili, falange, portale, gruppi. Una volta sola per chiave.
+    window.coachSend = false; const key = String(extra[2]); try { if (sessionStorage.coachOrder === key) { why('ordine già eseguito'); return 'no'; } sessionStorage.coachOrder = key; } catch (e) { return 'no'; }
+    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
+    let left = false; const finish = o => { if (left) return; left = true; try { sessionStorage.coachSpecial = JSON.stringify(o); } catch (e) { /* resta senza esito */ } location.replace(`${location.pathname}?page=ingame&component=overview`); };
+    const res = {}; setTimeout(() => finish({ ...res, no: res.no || 'il gioco risponde troppo lentamente' }), 14000); // l'app aspetta 20 secondi
+    run(extra.slice(3), res, () => left).then(() => finish(res)).catch(e => finish({ ...res, no: String(e?.message || 'il gioco non ha risposto').slice(0, 120) })); return 'via';
+  }
   // Bacino spaziale (36) e Deposito dell'alleanza (34): il dettaglio arriva poco dopo la pagina. Un ordine solo, poi la Panoramica; se qualcosa non torna non si manda niente.
   function dockWork(t, need) {
     const box = () => document.querySelector(`#technologydetails[data-technology-id="${t}"]`) || document.getElementById('technologydetails'), html = { 'X-Requested-With': 'XMLHttpRequest' };
@@ -86,6 +93,85 @@
     if (!won && no) return why(no);
     why(`PREMI ${won}`); location.replace(`${location.pathname}?page=ingame&component=overview`);
   }
+  function web(q, body) { return fetch(`${location.pathname}?${q}`, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(body ? { method: 'POST', body: new URLSearchParams(body) } : {}) }).then(x => x.text()); }
+  function dom(t) { return new DOMParser().parseFromString(t, 'text/html'); }
+  function digits(e) { return Number(String(e?.textContent ?? e ?? '').replace(/\D/g, '')) || 0; }
+  function strange(d, tag) { try { sessionStorage.coachOutline = outline(d.body, tag); } catch (e) { /* resta senza pagina */ } throw new Error('finestra del gioco diversa dal previsto: non ho mandato niente'); }
+  // Paga con metà delle scorte al massimo, prima il cristallo che di solito avanza. Mai Onore, mai Materia Oscura.
+  function payment(price, planets, mult) {
+    const body = { 'bid[honor]': 0 }; let left = price;
+    for (const id of Object.keys(planets)) for (const k of ['metal', 'crystal', 'deuterium']) body[`bid[planets][${id}][${k}]`] = 0;
+    for (const k of ['crystal', 'metal', 'deuterium']) for (const [id, p] of Object.entries(planets).sort((a, b) => (b[1].input?.[k] || 0) - (a[1].input?.[k] || 0))) {
+      if (left <= 0) break; const n = Math.min(Math.ceil(left / mult[k]), Math.floor((Number(p.input?.[k]) || 0) / 2)); if (n > 0) { body[`bid[planets][${id}][${k}]`] = n; left -= n * mult[k]; }
+    }
+    return left > 0 ? null : body;
+  }
+  // Mercante. what: 1 contenitore del giorno, 2 asta, 4 oggetti. hour = produzione oraria dell'impero e boost = quella della miniera più ricca, in metallo.
+  async function merchant([what, hour, boost, ...at], res, over) {
+    const BOOST = { de922af379061263a56d7204d1c395cefcfb7d75: [0, .1], ba85cc2b8a5d986bbfba6954e2164ef71af95d4a: [0, .2], '05294270032e5dc968672425ab5611998c409166': [0, .3], a83cfdc15b8dba27c82962d57e50d8101d263cfb: [0, .4],
+      '3c9f85221807b8d593fa5276cdf7af9913c4a35d': [1, .1], '422db99aac4ec594d483d8ef7faadc5d40d6f7d3': [1, .2], '118d34e685b5d1472267696d1010a393a59aed03': [1, .3], '35d96e441c21ef112a84c618934d9d0f026998fd': [1, .4],
+      d9fa5f359e80ff4f4c97545d07c66dbadab1d1be: [2, .1], e4b78acddfa6fd0234bcb814b676271898b0dbb3: [2, .2], '5560a1580a0330e8aadf05cb5bfe6bc3200406e2': [2, .3], '4b51d903560edd102467b110586000bd64fdb954': [2, .4] };
+    const RUSH = { '40f6c78e11be01ad3389b7dccd6ab8efa9347f3c': [3, 30], '4a58d4978bbe24e3efb3b0248e21b3b4b1bfbd8a': [3, 120], '929d5e15709cc51a4500de4499e19763c879f7f7': [3, 360], da4a2a1bb9afd410be07bc9736d87f1c8059e66d: [4, 30], d26f4dab76fdc5296e3ebec11a1e1d2558c713ea: [4, 120], '8a4f9e8309e1078f7f5ced47d558d30ae15b4a1b': [4, 360] };
+    const pick = (t, n) => t.match(new RegExp(`\\b${n}\\s*=\\s*("[^"]*"|\\{[^;\\n]*\\}|[^;\\n]+);`))?.[1], json = (t, n) => { try { return JSON.parse(pick(t, n) || 'null'); } catch (e) { return null; } };
+    if (what & 1) {
+      const t = await web('page=ajax&component=traderimportexport', { show: 'importexport', ajax: 1 }), d = dom(t), price = digits(d.querySelector('.js_import_price')), planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), took = d.querySelector('.bargain_overlay'), open = took && !/display:\s*none/.test(took.getAttribute('style') || '');
+      let token = json(t, 'token'); const act = async (a, b) => { const x = JSON.parse(await web(`page=ajax&component=traderimportexport&ajax=1&action=${a}&asJson=1`, { ...b, action: a, token, ajax: 1 })); token = x.newAjaxToken || x.newToken || token; if (x.error) throw new Error(String(x.message || 'offerta non accettata')); return x; };
+      if (!token) { if (d.querySelector('#div_traderImportExport')) strange(d, 'mercante'); }
+      else if (open && took.querySelector('.take')) { await act('takeItem', {}); res.imp = 1; } // già pagato, mai ritirato
+      else if (price && planets && mult) {
+        res.price = price; const body = price <= hour ? payment(price, planets, mult) : null;
+        if (body && !over()) { await act('trade', body); const x = await act('takeItem', {}); res.imp = 1; res.item = String(x.item?.name || '').slice(0, 60); }
+      }
+    }
+    if (what & 2 && !over()) try {
+      const t = await web('page=ajax&component=traderauctioneer', { show: 'auctioneer', ajax: 1 }), d = dom(t), next = d.querySelector('#nextAuction'), ref = d.querySelector('.image_140px a[ref]')?.getAttribute('ref'), b = BOOST[ref];
+      if (next) res.next = digits(next); else {
+        const min = digits(d.querySelector('.auction_info b')), mine = pick(t, 'playerBid'), cur = digits(d.querySelector('.currentSum')), ask = Math.max(1000, digits(d.querySelector('.js_price')), cur + 1000); res.left = min; res.good = b ? 1 : 0;
+        const planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), token = json(t, 'token'), top = b ? Math.min(b[1] * 168 * boost * .4, hour * 2) : 0; // al massimo il 40% di quello che rende in una settimana
+        if (b && min && min <= 12 && token && planets && mult && (!mine || mine === 'false' || mine === '0') && ask <= top) {
+          const body = payment(ask, planets, mult); if (body && !over()) { const x = JSON.parse(await web('page=ajax&component=traderauctioneer&ajax=1&action=submitBid&asJson=1', { ...body, token, ajax: 1 })); if (x.error) res.no = String(x.message || 'offerta non accettata').slice(0, 120); else res.bid = ask; }
+        }
+      }
+    } catch (e) { res.no = String(e.message).slice(0, 120); }
+    if (what & 4 && !over()) for (const pid of [...new Set([at[0], at[1], at[2], at[3], at[5]])].filter(x => x > 0)) { // potenziamenti sulla miniera più ricca, acceleratori sul lavoro più lungo
+      if (over()) return; const t = await web(`page=ajax&component=buffactivation&ajax=1&type=1&cp=${pid}`), inv = json(t, 'items_inventory'), d = dom(t); let token = json(t, 'token') || json(t, 'activateToken'); if (!inv || !token) { if (!inv) res.inv = 0; continue; }
+      const busy = k => Object.entries(BOOST).some(([u, x]) => x[0] === k && (inv[u]?.timeLeft > 0 || d.querySelector(`[data-uuid="${u}"]`)));
+      const fits = u => BOOST[u] ? at[BOOST[u][0]] === pid && !busy(BOOST[u][0]) : RUSH[u] ? (RUSH[u][0] === 3 ? at[3] === pid && at[4] >= RUSH[u][1] : at[5] === pid && at[6] >= RUSH[u][1]) : false, size = u => BOOST[u]?.[1] || RUSH[u][1];
+      const used = new Set(); for (const u of Object.keys(inv).filter(u => /^[0-9a-f]{40}$/.test(u) && (BOOST[u] || RUSH[u]) && inv[u].amount > 0 && inv[u].canBeActivated !== false && fits(u)).sort((a, b) => size(b) - size(a))) {
+        const k = (BOOST[u] || RUSH[u])[0]; if (used.has(k) || over()) continue; used.add(k);
+        const x = JSON.parse(await web(`page=componentOnly&component=itemactions&asJson=1&itemUuid=${u}&action=activate&token=${token}&referrerPage=ingame&cp=${pid}`)); token = x.newAjaxToken || token; if (x.status === 'success') (res.used ||= []).push(String(inv[u].name || 'oggetto').slice(0, 40));
+      }
+    }
+  }
+  async function missiles([g, y, z, type, n, prio], res) {
+    const d = dom(await web(`page=ajax&component=missileattacklayer&galaxy=${g}&system=${y}&position=${z}&planetType=${type}`)), inp = d.querySelector('input[name="missileCount"]'), token = d.querySelector('input[name="token"]')?.value, max = Number(inp?.dataset.max) || 0;
+    if (!inp || !token) { if (d.querySelector('#rocketattack')) strange(d, 'missili'); throw new Error('il gioco non apre la finestra dei missili per questo bersaglio'); } if (max < n) throw new Error(`missili disponibili ${max}, ne servono ${n}`);
+    const x = JSON.parse(await web('page=ajax&component=missileattacklayer&action=sendMissiles&ajax=1&asJson=1', { galaxy: g, system: y, position: z, type, token, missileCount: n, missilePrimaryTarget: prio }));
+    if (!x.status || x.errorbox?.failed) throw new Error(String(x.errorbox?.text || 'lancio non accettato')); res.sent = n; res.sec = Number(d.querySelector('#timer')?.dataset.duration) || 0;
+  }
+  async function phalanx([g, y, z], res) {
+    const token = window.token || [...document.scripts].map(x => x.textContent.match(/\btoken\s*=\s*["'](\w{20,})["']/)?.[1]).find(Boolean) || '', d = dom(await web(`page=phalanx&galaxy=${g}&system=${y}&position=${z}&ajax=1&token=${token}`)), box = d.querySelector('#phalanxEventContent'), at = (r, c) => r.querySelector(c)?.textContent.match(/\d+:\d+:\d+/)?.[0] || '';
+    if (!box) { if (d.querySelector('#phalanxWrap')) strange(d, 'falange'); throw new Error(d.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 100) || 'la falange non risponde'); }
+    const L = [...d.querySelectorAll('.eventFleet[data-arrival-time]')]; if (!L.length && /deut/i.test(box.textContent)) throw new Error('deuterio insufficiente sulla luna');
+    res.fleets = L.slice(0, 25).map(r => ({ m: Number(r.dataset.missionType), back: /^(1|true)$/.test(r.dataset.returnFlight || ''), at: Number(r.dataset.arrivalTime) * 1000, from: at(r, '.coordsOrigin'), to: at(r, '.destCoords'), n: digits(r.querySelector('.detailsFleet')) }));
+  }
+  async function jump([to], res) {
+    const t = await web('page=ajax&component=jumpgate&overlay=1&ajax=1'), d = dom(t), wait = t.match(/#cooldown["']\),\s*(\d+)/)?.[1]; if (wait) { res.wait = Number(wait); throw new Error(`portale in ricarica per ${Math.ceil(wait / 60)} minuti`); }
+    const token = d.querySelector('input[name="token"]')?.value, ok = [...d.querySelectorAll('select[name="targetSpaceObjectId"] option')].some(o => Number(o.value) === to); if (!token || !d.querySelector('#jumpgateForm')) { if (d.querySelector('#jumpgate')) strange(d, 'portale'); throw new Error('portale non trovato'); } if (!ok) throw new Error('la luna di arrivo non è tra quelle del portale');
+    const body = { token, targetSpaceObjectId: to }; let n = 0; for (const i of d.querySelectorAll('input[name^="ship_"][rel]')) { const x = digits(i.getAttribute('rel')); if (x) { body[i.name] = x; n += x; } } if (!n) throw new Error('nessuna nave sulla luna');
+    const x = JSON.parse(await web('page=componentOnly&component=jumpgate&action=executeJump&asJson=1', body)); if (!x.status) throw new Error(String(x.errorbox?.text || x.message || 'salto non accettato')); res.ships = n;
+  }
+  function acs() { return [...document.querySelectorAll('select[name="acsValues"] option')].map(o => [o.value.split('#'), Number(o.dataset.arrivalTime) * 1000, o.textContent.trim().slice(0, 30)]).filter(x => x[0].length >= 6).map(([v, at, n]) => ({ to: v.slice(0, 3).join(':'), type: Number(v[3]), id: Number(v[5]), at, n })); }
+  async function groups(a, res) { res.groups = acs(); }
+  // Crea un gruppo con un attacco già in volo e invita i giocatori indicati con il loro numero.
+  async function union([g, y, z, ...who], res) {
+    const to = [g, y, z].join(':'), d = dom(await web('page=ingame&component=movement')), f = [...d.querySelectorAll('.fleetDetails[id^="fleet"]')].find(x => [1, 2].includes(Number(x.dataset.missionType)) && !/^(1|true)$/.test(x.dataset.returnFlight || '') && x.querySelector('.destinationCoords')?.textContent.includes(to)); if (!f) throw new Error('attacco in volo non trovato nei Movimenti');
+    const href = f.querySelector('a[href*="federationlayer"]')?.getAttribute('href'); if (!href) { try { sessionStorage.coachOutline = outline(f, 'gruppo'); } catch (e) { /* resta senza pagina */ } throw new Error('per questo volo il gioco non offre il gruppo'); }
+    const names = new Map([...new DOMParser().parseFromString(await fetch('/api/players.xml').then(x => x.text()), 'text/xml').querySelectorAll('player')].map(x => [Number(x.getAttribute('id')), x.getAttribute('name')])), add = who.map(x => names.get(x)).filter(Boolean); if (!add.length) throw new Error('nessun giocatore da invitare');
+    const q = new URL(href, location.href), p = dom(await web(q.search.slice(1))), form = p.querySelector('#unionform'), inp = form?.querySelector('[name="unionUsers"]'); if (!inp) strange(p, 'gruppo');
+    const body = Object.fromEntries(new FormData(form)); body.unionUsers = [...new Set([...String(inp.value).split(';'), ...[...p.querySelectorAll('#participantselect li')].map(x => x.getAttribute('ref')), ...add])].filter(Boolean).slice(0, 5).join(';');
+    const x = JSON.parse(await web('page=unionchange&ajax=1', body)); if (x.errorbox?.failed) throw new Error(String(x.errorbox.text || 'gruppo non accettato')); res.union = Number(x.unionID) || 1; res.who = add;
+  }
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
@@ -123,7 +209,7 @@
   const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 33: 'terraformer', 44: 'silo', 34: 'depot', 36: 'dock', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
     106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 123: 'network', 124: 'astro', 199: 'graviton',
     202: 'smallCargo', 203: 'largeCargo', 204: 'lightFighter', 205: 'heavyFighter', 206: 'cruiser', 207: 'battleship', 208: 'colony', 209: 'recycler', 210: 'probe', 211: 'bomber', 212: 'sat', 213: 'destroyer', 214: 'deathstar', 215: 'battlecruiser', 217: 'crawler', 218: 'reaper', 219: 'pathfinder',
-    401: 'rocket', 402: 'lightLaser', 403: 'heavyLaser', 404: 'gauss', 405: 'ionCannon', 406: 'plasmaCannon', 407: 'smallDome', 408: 'largeDome', 502: 'abm' };
+    401: 'rocket', 402: 'lightLaser', 403: 'heavyLaser', 404: 'gauss', 405: 'ionCannon', 406: 'plasmaCannon', 407: 'smallDome', 408: 'largeDome', 502: 'abm', 503: 'ipm' };
   const raw = id => { const e = document.getElementById(id); return e && e.dataset.raw !== undefined ? Number(e.dataset.raw) : null; };
   const out = { v: meta('version'), uni: meta('universe'), uniName: meta('universe-name'), speed: Number(meta('universe-speed')), pid: meta('planet-id'), moon: meta('planet-type') === 'moon',
     res: ['metal', 'crystal', 'deuterium'].map(x => raw('resources_' + x)), energy: raw('resources_energy'), levels: {}, queues: {}, planets: [] };
@@ -193,7 +279,7 @@
   const box = [...document.querySelectorAll('.ui-dialog, .overlayDiv')].find(x => x.offsetParent && x.querySelector('[id*="missile" i], [class*="missile" i], [id*="rocket" i], [id*="phalanx" i], [class*="phalanx" i]')), tag = box ? /phalanx/i.test(box.innerHTML) ? 'falange' : 'missili' : ['characterclassselection', 'lfresearch', 'movement', 'rewarding'].includes(comp) && comp;
   if (tag && !(window.coachTaken ||= {})[tag] && document.readyState === 'complete') { window.coachTaken[tag] = 1; try { (out.outline ||= []).push(outline(box, tag)); } catch (e) { /* pagina inattesa: si riprova al prossimo caricamento */ } }
   if (window.coachPilot) {
-    try { if (sessionStorage.coachWhy) { out.why = sessionStorage.coachWhy; sessionStorage.removeItem('coachWhy'); } if (sessionStorage.coachOutline) { (out.outline ||= []).push(sessionStorage.coachOutline); sessionStorage.removeItem('coachOutline'); } } catch (e) { /* vedi sopra */ }
+    try { if (sessionStorage.coachWhy) { out.why = sessionStorage.coachWhy; sessionStorage.removeItem('coachWhy'); } if (sessionStorage.coachOutline) { (out.outline ||= []).push(sessionStorage.coachOutline); sessionStorage.removeItem('coachOutline'); } if (sessionStorage.coachSpecial) { out.special = JSON.parse(sessionStorage.coachSpecial); sessionStorage.removeItem('coachSpecial'); } } catch (e) { /* vedi sopra */ }
     out.page = { comp, tech: document.querySelectorAll('li.technology[data-technology][data-status]').length, build: (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') || !!document.querySelector('li.technology button.upgrade'), spy: !!document.querySelector('[data-subtab-id="20"]') };
   }
 
@@ -215,6 +301,7 @@
     if (tip) for (const t of new DOMParser().parseFromString(tip, 'text/html').querySelectorAll('tr')) { const c = t.querySelectorAll('td'); if (c.length === 2) ships[c[0].textContent.replace(':', '').trim()] = /\d/.test(c[1].textContent) ? parseInt(c[1].textContent.replace(/\D/g, ''), 10) : null; }
     return { id: r.id, m: Number(r.dataset.missionType), back: r.dataset.returnFlight === 'true', at: Number(r.dataset.arrivalTime) * 1000, foe: !!r.querySelector('.countDown.hostile, .countDown .hostile'), from: xy('.coordsOrigin'), to: xy('.destCoords'), n, ships };
   }).filter(x => x.at > 0);
+  if (comp === 'fleetdispatch') out.groups = acs();
   if (comp === 'movement') out.fleets = [...document.querySelectorAll('.fleetDetails[id^="fleet"]')].map(f => ({ id: Number(f.id.slice(5)), m: Number(f.dataset.missionType), back: /^(1|true)$/.test(f.dataset.returnFlight || ''), at: Number(f.dataset.arrivalTime) * 1000, to: f.querySelector('.destinationCoords')?.textContent.match(/\d+:\d+:\d+/)?.[0] || '', rec: !!f.querySelector('.reversal a') })).filter(f => f.id > 0);
   const count = k => { const m = scripts.map(t => t.match(new RegExp(`var ${k} = (\\d+)`))).find(Boolean); return m ? Number(m[1]) : null; };
   if (count('maxFleetCount') !== null) out.slots = { used: count('fleetCount'), max: count('maxFleetCount'), exp: count('expeditionCount'), maxExp: count('maxExpeditionCount') };
@@ -292,7 +379,7 @@
   function loadFleet([, speed, mode, m, c, d, key]) {
     if (window.coachLoad || !document.body) return;
     window.coachLoad = true; mark();
-    let k = 0;
+    let k = 0; const m0 = Number(args.get('mission'));
     const t = setInterval(() => {
       try {
         const f = typeof fleetDispatcher === 'undefined' ? null : fleetDispatcher;
@@ -300,6 +387,7 @@
         if (!f || !f.shipsToSend.length || f.fetchTargetPlayerDataTimeout || !(f.getCargoCapacity() > 0) || !Number.isFinite(f.getConsumption())) return; // aspetto bersaglio e missione
         clearInterval(t);
         if (!once(key)) return;
+        if (m0 === 2) { const box = document.querySelector('select[name="acsValues"]'), o = [...(box?.options || [])].find(x => x.value.startsWith(['galaxy', 'system', 'position'].map(k => args.get(k)).join('#') + '#')); if (o) { box.value = o.value; f.selectCombatUnion(jQuery(box)); } }
         if (speed >= 1 && speed <= 10) { const bar = window.jQuery && jQuery('#speedPercentage').data('percentageBarInstance'); if (bar) bar.setValue(speed); f.setFleetPercent(speed); }
         if (mode === 1) f.selectMaxAll();
         if (mode === 2) { let free = f.getCargoCapacity(); const put = (want, have) => { const x = Math.max(0, Math.floor(Math.min(want || 0, have, free))); free -= x; return x; }; f.cargoDeuterium = put(d, f.getDeuteriumOnPlanetWithoutConsumption()); f.cargoCrystal = put(c, f.crystalOnPlanet); f.cargoMetal = put(m, f.metalOnPlanet); }
@@ -331,7 +419,7 @@
   // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Una lettura ogni 12 ore con un pianeta, ogni 6 con due o tre, ogni 3 da quattro in su: la classifica pubblica cambia una volta all'ora.
   function scan() {
     try {
-      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|3', me = Number(meta('player-id'));
+      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|4', me = Number(meta('player-id'));
       if (!own.length || !me || !/^s\d+-[a-z]+\.ogame\.gameforge\.com$/.test(location.host)) return;
       const old = JSON.parse(localStorage.getItem('coachScan') || 'null');
       if (old && old.key === key && Date.now() - old.at < (own.length > 3 ? 3 : own.length > 1 ? 6 : 12) * 3600000) { if (!window.coachScanSent) { window.coachScanSent = true; out.scan = old; } return; }
@@ -356,7 +444,7 @@
         for (const x of players) { const a = x('alliance'); if (a) { size2[a] = (size2[a] || 0) + 1; if (/i/i.test(x('status') || '')) idle[a] = (idle[a] || 0) + 1; } }
         const mineAl = n(P, me, 'alliance'), al = allis.map(x => [Number(x('id')), x('tag') || '', x('name') || '', x('open') === '1' ? 1 : 0, n(AR, Number(x('id')), 'position'), n(AR, Number(x('id')), 'score'), size2[x('id')] || 0, idle[x('id')] || 0]).filter(x => x[6]).sort((a, b) => a[4] - b[4]).filter((x, i) => i < 150 || x[0] === mineAl);
         const pts = tot.map(x => Number(x('score'))), dist = [...new Set([1, 2, 3, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000, pts.length])].filter(r => r <= pts.length).map(r => [r, pts[r - 1]]);
-        localStorage.setItem('coachScan', JSON.stringify({ key, at: Date.now(), me: { id: me, rank: n(T, me, 'position'), pts: n(T, me, 'score'), eco: n(E, me, 'score'), mil: n(M, me, 'score'), al: mineAl }, n: pts.length, dist, pl, ps, al, far }));
+        localStorage.setItem('coachScan', JSON.stringify({ mates: mineAl ? players.filter(x => n(P, Number(x('id')), 'alliance') === mineAl && Number(x('id')) !== me && !/[ivb]/i.test(x('status') || '')).map(x => [Number(x('id')), x('name') || '']).slice(0, 80) : [], key, at: Date.now(), me: { id: me, rank: n(T, me, 'position'), pts: n(T, me, 'score'), eco: n(E, me, 'score'), mil: n(M, me, 'score'), al: mineAl }, n: pts.length, dist, pl, ps, al, far }));
       }).catch(() => {});
     } catch (e) { /* senza questi dati il resto del coach funziona lo stesso */ }
   }
@@ -470,9 +558,48 @@ body { overflow-x: clip !important; }
 #technologydetails .information > .level { position: static !important; display: block; font-size: 19px !important; line-height: 26px !important; }
 #technologydetails .costs li { height: auto !important; min-height: 58px; overflow: visible !important; }
 #technologydetails .upgrade { zoom: 1.35; }
+#movementcomponent #planet, #movementcomponent .c-left, #movementcomponent .c-right, #movementcomponent .closeAll, .fleetDetails :is(.marker01, .marker02, .openDetails, .fleetDetailButton), .fleetDetails .starStreak .fixed:is(.origin, .destination), .fleetDetails .starStreak .route > a, #movementcomponent .placeholder { display: none !important; }
+#movementcomponent, #movementcomponent #inhalt { width: 670px !important; height: auto !important; }
+#movementcomponent .fleetStatus { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 22px; width: auto !important; height: auto !important; margin: 0 6px 8px !important; padding: 10px 14px !important; background: #111c29 !important; border-radius: 12px; }
+#movementcomponent .fleetStatus, #movementcomponent .fleetStatus span, #movementcomponent .fleetStatus a { position: static !important; float: none !important; margin-left: 0 !important; font-size: 20px !important; line-height: 32px !important; }
+.fleetDetails { display: grid !important; grid-template-columns: 1fr 1fr; gap: 4px 14px; position: relative !important; box-sizing: border-box; width: 658px !important; height: auto !important; margin: 0 6px 12px !important; padding: 12px 14px !important; background: #14202e !important; border: 1px solid #2b415a !important; border-left: 7px solid #fcce00 !important; border-radius: 12px; overflow: visible !important; color: #dce8f5 !important; }
+.fleetDetails:has(> .mission.hostile) { border-left-color: #ff7b7b !important; } .fleetDetails:has(> .mission.friendly) { border-left-color: #4af74d !important; }
+.fleetDetails > span { position: static !important; float: none !important; width: auto !important; height: auto !important; margin: 0 !important; padding: 0 !important; text-align: left !important; font: 20px/28px sans-serif !important; overflow: visible !important; background: none; white-space: normal !important; }
+.fleetDetails a { font-size: 20px !important; line-height: 28px !important; } .fleetDetails .planetIcon { vertical-align: middle; }
+.fleetDetails > .mission { order: 1; font-size: 24px !important; font-weight: 700 !important; line-height: 34px !important; } .fleetDetails > .timer { order: 2; text-align: right !important; font-size: 26px !important; font-weight: 700 !important; line-height: 34px !important; color: #fff !important; }
+.fleetDetails > .allianceName { order: 3; } .fleetDetails > .allianceName:empty { display: none !important; } .fleetDetails > .absTime { order: 3; grid-column: 1 / -1; text-align: right !important; color: #a9bccf !important; } .fleetDetails > .absTime::before { content: 'Arrivo '; }
+.fleetDetails > .originData { order: 4; } .fleetDetails > .destinationData { order: 5; } .fleetDetails > :is(.originData, .destinationData) { background: #0d1621 !important; border-radius: 10px; padding: 6px 10px !important; }
+.fleetDetails > .originData::before { content: 'Da'; } .fleetDetails > .destinationData::before { content: 'A'; } .fleetDetails > :is(.originData, .destinationData)::before { display: block; font-size: 17px; line-height: 22px; color: #8fa6bd; }
+.fleetDetails :is(.originData, .destinationData) span { position: static !important; float: none !important; display: inline !important; width: auto !important; margin: 0 6px 0 0 !important; font-size: 20px !important; line-height: 28px !important; }
+.fleetDetails > .starStreak { order: 6; grid-column: 1 / -1; } .fleetDetails .starStreak > div, .fleetDetails .starStreak .route { position: static !important; width: auto !important; height: auto !important; background: none !important; }
+.fleetDetails .starStreak .route > div { display: block !important; } .fleetDetails .starStreak :is(h1, .splitLine) { display: none !important; } .fleetDetails .starStreak .htmlTooltip { max-width: none !important; width: auto !important; padding: 0 !important; background: none !important; }
+.fleetDetails .fleetinfo, .fleetDetails .fleetinfo tbody { display: flex !important; flex-wrap: wrap; gap: 2px 18px; width: auto !important; } .fleetDetails .fleetinfo tr { display: block !important; } .fleetDetails .fleetinfo tr:has(th), .fleetDetails .fleetinfo tr:not(:has(.value)), .fleetDetails .fleetinfo tr.zero { display: none !important; }
+.fleetDetails .fleetinfo td { display: inline !important; padding: 0 4px 0 0 !important; font: 19px/28px sans-serif !important; color: #dce8f5 !important; } .fleetDetails .fleetinfo td.value { font-weight: 700 !important; }
+.fleetDetails > :is(.nextMission, .nextTimer) { order: 7; font-size: 19px !important; } .fleetDetails > .nextTimer { order: 8; text-align: right !important; } .fleetDetails > .nextabsTime { order: 9; grid-column: 1 / -1; text-align: right !important; color: #a9bccf !important; }
+.fleetDetails > .reversal { order: 10; grid-column: 1 / -1; } .fleetDetails > .reversal a { display: flex !important; align-items: center; justify-content: center; gap: 10px; width: auto !important; height: 56px !important; background: #31547a !important; border-radius: 10px; color: #fff !important; text-decoration: none !important; } .fleetDetails > .reversal a::after { content: 'Fai tornare la flotta'; font: 700 21px sans-serif; }
+#eventboxContent { width: 670px !important; height: auto !important; } #eventContent { display: block !important; width: 658px !important; margin: 0 6px !important; background: none !important; } #eventContent tbody { display: block !important; }
+#eventContent tr.eventFleet, #eventContent tr.allianceAttack { display: grid !important; grid-template-columns: auto 1fr auto; gap: 2px 12px; align-items: center; margin: 0 0 8px !important; padding: 10px 12px !important; background: #14202e !important; border: 1px solid #2b415a; border-radius: 12px; }
+#eventHeader { width: auto !important; height: auto !important; background: none !important; } #eventHeader h2 { font-size: 20px !important; line-height: 40px !important; }
+#eventContent tr[style*='display: none'], #eventContent tr[style*='display:none'] { display: none !important; }
+#eventContent td { display: block !important; width: auto !important; height: auto !important; padding: 0 !important; text-align: left !important; font: 19px/28px sans-serif !important; color: #dce8f5; } #eventContent td :is(a, span) { font-size: 19px !important; line-height: 28px !important; } #eventContent :is(.originFleet, .destFleet) span { width: auto !important; max-width: 260px; }
+#eventContent td.missionFleet { grid-area: 1 / 1; } #eventContent td.missionFleet img { zoom: 1.6; } #eventContent td.countDown { grid-area: 1 / 2; } #eventContent td.countDown span { font-size: 24px !important; font-weight: 700; } #eventContent td.arrivalTime { grid-area: 1 / 3; }
+#eventContent td.originFleet { grid-area: 2 / 1 / 2 / 3; } #eventContent td.coordsOrigin { grid-area: 2 / 3; } #eventContent td.destFleet { grid-area: 3 / 1 / 3 / 3; } #eventContent td.destCoords { grid-area: 3 / 3; } #eventContent td.originFleet::before { content: 'Da '; color: #8fa6bd; } #eventContent td.destFleet::before { content: 'A '; color: #8fa6bd; }
+#eventContent td.detailsFleet { grid-area: 4 / 1 / 4 / 3; } #eventContent td.detailsFleet::before { content: 'Navi '; color: #8fa6bd; }
+#messages #planet, #messagecontainercomponent #planet, #messagewrapper #planet { display: none !important; } #messagewrapper, #messagecontainercomponent, #messagecontainercomponent .messageContent, #messagecontainercomponent .messagesHolder { width: 670px !important; height: auto !important; box-sizing: border-box; }
+#messagecontainercomponent .messageContent, #messagecontainercomponent .messagesHolder { background: none !important; padding: 0 6px !important; } #messagecontainercomponent .messageContent .messagesHolder { width: 100% !important; padding: 0 !important; } #messagecontainercomponent .messagesHolder::before { display: none !important; }
+#messagewrapper .tabsWrapper { flex-wrap: wrap; gap: 8px; padding: 6px !important; box-sizing: border-box; background: none !important; } #messagewrapper .tabsWrapper .innerTabItem { position: static !important; flex: 1 1 auto; height: auto !important; padding: 0 12px !important; font-size: 19px !important; line-height: 50px !important; color: #dce8f5 !important; background: #1b2c40 !important; border-radius: 10px; } #messagewrapper .tabsWrapper .innerTabItem.active { background: #31547a !important; color: #fff !important; } #messagewrapper .tabsWrapper .innerTabItem::before { display: none !important; }
+#messagecontainercomponent .tabsWrapperSubMenu, #messagecontainercomponent .tabsWrapperSubMenu * { font-size: 18px !important; line-height: 30px !important; } #messagecontainercomponent :is(#messagesTrashcanBtns, #messagesFilterBtn) { width: auto !important; height: auto !important; }
+#messagewrapper .messagePaginator { height: auto !important; gap: 20px; padding: 8px 0 !important; } #messagewrapper .messagePaginator * { font-size: 22px !important; line-height: 40px !important; }
+.messagesHolder .msg { width: auto !important; height: auto !important; margin: 0 0 12px !important; padding: 0 0 8px !important; background: #14202e !important; border: 1px solid #2b415a !important; border-radius: 12px; overflow: hidden; } .messagesHolder .msg.msg_new { border-left: 7px solid #ffb454 !important; }
+#messagecontainercomponent .msgHead { padding: 10px 14px 4px !important; } #messagecontainercomponent .msgHead .msgTitle, #messagecontainercomponent .msgHead .msgTitle * { display: inline !important; font-size: 21px !important; line-height: 28px !important; color: #9cc9f2 !important; } #messagecontainercomponent .msgHead .underTitle { flex-wrap: wrap; gap: 0 14px; } #messagecontainercomponent .msgHead :is(.msgDate, .msgSender, .msgSenderLabel, .underTitle), #messagecontainercomponent .msgHead .underTitle * { font-size: 17px !important; line-height: 24px !important; color: #a9bccf !important; }
+#messagecontainercomponent .messagesHolder .msgContent { box-sizing: border-box; width: auto !important; margin: 0 !important; padding: 4px 14px 8px !important; } #messagecontainercomponent .messagesHolder .msgContent, #messagecontainercomponent .messagesHolder .msgContent :is(div, span, a, p, td, th, li, b) { font-size: 19px !important; line-height: 28px !important; } #messagecontainercomponent .messagesHolder .msgContent { color: #dce8f5 !important; } #messagecontainercomponent .messagesHolder .msgContent :is([class*='inactive'], .status_abbr_vacation) { color: #a9bccf !important; }
+.messagesHolder .msgContent .espionageInfo :is(.miscInfo, .basicInfo) { flex-wrap: wrap; gap: 0 18px; } .messagesHolder .msgContent .espionageInfo :is(.lootInfo, .playerInfo, .fleetInfo) div { height: auto !important; flex-wrap: wrap; } .messagesHolder .msgContent .espionageInfo :is(.counterInfo, .activityInfo, .defenseInfo) { text-align: left !important; }
+.messagesHolder message-footer { flex-wrap: wrap; gap: 8px; box-sizing: border-box; padding: 4px 14px !important; } .messagesHolder message-footer-actions { flex-wrap: wrap; gap: 10px !important; } .messagesHolder :is(message-footer-actions, message-footer-delete) gradient-button { zoom: 1.6; } .messagesHolder message-footer-details { margin: 0 !important; } .messagesHolder .msg_action_link { font-size: 20px !important; line-height: 44px !important; }
+.detail_msg, .detail_msg :is(div, span, a, p, td, li, group-title-label) { font-size: 17px !important; line-height: 24px !important; }
 #planetdata, #planetdata td, #planetdata span, #planetdata a { font-size: 15px !important; }
 #coachView { clear: both; display: block; width: 650px; margin: 14px 10px; min-height: 60px; font: 21px sans-serif; color: #cfe0f2; background: #1b2c40; border: 1px solid #3a5674; border-radius: 10px; }`;
     }
+    if (!off) for (const e of document.querySelectorAll('.fleetDetails .fleetinfo td.value')) if (e.textContent.trim() === '0') e.parentElement.classList.add('zero');
     document.head.append(css);
     const sw = document.createElement('button'); // solo aspetto: passa dalla vista telefono a quella originale
     sw.id = 'coachView'; sw.type = 'button'; sw.textContent = off ? 'Vista telefono' : 'Torna alla vista desktop';

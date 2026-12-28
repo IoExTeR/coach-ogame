@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 BT=${BT:-/opt/android/build-tools/android-14}; JAR=${JAR:-/opt/android/platform-34-ext7/android-34/android.jar}
 node test.js >/dev/null
 # LITE=allarme toglie solo l'accessibilità. LITE=1 crea l'APK senza accessibilità e lettura notifiche, che Play Protect blocca più spesso
+LITE=${LITE-1} # predefinita la leggera: è quella installata. LITE= (vuoto) crea la completa
 case ${LITE:-} in '') OUT=CoachOGame.apk;; allarme) OUT=CoachOGame-allarme.apk;; *) OUT=CoachOGame-leggera.apk;; esac
 rm -rf build && mkdir -p build/gen build/cls
 $BT/aapt2 compile --dir res -o build/res.zip
