@@ -1,5 +1,12 @@
-// Eseguito nella pagina di OGame: legge i dati e adatta l'aspetto allo schermo del telefono. Nessun clic, nessun comando al gioco.
+// Eseguito nella pagina di OGame: legge i dati, adatta l'aspetto al telefono e compila i moduli chiesti dal coach. Non invia e non avvia mai nulla: la conferma è del giocatore.
 (() => {
+  // Il pulsante del coach apre sempre la pagina Flotta. I valori in più viaggiano come "type" ripetuti prima di quello vero: il gioco guarda solo l'ultimo.
+  const args = new URLSearchParams(location.search), extra = args.get('component') === 'fleetdispatch' ? args.getAll('type').slice(0, -1).map(Number) : [];
+  if (extra[0] === 7) { // la mossa non è un volo: vado alla pagina giusta
+    const page = ['', 'supplies', 'facilities', 'research', 'shipyard', 'defenses', 'lfbuildings', 'lfresearch', 'galaxy', 'characterclassselection', 'alliance', 'overview', 'messages'][extra[1]] || 'overview', n = k => Number(args.get(k)) || 0;
+    location.replace(`${location.pathname}?page=ingame&component=${page}${n('cp') ? `&cp=${n('cp')}` : ''}${extra[2] ? `&openTech=${extra[2]}` : ''}${page === 'galaxy' && n('galaxy') ? `&galaxy=${n('galaxy')}&system=${n('system')}` : ''}#coach=${[extra[2], extra[3], extra[4]].map(x => x || 0).join('.')}`);
+    return null;
+  }
   phone(); ads();
   const meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
   if (!meta('planet-id')) return null;
@@ -15,6 +22,9 @@
     u.hash = ''; location.replace(u.href);
     return true;
   };
+  if (extra[0] === 5) loadFleet(extra);
+  const goal = location.hash.match(/^#coach=(\d+)\.(\d+)\.(\d+)$/);
+  if (goal && +goal[1]) showTech(...goal.slice(1).map(Number));
   if (away > 15000 && reload('back' + seen)) return null;
   const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
     106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 124: 'astro',
@@ -80,6 +90,18 @@
     if (tip) for (const t of new DOMParser().parseFromString(tip, 'text/html').querySelectorAll('tr')) { const c = t.querySelectorAll('td'); if (c.length === 2) ships[c[0].textContent.replace(':', '').trim()] = /\d/.test(c[1].textContent) ? parseInt(c[1].textContent.replace(/\D/g, ''), 10) : null; }
     return { id: r.id, m: Number(r.dataset.missionType), back: r.dataset.returnFlight === 'true', at: Number(r.dataset.arrivalTime) * 1000, foe: !!r.querySelector('.countDown.hostile, .countDown .hostile'), from: xy('.coordsOrigin'), to: xy('.destCoords'), n, ships };
   }).filter(x => x.at > 0);
+  const count = k => { const m = scripts.map(t => t.match(new RegExp(`var ${k} = (\\d+)`))).find(Boolean); return m ? Number(m[1]) : null; };
+  if (count('maxFleetCount') !== null) out.slots = { used: count('fleetCount'), max: count('maxFleetCount'), exp: count('expeditionCount'), maxExp: count('maxExpeditionCount') };
+  // sistema aperto in Galassia: detriti e posti occupati
+  const gx = Number(document.getElementById('galaxy_input')?.value), sx = Number(document.getElementById('system_input')?.value), rows = document.querySelectorAll('[id^="galaxyRow"] .cellPlanet');
+  if (gx && sx && rows.length && [...rows].some(r => r.childElementCount)) {
+    const deb = {}, amount = t => parseInt((t.split(':').pop() || '').replace(/\D/g, ''), 10) || 0;
+    for (const t of document.querySelectorAll('.galaxyTooltip')) {
+      const l = [...t.querySelectorAll('.debris-content')].map(x => amount(x.textContent)), at = t.querySelector('#pos-debris')?.textContent.match(/\d+:\d+:\d+/)?.[0];
+      if (l.length > 1 && at && at.startsWith(`${gx}:${sx}:`)) deb[at] = l.slice(0, 3);
+    }
+    out.gal = { g: gx, s: sx, deb, busy: [...rows].filter(r => r.childElementCount).map(r => Number(r.closest('[id^="galaxyRow"]').id.replace('galaxyRow', ''))).filter(x => x > 0 && x < 16) };
+  }
   const alarm = document.getElementById('attack_alert');
   if (alarm) out.alert = !alarm.classList.contains('noAttack');
 
@@ -98,6 +120,46 @@
   } catch (e) { /* memoria di sessione non disponibile: si usano i dati della pagina */ }
   scan();
   return JSON.stringify(out);
+
+  // Una volta per ogni pulsante premuto: se il giocatore corregge, non riscrivo sopra.
+  function once(key) { try { if (sessionStorage.coachFill === String(key)) return false; sessionStorage.coachFill = key; return true; } catch (e) { return false; } }
+  function mark() { if (document.getElementById('coachMark')) return; const c = document.createElement('style'); c.id = 'coachMark'; c.textContent = '.coachHere { outline: 4px solid #ffb74d !important; outline-offset: 2px; }'; document.head.append(c); }
+
+  // Evidenzia la voce da avviare e scrive la quantità. "Migliora" o "Costruisci" lo preme il giocatore.
+  function showTech(tech, n, key) {
+    if (window.coachShow || !document.body) return;
+    window.coachShow = true; mark();
+    let seen = false, k = 0;
+    const t = setInterval(() => {
+      if (++k > 300) return clearInterval(t);
+      const li = document.querySelector(`li[data-technology="${tech}"]`), box = document.getElementById('technologydetails'), up = box?.querySelector(`button.upgrade[data-technology="${tech}"]`), q = box?.querySelector('#build_amount');
+      if (li && !seen) { seen = true; li.classList.add('coachHere'); li.scrollIntoView({ block: 'center' }); }
+      if (!up || up.classList.contains('coachHere')) return;
+      up.classList.add('coachHere');
+      if (q && n > 1 && once(key)) q.value = Math.min(n, Number(q.getAttribute('max')) || n);
+    }, 400);
+  }
+
+  // Velocità e carico, scritti nel modulo della pagina Flotta come farebbe il giocatore. L'invio resta a lui.
+  function loadFleet([, speed, mode, m, c, d, key]) {
+    if (window.coachLoad || !document.body) return;
+    window.coachLoad = true; mark();
+    let k = 0;
+    const t = setInterval(() => {
+      try {
+        const f = typeof fleetDispatcher === 'undefined' ? null : fleetDispatcher;
+        if (++k > 400) return clearInterval(t);
+        if (!f || !f.shipsToSend.length || f.fetchTargetPlayerDataTimeout || !(f.getCargoCapacity() > 0) || !Number.isFinite(f.getConsumption())) return; // aspetto bersaglio e missione
+        clearInterval(t);
+        if (!once(key)) return;
+        if (speed >= 1 && speed <= 10) { const bar = window.jQuery && jQuery('#speedPercentage').data('percentageBarInstance'); if (bar) bar.setValue(speed); f.setFleetPercent(speed); }
+        if (mode === 1) f.selectMaxAll();
+        if (mode === 2) { let free = f.getCargoCapacity(); const put = (want, have) => { const x = Math.max(0, Math.floor(Math.min(want || 0, have, free))); free -= x; return x; }; f.cargoDeuterium = put(d, f.getDeuteriumOnPlanetWithoutConsumption()); f.cargoCrystal = put(c, f.crystalOnPlanet); f.cargoMetal = put(m, f.metalOnPlanet); }
+        f.refresh();
+        for (const id of ['continueToFleet2', 'sendFleet']) document.getElementById(id)?.classList.add('coachHere');
+      } catch (e) { clearInterval(t); } // il modulo del gioco è cambiato: velocità e carico si scrivono a mano, come dice la striscia
+    }, 300);
+  }
 
   // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Al massimo una lettura ogni 12 ore.
   function scan() {

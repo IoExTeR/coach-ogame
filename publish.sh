@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 for f in engine app read; do node --check "assets/$f.js"; done
+cat assets/engine.js assets/app.js > build/all.js && node --check build/all.js # nomi doppi tra i due file
 node test.js >/dev/null
 openssl pkcs12 -in coach.keystore -passin pass:coachogame -nodes -nocerts 2>/dev/null | openssl pkey -out build/key.pem
 trap 'rm -f build/key.pem' EXIT

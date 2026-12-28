@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 17; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 18; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -295,6 +295,21 @@ function plan(s, count) {
     out.push({ ...st, start, dur, cost: c });
     t = start; free[q] = start + dur; done[st.id] = start + dur;
     s = apply(s, st);
+  }
+  return out;
+}
+
+// Cosa avviare adesso: la prima mossa possibile per ogni coda libera. Le mosse che vengono prima nel piano tengono da parte le loro risorse.
+function startable(s, steps, busy = {}) {
+  let res = [...s.p.res]; const out = {};
+  for (const x of steps) {
+    const q = I[x.id]?.q; if (!q) continue;
+    const pay = x.cost.every((c, i) => c <= res[i]), site = ['shipyard', 'nanite'];
+    const ok = !out[q] && !(busy[q] > 0) && pay && (q === 's' || x.n === lvl(s, x.id) + 1) && !missing(s, I[x.id].p || {}).length
+      && !(q === 'r' && (busy.lab || out.b?.id === 'lab')) && !(x.id === 'lab' && (busy.r > 0 || out.r)) && !(q === 's' && (busy.site || site.includes(out.b?.id))) && !(site.includes(x.id) && (busy.s > 0 || out.s))
+      && (!MINES.includes(x.id) || (a => a.made >= a.used)(energy(withLevel(s, x.id, x.n))));
+    if (ok) out[q] = x;
+    if (ok || q !== 's' || pay) res = res.map((r, i) => Math.max(0, r - x.cost[i]));
   }
   return out;
 }
@@ -672,4 +687,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { VERSION, MOON, moonNext, moonShot, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

@@ -107,4 +107,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const al = E.alliances(sc, '1:100:8', {}); assert.deepEqual(al.map(x => x.id), [7]); assert.equal(al[0].near, 2); assert.deepEqual(E.allies(sc, '1:100:8'), []);
   sc.me.al = 7; assert.deepEqual(E.allies(sc, '1:100:8').map(x => x.name), ['p3', 'p2']); assert.deepEqual(E.alliances({ me: {}, pl, ps: [] }, '1:100:8'), []);
   assert(!E.targets(S({ p: { main: true, temp: 40, coord: '1:100:8', l: {}, res: [0, 0, 0] } }), { ...sc, at: 1, n: 9, dist: [[1, 1]] }, {}).some(x => x.at === '1:102:5'), 'non si attacca la propria alleanza'); }
+{ // ogni coda libera lavora, le mosse importanti tengono le loro risorse
+  const w = S({ speed: 10, rspeed: 10, tech: { energy: 6, combustion: 7, impulse: 5, hyper: 3, spy: 6, astro: 3, computer: 6, shield: 3, laser: 5 }, p: { main: true, temp: 40, l: { metal: 20, crystal: 17, deut: 14, solar: 22, mStore: 6, cStore: 5, dStore: 4, robot: 8, shipyard: 7, lab: 7, smallCargo: 20, largeCargo: 60, probe: 10, recycler: 4, rocket: 50, lightLaser: 30 }, res: [4e5, 3e5, 9e4] } });
+  const P = E.plan(w, 14), g = E.startable(w, P); assert(g.b && g.r && g.s, 'tre code al lavoro');
+  const sum = [0, 1, 2].map(i => ['b', 'r', 's'].reduce((a, q) => a + g[q].cost[i], 0)); assert(sum.every((x, i) => x <= w.p.res[i]));
+  assert(!E.startable(w, P, { b: 1 }).b && !E.startable(w, P, { lab: 1 }).r && !E.startable(w, P, { site: 1 }).s);
+  assert.deepEqual(E.startable({ ...w, p: { ...w.p, res: [0, 0, 0] } }, P), {}); }
 console.log('OK');
