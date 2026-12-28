@@ -87,18 +87,28 @@ function busyOn(i) {
 const JOBS = {
   save: ['Proteggi flotta e risorse', 'Se ti attaccano, e prima di dormire, la flotta parte con le risorse a bordo.'],
   b: ['Edifici', 'Miniere, depositi, strutture.'], r: ['Ricerche', 'Una alla volta, nell\'ordine del Piano.'], s: ['Navi', 'Cargo, sonde, flotta e satelliti.'], d: ['Difese', 'Quelle che chiede il Piano.'],
-  exp: ['Spedizioni', 'Riempie i posti liberi.'], trans: ['Trasporti', 'Risorse alle colonie giovani e alle lune.'], deb: ['Detriti', 'Manda le Riciclatrici sui detriti già visti.'], col: ['Colonie', 'Fonda il nuovo pianeta nel posto migliore.'],
+  exp: ['Spedizioni', 'Riempie i posti liberi.'], trans: ['Trasporti', 'Risorse alle colonie giovani e alle lune.'], deb: ['Detriti', 'Cerca detriti nei sistemi vicini e manda le Riciclatrici.'], col: ['Colonie', 'Fonda il nuovo pianeta nel posto migliore.'],
+  spy: ['Spiate agli inattivi', 'Manda le sonde sui bersagli migliori e legge i rapporti.'], raid: ['Attacchi agli inattivi', 'Solo con un rapporto fresco, vittoria sicura e guadagno. Rispetta il limite di attacchi del tuo universo.'],
 };
 const part = id => I[id]?.q === 's' ? (I[id].d ? 'd' : 's') : I[id]?.q, minutes = (x, d) => { const [h, m] = (x || d).split(':'); return +h * 60 + +m; };
 const nowIn = (a, z, t = Date.now()) => { const d = new Date(t), n = d.getHours() * 60 + d.getMinutes(), x = minutes(a, '23:00'), y = minutes(z, '07:30'); return x < y ? n >= x && n < y : n >= x || n < y; };
-const does = (k, t) => { const c = st.pilot?.[k]; return !st.pilotPause && !!c && (c.m === 1 || (c.m === 2 && nowIn(c.a, c.z, t))); };
-const auto = x => does(part(x.id)), autoOn = () => !st.pilotPause && Object.keys(JOBS).some(k => st.pilot?.[k]?.m);
-// A quale attività appartiene una mossa del coach. Spiate e attacchi non ne hanno una: restano al giocatore.
+const RAID = { spy: 1, raid: 1 }, canRaid = () => !!native?.pilotRaids; // spiate, attacchi e Galassia: dal pacchetto 3.10
+const does = (k, t) => { const c = st.pilot?.[k]; return !st.pilotPause && !!c && (!RAID[k] || canRaid()) && (c.m === 1 || (c.m === 2 && nowIn(c.a, c.z, t))); };
+const auto = x => does(part(x.id)), autoOn = () => !st.pilotPause && Object.keys(JOBS).some(k => st.pilot?.[k]?.m && (!RAID[k] || canRaid()));
+// Inattivo secondo l'ultimo rapporto o, se manca, secondo i dati pubblici. Chi è in vacanza non conta.
+function idleAt(at) {
+  const r = (st.reports || []).find(r => r.at === at && !r.moon); if (r) return r.idle && !r.vac;
+  const c = coord(at), x = c && st.scan?.ps.find(x => x[0] === c[0] && x[1] === c[1] && x[2] === c[2]), f = x && st.scan.pl[x[3]][2]; return !!f && /i/i.test(f) && !/[vba]/.test(f);
+}
+// A quale attività appartiene una mossa del coach. Spiate e attacchi a giocatori attivi non ne hanno una: restano al giocatore.
 const queryOf = x => (x.b.match(/data-q="([^"]*)"/)?.[1] || '').replace(/&(amp|#38);/g, '&');
 function kindOf(x) {
   const q = queryOf(x), m = +q.match(/&mission=(\d+)/)?.[1], tech = q.match(/^&cp=\d+&type=7&type=[1-5]&type=(\d+)/)?.[1];
   if (tech > 0) return part(Object.keys(TID).find(k => TID[k] === +tech));
-  return /^(Salva la flotta|Flotta al sicuro)/.test(x.t) ? 'save' : { 3: 'trans', 7: 'col', 8: 'deb', 15: 'exp' }[m];
+  if (/&type=7&type=8&/.test(q)) return canRaid() ? 'deb' : undefined;
+  if (/^(Salva la flotta|Flotta al sicuro)/.test(x.t)) return 'save';
+  if (m === 1 || m === 6) return idleAt(['galaxy', 'system', 'position'].map(k => q.match(`&${k}=(\\d+)`)?.[1]).join(':')) ? m === 1 ? 'raid' : 'spy' : undefined;
+  return { 3: 'trans', 7: 'col', 8: 'deb', 15: 'exp' }[m];
 }
 const PAGES = { Risorse: 'supplies', Strutture: 'facilities', Ricerca: 'research', Cantiere: 'shipyard', Difesa: 'defenses' };
 let tour = null; // giro in corso
@@ -112,9 +122,11 @@ function pilotPick(i) {
 function pilotFly(urgent) {
   for (const x of decide()) {
     const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent && !x.t.startsWith('Salva'))) continue;
+    if (k !== 'save' && does('save') && slotsMax >= 4 && slotsFree < 2) continue; // un posto resta libero per salvare la flotta
+    if (k === 'spy' && tour?.spied >= 4) continue;
     let q = queryOf(x); if (!/&mission=/.test(q)) continue;
     if (k === 'save' && urgent) q = q.replace('&mission=4', '&mission=3'); // un trasporto torna da solo, uno schieramento andrebbe richiamato
-    if (/&mission=1(&|$)/.test(q)) { // niente attacchi automatici: senza un altro pianeta la flotta parte in spedizione
+    if (k === 'save' && /&mission=1(&|$)/.test(q) && !does('raid')) { // attacchi non autorizzati: senza un altro pianeta la flotta parte in spedizione
       const p = st.planets.find(p => p.pid === q.match(/&cp=(\d+)/)[1] || p.moon?.id === q.match(/&cp=(\d+)/)[1]), c = coord(p?.coord); if (!c || !(st.tech.astro > 0)) continue;
       q = q.replace(/&galaxy=\d+&system=\d+&position=\d+&type=\d+&mission=1/, `&galaxy=${c[0]}&system=${c[1]}&position=16&type=1&mission=15`);
     }
@@ -122,14 +134,14 @@ function pilotFly(urgent) {
   }
   return null;
 }
-// Un passo alla volta: { go, cp } apre una pagina, { t, n, l } avvia una voce, { fly } invia un volo, { end } chiude il giro e dice tra quanti minuti tornare.
+// Un passo alla volta: { go, cp } apre una pagina (in Galassia anche g e s), { t, n, l } avvia una voce, { fly } invia un volo, { end } chiude il giro e dice tra quanti minuti tornare.
 function pilotStep(first, done) {
   if (first || !tour) tour = { seen: {}, pages: 0, made: 0, here: '' };
   const again = pid => { tour.seen[pid + 'overview'] = 0; tour.here = ''; };
   if (tour.pend) {
     const x = tour.pend; tour.pend = null;
     if (x.fly) {
-      if (done) { tour.made++; pilotNote(`${x.t}: partito.`); st.did = { ...st.did, [x.t]: Date.now() }; again(x.pid); }
+      if (done) { tour.made++; pilotNote(`${x.t}: partito.`); st.did = { ...st.did, [x.t]: Date.now() }; again(x.pid); if (x.k === 'spy') tour.spied = (tour.spied || 0) + 1; if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 360); }
       else { pilotNote(`${x.t}: il gioco non l'ha accettato.`); hold('f.' + x.t, x.k === 'save' ? 5 : 30); if (x.k === 'col') (st.busy ||= []).push(x.t.match(/\d+:\d+:\d+/)[0]); }
     } else if (done) {
       const i = st.planets.findIndex(p => p.pid === x.pid), q = I[x.id].q; tour.made++;
@@ -152,12 +164,19 @@ function pilotStep(first, done) {
       tour.pend = { ...x, pid: p.pid, name: p.name };
       return { t: TID[x.id], n: ship ? x.n : 1, l: ship ? 0 : x.n };
     }
+    if (does('spy') || does('raid')) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
+    if (does('deb') && canRaid() && (tour.looks || 0) < 4) {
+      const x = decide().find(x => /&type=7&type=8&/.test(queryOf(x)) && !tour.seen[x.t]);
+      if (x) { const q = queryOf(x), n = k => +q.match(`&${k}=(\\d+)`)[1]; tour.seen[x.t] = 1; tour.looks = (tour.looks || 0) + 1; tour.here = ''; return { go: 'galaxy', cp: n('cp'), g: n('galaxy'), s: n('system') }; }
+    }
     const f = fly(false); if (f) return f; // i voli per ultimi: portano via quello che resta
   }
   // si torna quando si può avviare qualcosa, rientra una flotta o si avvicina l'ora di dormire: al massimo tra un'ora
   const now = Date.now(), sleep = ((minutes(st.sleep, '23:00') - new Date().getHours() * 60 - new Date().getMinutes() + 1440) % 1440) / 60;
-  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : planFor(i, 20).find(auto)?.start ?? 1), ...(does('exp') || does('save') ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []));
+  const next = Math.min(1, ...st.planets.map((_, i) => unread(i).length ? 1 : planFor(i, 20).find(auto)?.start ?? 1), ...(['exp', 'save', 'raid', 'spy', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && sleep > .7 ? [sleep - .6] : []));
+  const probes = does('raid') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   tour = null; save();
+  if (probes.length) return { end: Math.max(2, Math.ceil(Math.max(...probes)) + 1) };
   return { end: Math.max(st.pace || 5, Math.ceil(next * 60) + 1) };
 }
 const autoTag = x => { const k = kindOf(x); return k && does(k) ? ' <span class="ok">Se non lo fai tu, lo fa l\'autopilota.</span>' : ''; };
@@ -264,7 +283,7 @@ function fromGame(json) {
   if (d.events) { const old = new Set((st.events || []).map(x => x.id)); if (d.events.some(x => x.foe && x.m !== 6 && !old.has(x.id))) news = true; if (d.events.length || !d.alert) st.events = d.events; }
   st.alert = !!d.alert; st.reading = (d.reports || []).map(r => r.id);
   for (const r of d.reports || []) if (!(st.reports ||= []).some(x => x.id === r.id)) { st.reports = [r, ...st.reports.filter(x => x.at !== r.at || x.moon !== r.moon)].sort((a, b) => b.time - a.time).slice(0, 25); news = true; }
-  if (news) { tab = 'war'; focus = d.reports?.[0]?.id || focus; }
+  if (news && !tour) { tab = 'war'; focus = d.reports?.[0]?.id || focus; }
   if (d.lf && i >= 0) { // la pagina Edifici e la pagina Ricerca mostrano ognuna solo la sua parte
     const kind = x => x.t % 1000 < 200, k = kind(d.lf[0]); p.lf = [...(p.lf || []).filter(x => kind(x) !== k), ...d.lf];
   }
@@ -430,7 +449,7 @@ const spotWhy = x => `Posizione ${x.pos}: ${x.pos >= 13 ? 'fredda, il deuterio r
 const colonyBtn = (h, at) => prep('Prepara la colonizzazione', h, at, 1, 7, { colony: 1 }, 'Controlla Colonizzazione|Poi premi Invia tu. Le risorse a bordo restano alla colonia', { res: [4000, 2500, 500] });
 
 // ---- cosa fare adesso: una sola lista, dalla mossa più importante. Si rifà a ogni lettura del gioco ----
-let best = null, bestAt = 0;
+let best = null, bestAt = 0, slotsFree = 0, slotsMax = 0;
 function acts() {
   if (!best || Date.now() - bestAt > 20000) { best = decide(); bestAt = Date.now(); }
   return best;
@@ -451,6 +470,7 @@ function decide() {
   const now = Date.now(), u = st.server || {}, out = [], h = home(), fi = mainFleet(), ev = (st.events || []).filter(x => !x.foe && x.at > now), T = threats().filter(x => x.m !== 6 && x.m !== 10);
   const add = (v, t, w, b, go) => { if (b) out.push({ v, t, w, b, go }); };
   const own = ev.filter(x => x.back || x.m === 4), max = Math.max(1 + (st.tech.computer || 0) + (st.cls === 'general' ? 2 : 0), st.slots?.max || 0); let free = max - Math.max(own.length, st.slots && now - st.slots.at < 120000 ? st.slots.used : 0);
+  slotsFree = free; slotsMax = max;
   const to = (at, m) => ev.some(x => !x.back && x.to === at && x.m === m), toSleep = (() => { const d = new Date(), [a, b] = (st.sleep || '23:00').split(':').map(Number); return ((a * 60 + b - d.getHours() * 60 - d.getMinutes() + 1440) % 1440) / 60; })();
 
   // 1. salvare la flotta
@@ -649,11 +669,11 @@ const V = {
     return `<h1>Autopilota</h1><p class="mut">Scegli attività per attività. Quello che lasci in Manuale lo fai tu: il coach continua a dirti cosa fare in ogni caso.</p>
     <section class="card"><p>${autoOn() ? '<span class="ok">Acceso.</span> Lavora ad app chiusa, da un minuto dopo che esci. Mentre usi l\'app aspetta.' : st.pilotPause ? '<b>In pausa.</b> Le scelte restano salvate.' : 'Spento.'}</p>
     <div class="btns">${autoOn() ? '<button class="p" data-do="pilotnow">Fai un giro adesso</button>' : ''}${Object.keys(JOBS).some(k => c(k).m) ? `<button data-do="pilotpause">${st.pilotPause ? 'Riprendi' : 'Metti in pausa'}</button>` : ''}</div></section>
-    <section class="card">${Object.entries(JOBS).map(([k, [t, d]]) => `<div class="auto"><label><b style="color:var(--fg,#e8eef6)">${t}</b><br>${d}<select data-ch="pilot" data-k="${k}">${['Manuale', 'Automatico, sempre', 'Automatico, in una fascia oraria'].map((x, m) => `<option value="${m}" ${c(k).m === m ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+    <section class="card">${Object.entries(JOBS).map(([k, [t, d]]) => `<div class="auto"><label><b style="color:var(--fg,#e8eef6)">${t}</b><br>${d}${RAID[k] && !canRaid() ? '<br><b>Serve il pacchetto 3.10.</b>' : ''}<select data-ch="pilot" data-k="${k}" ${RAID[k] && !canRaid() ? 'disabled' : ''}>${['Manuale', 'Automatico, sempre', 'Automatico, in una fascia oraria'].map((x, m) => `<option value="${m}" ${c(k).m === m ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       ${c(k).m === 2 ? `<div class="two"><label>Dalle<input type="time" data-ch="pilottime" data-k="${k}" data-e="a" value="${c(k).a || '23:00'}"></label><label>Alle<input type="time" data-ch="pilottime" data-k="${k}" data-e="z" value="${c(k).z || '07:30'}"></label></div>` : ''}</div>`).join('')}</section>
-    <section class="card"><label>Ritmo: tempo minimo tra un giro e l'altro<select data-ch="pace">${[[5, '5 minuti: rende di più'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora: meno accessi al gioco']].map(([v, t]) => `<option value="${v}" ${(st.pace || 5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p>Obiettivo che segue: <b>${g}</b>.</p><button data-do="tab" data-t="setup">Cambia obiettivo e orari di sonno</button>
+    <section class="card"><label>Ritmo: tempo minimo tra un giro e l'altro (dopo una spiata, con gli attacchi accesi, torna prima)<select data-ch="pace">${[[5, '5 minuti: rende di più'], [15, '15 minuti'], [30, '30 minuti'], [60, '1 ora: meno accessi al gioco']].map(([v, t]) => `<option value="${v}" ${(st.pace || 5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p>Obiettivo che segue: <b>${g}</b>.</p><button data-do="tab" data-t="setup">Cambia obiettivo e orari di sonno</button>
     <p>${st.pilot?.save?.m ? st.guard ? `Controllo attacchi ogni ${st.guard} minuti: se ne arriva uno, la flotta parte da sola.` : '<b style="color:#ff9b9b">La guardia attacchi è spenta:</b> accendila nel Piano, altrimenti gli attacchi si scoprono solo ai giri dell\'autopilota.' : 'Con la protezione accesa parte anche la guardia attacchi.'}</p>
-    <p class="mut">Spiate e attacchi restano sempre a te: il coach li prepara, tu premi Invia. Non usa mai Materia Oscura. OGame vieta l'automazione: puoi essere bannato.</p></section>
+    <p class="mut">Spiate e attacchi automatici vanno solo sugli inattivi. Contro i giocatori attivi il coach prepara e tu premi Invia. Non usa mai Materia Oscura. OGame vieta l'automazione: puoi essere bannato.</p></section>
     ${L.length ? `<h2>Cosa ha fatto</h2><section class="card">${L.slice(0, 15).map(x => `<div class="row"><div>${esc(x.t)}</div><div class="mut">${when(x.at)}</div></div>`).join('')}</section>` : ''}`;
   },
   plan() {

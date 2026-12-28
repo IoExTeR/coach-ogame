@@ -94,6 +94,15 @@
     if (n > 0) out.queues[q] = { id, n, left: left > 0 && left <= (span || 0) + 60 ? left : 60 }; // orologio non credibile: resta in corso finché la pagina lo mostra
   }
 
+  // autopilota: rapporti e Galassia arrivano dopo la pagina, si aspetta che ci siano
+  if (window.coachPilot && (comp === 'messages' || comp === 'galaxy') && (window.coachWait = (window.coachWait || 0) + 1) < 9) {
+    if (comp === 'messages') {
+      const t = document.querySelector('.innerTabItem[data-subtab-id="20"]'); // Spionaggio
+      if (t && !t.classList.contains('active')) { if (!window.coachTab && typeof ogame !== 'undefined') { window.coachTab = true; ogame.messages.loadSubTab(20); } return 'wait'; }
+      if (!document.querySelector('.rawMessageData') && window.coachWait < 4) return 'wait';
+    } else if (Number(document.getElementById('system_input')?.value) !== Number(args.get('system')) || ![...document.querySelectorAll('[id^="galaxyRow"] .cellPlanet')].some(r => r.childElementCount)) return 'wait';
+  }
+
   // rapporti di spionaggio aperti nei messaggi
   const parse = x => { try { return JSON.parse(x || '{}'); } catch (e) { return {}; } };
   const pick = x => Object.fromEntries(Object.entries(parse(x)).filter(([k, n]) => IDS[k] && Number(n) > 0).map(([k, n]) => [IDS[k], Number(n)]));
@@ -183,10 +192,11 @@
     }, 300);
   }
 
-  // Autopilota: preme Avanti e Invia come farebbe il giocatore, solo se la pagina mostra proprio il volo chiesto. Attacchi e spiate mai.
+  // Autopilota: preme Avanti e Invia come farebbe il giocatore, solo se la pagina mostra proprio il volo chiesto. Agli avvisi del gioco (bersaglio forte, troppi attacchi) non risponde: il volo resta fermo.
   function sendFleet() {
     const want = { m: Number(args.get('mission')), at: ['galaxy', 'system', 'position'].map(k => Number(args.get(k))).join(':') }; let k = 0, step = 0;
-    if (![3, 4, 7, 8, 15].includes(want.m)) return;
+    if (![1, 3, 4, 6, 7, 8, 15].includes(want.m)) return;
+    const type = Number(args.getAll('type').at(-1));
     const t = setInterval(() => {
       try {
         const f = typeof fleetDispatcher === 'undefined' ? null : fleetDispatcher, b = id => document.getElementById(id);
@@ -194,7 +204,7 @@
         if (!f || !f.shipsToSend.length || f.fetchTargetPlayerDataTimeout || (extra[0] === 5 && !window.coachLoaded)) return;
         const at = [f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':');
         if (step === 0 && f.currentPage === 'fleet1' && !b('continueToFleet2').classList.contains('off')) { step = 1; b('continueToFleet2').click(); return; }
-        if (step !== 1 || f.currentPage !== 'fleet2' || Number(f.mission) !== want.m || at !== want.at || b('sendFleet').classList.contains('off')) return;
+        if (step !== 1 || f.currentPage !== 'fleet2' || Number(f.mission) !== want.m || at !== want.at || (want.m !== 15 && Number(f.targetPlanet.type) !== type) || b('sendFleet').classList.contains('off')) return;
         clearInterval(t); b('sendFleet').click();
       } catch (e) { clearInterval(t); }
     }, 300);

@@ -84,8 +84,9 @@ public class Pilot extends Service {
         if (send) { // la pagina Flotta è pronta: il lettore compila, controlla e invia
             send = false; acted = true; moved = false; web.evaluateJavascript("window.coachSend=true;" + core.reader, r -> watch()); return;
         }
-        web.evaluateJavascript(core.reader, r -> {
+        web.evaluateJavascript("window.coachPilot=true;" + core.reader, r -> {
             if (over) return;
+            if ("\"wait\"".equals(r)) { main.removeCallbacksAndMessages("read"); main.postAtTime(this::read, "read", SystemClock.uptimeMillis() + 1000); return; } // contenuto in arrivo; il lettore conta i tentativi
             if (r == null || !r.startsWith("\"")) { watch(); moved = false; return; } // la pagina si sta ricaricando da sola
             core.view.evaluateJavascript("fromGame(" + r + ")", x -> step());
         });
@@ -100,12 +101,12 @@ public class Pilot extends Service {
                 JSONObject s = new JSONObject((String) new JSONTokener(r).nextValue());
                 if (s.has("end")) { end("", s.getInt("end") > 0 ? s.getInt("end") + 2 : -1); return; }
                 if (s.has("go")) {
-                    String c = s.getString("go"); if (!c.matches("overview|supplies|facilities|research|shipyard|defenses")) throw new JSONException("pagina");
-                    open(c, s.getLong("cp")); return;
+                    String c = s.getString("go"); if (!c.matches("overview|supplies|facilities|research|shipyard|defenses|messages|galaxy|movement")) throw new JSONException("pagina");
+                    open(s.has("g") ? c + "&galaxy=" + s.getInt("g") + "&system=" + s.getInt("s") : c, s.getLong("cp")); return;
                 }
                 if (s.has("fly")) {
                     String q = s.getString("fly");
-                    if (q.length() > 600 || !q.matches("(&(cp|galaxy|system|position|type|mission|am2\\d\\d)=\\d{1,10})+") || !q.matches(".*&mission=(3|4|7|8|15)(&.*)?")) throw new JSONException("volo");
+                    if (q.length() > 600 || !q.matches("(&(cp|galaxy|system|position|type|mission|am2\\d\\d)=\\d{1,10})+") || !q.matches(".*&mission=(1|3|4|6|7|8|15)(&.*)?")) throw new JSONException("volo");
                     send = true; moved = false; web.loadUrl("https://" + host + "/game/index.php?page=ingame&component=fleetdispatch" + q); watch(); return;
                 }
                 // il coach passa solo numeri: cosa fare nella pagina lo decide il lettore, che è firmato
