@@ -187,7 +187,23 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const P = E.plan(w, 14), g = E.startable(w, P); assert(g.b && g.r && g.s, 'tre code al lavoro');
   const sum = [0, 1, 2].map(i => ['b', 'r', 's'].reduce((a, q) => a + g[q].cost[i], 0)); assert(sum.every((x, i) => x <= w.p.res[i]));
   assert(!E.startable(w, P, { b: 1 }).b && !E.startable(w, P, { lab: 1 }).r && !E.startable(w, P, { site: 1 }).s);
-  assert.deepEqual(E.startable({ ...w, p: { ...w.p, res: [0, 0, 0] } }, P), {}); }
+  assert.deepEqual(E.startable({ ...w, p: { ...w.p, res: [0, 0, 0] } }, P), {});
+  // l'avanzo va in difese solo col permesso, a cantiere libero, senza toccare le risorse di piano e navi in attesa
+  const rich = { ...w, p: { ...w.p, res: [2e6, 3e5, 9e4] } }, far = [{ id: 'computer', n: 7, cost: [0, 9e5, 9e5], start: 9 }], any = () => true, lot = E.startable(rich, far, {}, false, any).s;
+  assert(E.I[lot.id].d && lot.cost.every((x, i) => x <= rich.p.res[i]) && lot.cost[1] === 0, 'il cristallo messo da parte non si tocca'); assert.deepEqual(E.startable(rich, far), {});
+  assert(!E.startable(rich, far, { s: 1 }, false, any).s && !E.startable(rich, far, { site: 1 }, false, any).s && !E.startable(rich, far, {}, false, x => x.id !== 'rocket').s);
+  assert(!E.startable(rich, [{ id: 'battleship', n: 50, cost: [2.25e6, 7.5e5, 0], start: 5 }], {}, false, any).s, 'il metallo aspetta le navi'); }
+{ // simboli della Galassia: onorevole anche alla pari e al 75%, debole e forte mai, fuorilegge senza protezione; la ritirata toglie i detriti
+  const me = [1, 'Io', '', 9, 1000, 900, 100], scan = { me: { id: 1, pts: 1000, eco: 900, mil: 100 }, al: [], pl: [me], ps: [] }, u = { newbieProtectionLimit: 5e5, newbieProtectionHigh: 5e4, systems: 499 }, x = (f, mil = 90, pts = 1000) => [2, 'X', f, 9, pts, 900, mil, 5, 1, 0], ok = (f, mil, pts, w) => E.prey(scan, x(f, mil, pts), u, w);
+  assert(ok('h') && !ok('') && ok('', 40) && !ok('h', 120) && !ok('h', 90, 1000, { str: .25 })); assert(!ok('n', 40) && !ok('s', 40) && !ok('hs', 40)); assert(ok('o', 40, 9000) && !ok('', 40, 9000));
+  const at = f => E.rivals({ speed: 10, tech: { combustion: 5 }, p: { coord: '1:1:1', l: { smallCargo: 5 }, res: [0, 0, 0] } }, { ...scan, pl: [me, x(f, 40)], ps: [[1, 5, 5, 1]] }, u)[0]; assert.equal(Math.round(at('h').loot[0] / at('').loot[0] * 2), 3);
+  const s = { speed: 10, tech: { combustion: 8, impulse: 6, weapon: 5, shield: 5, armour: 5 }, p: { coord: '1:1:1', l: { cruiser: 60, recycler: 50 }, res: [0, 0, 9e5] } }, t = h => E.tryFleet(s, { at: '1:5:5', res: [0, 0, 0], pct: 50, fleet: { cruiser: 5 }, def: {}, tech: {}, pts: 1000, hon: h }, { cruiser: 60 }, u, 3);
+  assert(t(false).flee && t(false).harvest[0] === 0 && !t(true).flee && t(true).harvest[0] > 0);
+}
+{ // riempito il primo raid i cargo si alternano alle miniere; prima vengono solo loro
+  const s = k => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, need: { t: { smallCargo: 60 }, why: [['smallCargo', 60, 'per i raid']], now: ['smallCargo'], one: 60000 }, tech: { energy: 1, combustion: 3, spy: 2, computer: 3 }, p: { main: true, temp: 40, l: { metal: 9, crystal: 8, deut: 8, solar: 12, mStore: 3, cStore: 2, dStore: 2, robot: 2, shipyard: 3, lab: 2, smallCargo: k }, res: [9000, 5000, 9000] } });
+  assert.equal(E.plan(s(2), 1)[0].id, 'smallCargo'); assert(['metal', 'crystal', 'deut', 'solar'].includes(E.plan(s(12), 1)[0].id)); assert(E.plan(s(12), 20).some(x => x.id === 'smallCargo'));
+}
 { // dopo l'ultima tappa il piano continua: ricerche che salgono con la produzione, mai un punto finale
   const t = {}, l = {}; for (const f of E.PHASES) for (const [k, n] of Object.entries(f.t)) if (E.I[k]) (E.I[k].q === 'r' ? t : l)[k] = Math.max(n, (E.I[k].q === 'r' ? t : l)[k] || 0);
   Object.assign(t, { energy: 12, laser: 12, ion: 5, hyper: 8, combustion: 6, impulse: 6, hyperDrive: 7, astro: 19, graviton: 1 }); Object.assign(l, { metal: 38, crystal: 33, deut: 32, solar: 30, robot: 10, shipyard: 12, lab: 16, sat: 9000, rocket: 9000, lightLaser: 9000, heavyLaser: 900, gauss: 900, plasmaCannon: 200, smallDome: 1, largeDome: 1 });

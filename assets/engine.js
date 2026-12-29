@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 62; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 63; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -376,7 +376,7 @@ function currentGoal(s) {
   const mates = (k < 0 || k > 1) && allyWork(s); if (mates) return { ...mates, ...(k < 0 ? {} : { k }) };
   if (hunt && Object.keys(hunt.t).some(id => WARSHIP.test(id))) return { ...hunt, ...(k < 0 ? {} : { k }) }; // un posto in più non serve se tutti i bersagli aspettano navi da guerra
   // un Cargo costa 4.000 e a ogni raid ne riporta più di 5.000: finché non riempiono un raid per ogni posto vengono prima di tutto, tranne un posto in più che costi meno di tre cargo
-  if (hunt && CARGO.reduce((a, id) => a + lvl(s, id) * room(s, id), 0) < Math.min(s.need.one, 60000) * (1 + lvl(s, 'computer')) && !(eye && eye.t.computer && msu(cost('computer', eye.t.computer)) < 3 * msu(cost('smallCargo', 1)))) return { ...hunt, ...(k < 0 ? {} : { k }) };
+  if (hunt && CARGO.reduce((a, id) => a + lvl(s, id) * room(s, id), 0) < Math.min(s.need.one, 60000) * (1 + lvl(s, 'computer')) && !(eye && eye.t.computer && msu(cost('computer', eye.t.computer)) < 3 * msu(cost('smallCargo', 1)))) return { ...hunt, mix: true, ...(k < 0 ? {} : { k }) };
   if (eye) return { ...eye, ...(k < 0 ? {} : { k }) };
   if (hunt) return { ...hunt, ...(k < 0 ? {} : { k }) }; // raid pronti che aspettano solo le navi: si ripagano prima di qualsiasi miniera
   const keep = keepUp(s); if (keep) return { ...keep, ...(k < 0 ? {} : { k }) };
@@ -433,6 +433,9 @@ function makeRoom(s, st) {
   if (left > 1) return st; // l'ultimo campo resta per quando il Terraformatore sarà possibile
   const d = defence(s).list.find(x => !I[x.id].max && !s.skip?.has('s')); return d ? { id: d.id, n: Math.max(10, d.n - d.have), why: 'Campi finiti: qui le risorse vanno in difese o ad altri pianeti' } : st;
 }
+// Provati in simulazione a code vere: a 15 giorni +10% di punti a velocità 8-10, +23% a velocità 4, uguale a velocità 1.
+const MIX = 6; // ore: una miniera che si ripaga prima si alterna ai cargo
+const MEANTIME = 3; // una miniera passa davanti se si ripaga entro tre volte l'attesa del passo in programma
 function nextStep(s) {
   const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s);
   let miss = missing(s, goal.t);
@@ -443,12 +446,16 @@ function nextStep(s) {
   const left = miss.reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / msu(prod);
   // Percorso guidato: una tappa parte quando costa poche ore di produzione, altrimenti conviene prima ciò che rende (provato in simulazione: più punti a parità di giorni).
   const now = goal.urgent || (s.goal === 'guided' ? left / (s.emp || 1 + 0.4 * (s.nPlanets - 1)) <= Math.max((goal.h || s.step || STEP) / s.speed, mine.payback / SLOW) : mine.payback >= left);
-  if (miss.length && (now || miss[0].id === 'colonize')) st = { ...miss[0], why: `Serve per: ${goal.n}` };
+  // Riempito il primo raid, i cargo per gli altri posti si alternano alle miniere che si ripagano in fretta: altrimenti l'economia resta ferma per ore.
+  const grow = goal.mix && !skip && mine.id !== 'colonize' && mine.payback < MIX && CARGO.reduce((a, id) => a + lvl(s, id) * room(s, id), 0) >= Math.min(s.need.one, 60000);
+  if (!grow && miss.length && (now || miss[0].id === 'colonize')) st = { ...miss[0], why: `Serve per: ${goal.n}` };
   else {
     st = { id: mine.id, n: mine.n, why: mine.why ? `${mine.why} si ripaga in ${days(mine.payback)}` : `Si ripaga in ${days(mine.payback)}` };
     if (st.id === 'colonize') return st;
   }
   if (st.id === 'colonize') return st;
+  // Se il passo deve aspettare le sue risorse, intanto una miniera che si ripaga in tempi simili: metterne da parte per ore e lasciare ferme le altre code costa più della miniera.
+  if (!goal.urgent && !skip && mine.id !== 'colonize' && st.id !== mine.id && I[st.id]) { const c = cost(st.id, I[st.id].q === 's' ? 1 : st.n), wait = Math.max(0, ...c.map((x, i) => x > s.p.res[i] ? (x - s.p.res[i]) / Math.max(prod[i], 1e-9) : 0)); if (mine.payback < wait * MEANTIME) st = { id: mine.id, n: mine.n, why: `Si ripaga in ${days(mine.payback)}, intanto che arrivano le risorse per: ${I[st.id].n}` }; }
   if (!goal.urgent) st = quicker(s, st) || st;
   st = makeRoom(s, st);
   if (st.id === 'graviton') { const e = energy(s), gap = 300000 * 3 ** (st.n - 1) - (e.made - e.used); if (gap > 0) st = { id: 'sat', n: Math.ceil(gap / satEnergy(s)), why: 'La Tecnologia gravitonica chiede 300.000 di energia libera' }; }
@@ -544,8 +551,9 @@ function filler(s, steps) {
   return best;
 }
 // fill = si può usare il laboratorio fermo per una ricerca fuori dal piano
-function startable(s, steps, busy = {}, fill = false) {
-  let res = [...s.p.res]; const out = {};
+// can = quali attività si possono avviare: con questo, ciò che avanza va in difese finché non superano la misura normale
+function startable(s, steps, busy = {}, fill = false, can = null) {
+  let res = [...s.p.res], ships = [0, 0, 0]; const out = {}; // ships = navi del piano che aspettano risorse: le difese non gliele portano via
   for (const x of steps) {
     const q = I[x.id]?.q; if (!q) continue;
     const pay = x.cost.every((c, i) => c <= res[i]), site = ['shipyard', 'nanite'];
@@ -553,7 +561,12 @@ function startable(s, steps, busy = {}, fill = false) {
       && !(q === 'r' && (busy.lab || out.b?.id === 'lab')) && !(x.id === 'lab' && (busy.r > 0 || out.r)) && !(q === 's' && (busy.site || site.includes(out.b?.id))) && !(site.includes(x.id) && (busy.s > 0 || out.s))
       && (!MINES.includes(x.id) || (a => a.made >= a.used)(energy(withLevel(s, x.id, x.n))));
     if (ok) out[q] = x;
-    if (ok || q !== 's' || pay) res = res.map((r, i) => Math.max(0, r - x.cost[i]));
+    if (ok || q !== 's' || pay) res = res.map((r, i) => Math.max(0, r - x.cost[i])); else ships = ships.map((v, i) => v + x.cost[i]);
+  }
+  if (can?.({ id: 'rocket' }) && !out.s && !(busy.s > 0) && !busy.site && !['shipyard', 'nanite'].includes(out.b?.id) && s.p.l.shipyard > 0 && s.goal !== 'eco') {
+    const lot = defence(s).list.map(x => { const c = cost(x.id, 1), n = Math.min(x.n - x.have, ...c.map((v, i) => v ? Math.floor((res[i] - ships[i]) / v) : Infinity)); return { id: x.id, n, cost: cost(x.id, Math.max(0, n)), start: 0, why: 'Risorse che avanzano al piano: protette in difese invece che ferme a terra' }; })
+      .filter(x => x.n > 0 && msu(x.cost) >= .25 * msu(production(s)) && !s.skip?.has(x.id)).sort((a, b) => msu(b.cost) - msu(a.cost))[0];
+    if (lot) { out.s = { ...lot, dur: duration(s, lot.id, lot.n) }; res = res.map((x, i) => x - lot.cost[i]); }
   }
   if (fill && !out.r && !(busy.r > 0) && !busy.lab && out.b?.id !== 'lab') { const x = filler({ ...s, p: { ...s.p, res: res.map((v, i) => Math.max(v, s.p.res[i] - (out.b?.cost[i] || 0) - (out.s?.cost[i] || 0))) } }, steps); if (x) out.r = x; }
   return out;
@@ -606,20 +619,20 @@ const maps = new WeakMap(); // coordinate -> giocatore, una volta per ogni lettu
 const holder = (scan, at) => { if (!scan?.ps) return null; if (!maps.has(scan)) maps.set(scan, new Map(scan.ps.map(x => [`${x[0]}:${x[1]}:${x[2]}`, x[3]]))); return scan.pl[maps.get(scan).get(at)] || null; };
 function tooStrong(scan, at, u = {}) {
   const x = scan?.me && holder(scan, at), k = scan?.me && protection(scan.me.pts, u);
-  return !!(x && k && x[0] !== scan.me.id && !/[ivba]/i.test(x[2]) && x[4] > scan.me.pts * k);
+  return !!(x && k && x[0] !== scan.me.id && !/[ivbao]/i.test(x[2]) && (/s/.test(x[2]) || x[4] > scan.me.pts * k));
 }
 // Un attivo si può attaccare se il gioco lo permette (protezione principianti nei due sensi), non è alleato e ha un punteggio militare non superiore al mio: può rispondere.
-function prey(scan, x, u = {}, { ally = 'none', str = .5 } = {}) { // ally: none = solo senza alleanza, small = anche fino a 5 membri, any = tutti; str = quota massima del mio punteggio militare
+function prey(scan, x, u = {}, { ally = 'none', str = .5 } = {}) { // ally: none = solo senza alleanza, small = anche fino a 5 membri, any = tutti; str = quota massima del mio punteggio militare: con la scelta normale un onorevole (h) vale anche alla pari, perché rende il 75% e punti onore. n e s = debole e forte: il gioco li protegge o fa perdere la protezione a me. o = fuorilegge, senza protezione
   const me = scan.me, mine = protection(me.pts, u), his = protection(x[4], u);
-  return x[0] !== me.id && !/[ivba]/i.test(x[2]) && !(me.al && x[9] === me.al) && (!x[9] || ally === 'any' || (ally === 'small' && (scan.al?.find(a => a[0] === x[9])?.[6] ?? 99) <= 5)) && x[6] <= me.mil * str && !(mine && x[4] > me.pts * mine) && !(his && me.pts > x[4] * his);
+  return x[0] !== me.id && !/[ivbans]/i.test(x[2]) && !(me.al && x[9] === me.al) && (!x[9] || ally === 'any' || (ally === 'small' && (scan.al?.find(a => a[0] === x[9])?.[6] ?? 99) <= 5)) && x[6] <= me.mil * (str === .5 && /h/.test(x[2]) ? 1 : str) && (/o/.test(x[2]) || (!(mine && x[4] > me.pts * mine) && !(his && me.pts > x[4] * his)));
 }
 // Chi gioca spende: si stimano solo 4 ore di produzione, contro le 10 di un inattivo.
 function rivals(s, scan, u = {}, skip = new Set(), count = 5, who) {
   const from = coord(s.p.coord), out = []; if (!scan || !from) return out;
   for (const [g, sy, p, k] of scan.ps) {
     const x = scan.pl[k], at = `${g}:${sy}:${p}`; if (g !== from[0] || skip.has(at) || !prey(scan, x, u, who)) continue;
-    const f = flight(s, { smallCargo: 1 }, distance(from, [g, sy, p], u), 100, true, u), loot = guessOutput(x[5] / x[8], u.speed || s.speed).map(v => v * 2), sum = loot.reduce((a, b) => a + b, 0);
-    out.push({ at, name: x[1], sec: f.sec, loot, score: msu(loot) * (x[6] / x[8] * 1000 < sum * 4 ? 1 : .15) / (f.sec * 2 + 600) });
+    const f = flight(s, { smallCargo: 1 }, distance(from, [g, sy, p], u), 100, true, u), hon = /h/.test(x[2]), loot = guessOutput(x[5] / x[8], u.speed || s.speed).map(v => v * (hon ? 3 : 2)), sum = loot.reduce((a, b) => a + b, 0);
+    out.push({ at, name: x[1], sec: f.sec, loot, hon, score: msu(loot) * (x[6] / x[8] * 1000 < sum * 4 ? 1 : .15) / (f.sec * 2 + 600) });
   }
   return out.sort((a, b) => b.score - a.score).slice(0, count);
 }
@@ -918,12 +931,14 @@ function tryFleet(s, r, fleet, u = {}, runs = 5) {
   const sim = total(foe) ? simulate({ units: fleet, ...military(s.tech, s.cls) }, { units: foe, ...military(r.tech || {}, r.cls) }, runs) : { win: 1, lose: 0, lostA: {}, lostD: {} };
   const hold = Object.entries(fleet).reduce((x, [id, n]) => x + (n - (sim.lostA[id] || 0)) * room(s, id), 0) - fl.fuel;
   const loot = r.res.map(x => x * r.pct / 100), k = sim.win * Math.min(1, Math.max(0, hold) / Math.max(1, loot[0] + loot[1] + loot[2])), take = loot.map(x => x * k);
-  const deb = [0, 0]; for (const o of [sim.lostA, sim.lostD]) for (const [id, n] of Object.entries(o)) { const c = I[id]?.c || [5e6, 4e6], q = I[id]?.d ? (u.debrisFactorDef || 0) : (u.debrisFactor ?? .3); deb[0] += c[0] * n * q; deb[1] += c[1] * n * q; }
+  // Ritirata tattica: sotto il limite della protezione principianti una flotta attaccata con 5 volte la sua forza può andarsene, tranne negli scontri onorevoli. I suoi detriti allora non si contano.
+  const flee = r.pts < (u.newbieProtectionLimit || 0) && !r.hon && msu(worth(fleet)) >= 5 * msu(worth(r.fleet));
+  const deb = [0, 0]; for (const o of [sim.lostA, sim.lostD]) for (const [id, n] of Object.entries(o)) { if (flee && o === sim.lostD && !I[id]?.d) continue; const c = I[id]?.c || [5e6, 4e6], q = I[id]?.d ? (u.debrisFactorDef || 0) : (u.debrisFactor ?? .3); deb[0] += c[0] * n * q; deb[1] += c[1] * n * q; }
   // i detriti sono il guadagno vero contro le flotte: contano quelli che le mie Riciclatrici possono caricare, al 60% perché li può prendere anche un altro
   const sum = deb[0] + deb[1], bring = sum ? Math.min(1, (s.p.l.recycler || 0) * room(s, 'recycler') / sum) * .6 : 0, harvest = deb.map(x => x * bring);
   const k2 = u.learn || {}; if (k2.loot) take.forEach((x, i) => { take[i] = x * k2.loot; }); // correzioni imparate dalle battaglie vere
   const lost = worth(sim.lostA).map(x => x * (k2.loss || 1)), gain = msu(take) + msu([...harvest, 0]) - msu(lost) - (fl.fuel * 3);
-  return { fleet, ...sim, take, lost, harvest, debris: deb, recyclers: Math.ceil((deb[0] + deb[1]) / room(s, 'recycler')), sec: fl.sec, fuel: fl.fuel, gain, perHour: gain / Math.max(1 / 60, fl.sec / 1800) };
+  return { fleet, ...sim, take, lost, harvest, flee: flee && total(r.fleet) > 0, debris: deb, recyclers: Math.ceil((deb[0] + deb[1]) / room(s, 'recycler')), sec: fl.sec, fuel: fl.fuel, gain, perHour: gain / Math.max(1 / 60, fl.sec / 1800) };
 }
 // Il bersaglio dopo un'ondata: le navi non tornano, le difese quasi tutte sì. Si contano tutte in piedi.
 const aftermath = (r, take) => ({ ...r, fleet: {}, res: r.res.map((x, k) => Math.max(0, x - take[k])) });

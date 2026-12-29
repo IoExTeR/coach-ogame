@@ -300,7 +300,7 @@
     const icon = parse(g('characterclass')).icon, st = box.querySelector('[class*="status_abbr_"]')?.className || '';
     return { id: g('hashcode') || g('coordinates') + g('datetime'), at: g('coordinates'), moon: g('targetplanettype') === '3', name: g('playername') || '', time: Number(g('datetime')) * 1000, res: ['metal', 'crystal', 'deuterium'].map(k => Number(g(k)) || 0),
       pct: Number(g('loot')) || 50, activity: Number(g('activity') ?? -1), fleet: pick(g('fleet')), def: pick(g('defense')), tech: pick(g('research')), hidFleet: flag(g('hiddenships')), hidDef: flag(g('hiddendef')),
-      cls: { miner: 'collector', warrior: 'general', explorer: 'explorer' }[icon] || 'none', vac: /vacation/.test(st), idle: /inactive/.test(st) };
+      cls: { miner: 'collector', warrior: 'general', explorer: 'explorer' }[icon] || 'none', vac: /vacation/.test(st), idle: /inactive/.test(st), hon: /honorable/.test(st) };
   });
 
   // rapporti di battaglia: navi prima e perse di ogni parte, ricerche, bottino, detriti e luna. Le quantità vengono dai round, gli altri campi non le riportano giuste.
@@ -339,7 +339,10 @@
     }
     const act = {}; // minuti dall'ultima attività su pianeta o luna: 10 = meno di un quarto d'ora fa
     for (const a of document.querySelectorAll('[id^="galaxyRow"] .activity')) { const k = Number(a.closest('[id^="galaxyRow"]').id.replace('galaxyRow', '')), m = a.classList.contains('minute15') ? 10 : parseInt(a.textContent.replace(/\D/g, ''), 10); if (k > 0 && k < 16 && m >= 0 && m < 61) act[k] = Math.min(act[k] ?? 99, m); }
-    out.gal = { g: gx, s: sx, act, deb, busy: [...rows].filter(r => r.childElementCount).map(r => Number(r.closest('[id^="galaxyRow"]').id.replace('galaxyRow', ''))).filter(x => x > 0 && x < 16) };
+    // simboli accanto ai nomi, dalle classi del gioco (uguali in tutte le lingue): i I v b a o come nei dati pubblici, h onorevole (po), n debole, s forte
+    const SIGN = { inactive: 'i', longinactive: 'I', vacation: 'v', banned: 'b', admin: 'a', outlaw: 'o', honorableTarget: 'h', noob: 'n', strong: 's' }, sign = {};
+    for (const e of document.querySelectorAll('[id^="galaxyRow"] [class*="status_abbr_"]')) { const k = Number(e.closest('[id^="galaxyRow"]').id.replace('galaxyRow', '')), c = SIGN[e.className.match(/status_abbr_(\w+)/)[1]] || ''; if (k > 0 && k < 16 && !(sign[k] ??= '').includes(c)) sign[k] += c; }
+    out.gal = { g: gx, s: sx, act, deb, sign, busy: [...rows].filter(r => r.childElementCount).map(r => Number(r.closest('[id^="galaxyRow"]').id.replace('galaxyRow', ''))).filter(x => x > 0 && x < 16) };
   }
   const alarm = document.getElementById('attack_alert');
   if (alarm) out.alert = !alarm.classList.contains('noAttack');
