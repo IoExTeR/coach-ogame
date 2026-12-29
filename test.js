@@ -201,6 +201,11 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   }
   const s = need(), a = E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo; s.p.l.smallCargo = 60; assert(E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo < a, 'i leggeri che ci sono già contano');
 }
+{ // ogni coda ha sempre un prossimo passo utile, anche se il piano ne guarda altri
+  const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, tech: { energy: 3, computer: 6 }, p: { main: true, temp: 40, l: { metal: 13, crystal: 13, deut: 9, solar: 15, mStore: 5, cStore: 4, dStore: 4, robot: 4, shipyard: 4, lab: 4 }, res: [3e3, 2e3, 2e4] } };
+  const P = E.allQueues(s, [{ id: 'smallCargo', n: 1, start: 0, dur: 0, cost: [2e3, 2e3, 0] }]); assert.deepEqual(P.map(x => E.I[x.id].q), ['s', 'b', 'r']); assert(P.every(x => x.start >= 0 && x.start < 1000 && x.cost.length === 3));
+  assert.equal(E.allQueues(s, P).length, 3);
+}
 { // le tecnologie che servono ai raid non rubano la precedenza alla prima colonia: il limite segue la velocità
   const s = (k, n = 1, x = {}) => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: n, spyAim: 8, need: { t: {}, why: [], now: [], one: 60000, slots: 11 }, tech: { energy: 1, combustion: 3, spy: 5, computer: k }, p: { main: true, temp: 40, l: { metal: 14, crystal: 12, deut: 10, solar: 16, mStore: 4, cStore: 3, dStore: 3, robot: 3, shipyard: 3, lab: 3, smallCargo: 40 }, res: [9e4, 5e4, 5e4] }, ...x });
   assert.deepEqual(E.currentGoal(s(2)).t, { computer: 3 }); assert(!E.currentGoal(s(8)).t.computer && !E.currentGoal(s(8)).t.spy);

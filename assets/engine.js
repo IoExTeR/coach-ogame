@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 67; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 68; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -537,6 +537,15 @@ function plan(s, count) {
   }
   return out;
 }
+// Una coda senza voci nel piano resterebbe ferma: in fondo si aggiunge il suo prossimo passo utile, che parte con ciò che avanza.
+function allQueues(s, steps) {
+  const out = [...steps];
+  for (const q of s.p.main ? ['b', 'r'] : ['b']) if (!s.skip && !out.some(x => I[x.id]?.q === q)) {
+    const x = nextStep({ ...s, skip: new Set(['b', 'r', 's', 'colonize'].filter(y => y !== q)) }); if (I[x.id]?.q !== q || x.n !== lvl(s, x.id) + 1) continue;
+    const c = cost(x.id, x.n), pr = production(s); out.push({ ...x, cost: c, dur: duration(s, x.id, x.n), start: Math.max(s.free?.[q] || 0, ...c.map((v, i) => v > s.p.res[i] ? (v - s.p.res[i]) / Math.max(pr[i], 1e-9) : 0)) });
+  }
+  return out;
+}
 
 // Cosa avviare adesso: la prima mossa possibile per ogni coda libera. Le mosse che vengono prima nel piano tengono da parte le loro risorse.
 // Laboratorio fermo in attesa di risorse: intanto una ricerca breve ed economica che servirà comunque, se finisce prima che tocchi a quella del piano.
@@ -1036,4 +1045,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
