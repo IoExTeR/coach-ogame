@@ -1100,13 +1100,19 @@ function pilotNow() {
 }
 // Le code che il gioco fa andare insieme: una costruzione e un cantiere per pianeta, una ricerca per tutto l'impero, un volo per posto flotta.
 function lanes() {
-  const now = Date.now(), J = st.jobs.filter(j => j.end > now), n = st.planets.length, of = q => J.filter(j => I[j.id].q === q), site = new Set(J.filter(j => ['shipyard', 'nanite'].includes(j.id)).map(j => j.pi)).size === n, lab = J.some(j => j.id === 'lab');
+  const now = Date.now(), J = st.jobs.filter(j => j.end > now), n = st.planets.length, of = q => J.filter(j => I[j.id].q === q), lab = J.some(j => j.id === 'lab');
   // perché una coda è ferma: la prossima voce del piano, cosa le manca e quando parte
-  const waits = q => { const blind = st.planets.find((p, i) => unread(i).length); if (blind) return `libera: prima devo leggere le pagine di ${esc(blind.name)}`; for (let i = 0; i < n; i++) { const p = st.planets[i]; if ((q === 'r' && i !== home()) || of(q).some(j => j.pi === i)) continue; const P = planFor(i, 20), x = P.find(y => I[y.id]?.q === q); if (!x) continue;
-    const miss = x.cost.map((c, k) => [c - p.res[k], ['metallo', 'cristallo', 'deuterio'][k]]).filter(y => y[0] > 0), f = P.find(y => I[y.id] && I[y.id].q !== q), who = part(x.id), off = autoOn() && !does(who), no = `${p.pid}.${x.id}`;
-    return `libera${n > 1 && q !== 'r' ? ` su ${esc(p.name)}` : ''}. Prossima: <b>${label(x)}</b>, ${off ? `ma ${JOBS[who][0]} adesso è su Manuale o fuori fascia` : held(no) ? `il gioco non l'ha accettata, riprovo alle ${clock(st.pilotSkip[no]).slice(0, 5)}` : miss.length ? `mancano ${miss.map(y => `${num(y[0])} ${y[1]}`).join(' e ')}, verso le ${clock(now + x.start * H).slice(0, 5)}` : x.start > .1 && f ? `verso le ${clock(now + x.start * H).slice(0, 5)}: prima ${label(f)}, che fa crescere di più` : 'parte al prossimo giro'}`; } return of(q).length < (q === 'r' ? 1 : n) ? (P => P ? `libera: prima il piano mette ${label(P)}` : 'libera')(planFor(home(), 1)[0]) : ''; };
-  const row = (t, max, l, stop) => `<div class="row"><div>${t}<div class="mut">${l.length ? l.map(j => `${label(j)}${n > 1 && I[j.id].q !== 'r' ? ` su ${esc(st.planets[j.pi].name)}` : ''}`).join(', ') : stop || ''}</div></div><b>${l.length} su ${max}</b></div>`;
-  return !n ? '' : `<h2>Al lavoro insieme</h2><section class="card">${row('Costruzioni', n, of('b'), waits('b'))}${row('Ricerca', 1, of('r'), lab ? 'ferma finché il laboratorio si amplia: è una regola del gioco' : waits('r'))}${row('Navi e difese', n, of('s'), site ? 'ferma finché cantiere o naniti si ampliano: è una regola del gioco' : waits('s'))}${slotsMax ? `<div class="row"><div>Flotte in volo<div class="mut">${slotsFree > 0 ? 'partono quando c\'è un bersaglio o un carico che conviene' : 'tutti i posti sono occupati'}</div></div><b>${slotsMax - slotsFree} su ${slotsMax}</b></div>` : ''}</section>`;
+  const waits = (q, i) => {
+    const u = unread(i), p = st.planets[i]; if (u.length) return `prima leggo ${u.join(', ')}, al prossimo giro`;
+    const P = planFor(i, 20), x = P.find(y => I[y.id]?.q === q), f = P.slice(0, x ? P.indexOf(x) : 4).filter(y => I[y.id] && I[y.id].q !== q).sort((a, b) => msu(b.cost) - msu(a.cost))[0]; // il motivo vero è la spesa più grande che viene prima
+    if (!x) return f ? `libera: prima il piano mette ${label(f)}` : 'libera';
+    const miss = x.cost.map((c, k) => [c - p.res[k], ['metallo', 'cristallo', 'deuterio'][k]]).filter(y => y[0] > 0), who = part(x.id), off = autoOn() && !does(who), no = `${p.pid}.${x.id}`;
+    return `libera. Prossima: <b>${label(x)}</b>, ${off ? `ma ${JOBS[who][0]} adesso è su Manuale o fuori fascia` : held(no) ? `il gioco non l'ha accettata, riprovo alle ${clock(st.pilotSkip[no]).slice(0, 5)}` : miss.length ? `mancano ${miss.map(y => `${num(y[0])} ${y[1]}`).join(' e ')}, verso le ${clock(now + x.start * H).slice(0, 5)}` : x.start > .1 && f ? `verso le ${clock(now + x.start * H).slice(0, 5)}: prima ${label(f)}, che fa crescere di più` : 'parte al prossimo giro'}`;
+  };
+  const row = (t, l, stop) => `<div class="row"><div>${t}<div class="mut">${l.length ? l.map(j => `<b class="ok">${label(j)}</b>, finisce alle ${clock(j.end).slice(0, 5)}`).join(', ') : stop}</div></div><b>${l.length ? 'attiva' : 'libera'}</b></div>`;
+  const here = (q, i) => of(q).filter(j => j.pi === i), site = i => J.some(j => j.pi === i && ['shipyard', 'nanite'].includes(j.id));
+  if (!n) return '';
+  return `<h2>Al lavoro insieme</h2><section class="card">${row('Ricerca, per tutto l\'impero', of('r'), lab ? 'ferma finché il laboratorio si amplia: è una regola del gioco' : waits('r', home()))}${slotsMax ? `<div class="row"><div>Flotte in volo<div class="mut">${slotsFree > 0 ? 'partono quando c\'è un bersaglio o un carico che conviene' : 'tutti i posti sono occupati'}</div></div><b>${slotsMax - slotsFree} su ${slotsMax}</b></div>` : ''}</section>${st.planets.map((p, i) => `<section class="card"><b class="t">${esc(p.name)}</b>${n > 1 ? `<p class="mut">${esc(p.coord || '')}${i === home() ? ', pianeta principale' : ', colonia'}${now - p.born < 24 * H ? `, fondata alle ${clock(p.born).slice(0, 5)}` : ''}${p.seen?.metal ? `. Metallo ${num(p.res[0])}, cristallo ${num(p.res[1])}, deuterio ${num(p.res[2])}` : ''}</p>` : ''}${row('Costruzioni', here('b', i), waits('b', i))}${row('Navi e difese', here('s', i), site(i) ? 'ferme finché cantiere o naniti si ampliano: è una regola del gioco' : waits('s', i))}</section>`).join('')}`;
 }
 let laneMemo = ['', 0, '']; // la Diretta si riscrive ogni secondo, il piano no
 function laneCard() { const k = JSON.stringify([st.jobs.map(j => j.end), st.planets.map(p => p.l), slotsFree, st.pilot]); if (k !== laneMemo[0] || Date.now() - laneMemo[1] > 20000) laneMemo = [k, Date.now(), lanes()]; return laneMemo[2]; }
@@ -1238,6 +1244,7 @@ function fromGame(json) {
   if (!tour) st.last = now;
   st.hits = (st.hits || []).filter(h => now - h.at < 86400000);
   if (old.length && st.planets.length > old.length) for (const p of st.planets) if (p.l.colony) { p.l.colony--; break; }
+  if (old.length) for (const p of st.planets) if (!old.some(o => o.pid === p.pid)) { p.born = now; note('b', `Fondata una colonia: ${p.name} a ${p.coord}. Adesso ci costruisco sopra`, now); }
   st.jobs = st.jobs.map((j, i) => ({ ...j, pi: st.planets.findIndex(p => p.pid === owner[i]) })).filter(j => j.pi >= 0);
   tick();
   const i = st.planets.findIndex(p => p.pid === d.pid), p = st.planets[i];
