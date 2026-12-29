@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 58; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 59; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -256,8 +256,8 @@ function fleetNeed(s, w) {
   const night = sum(pr.map((x, i) => Math.min(x * 10, caps(s)[i]))), trips = sum(w.raids || []), exp = (w.exp || 0) * (w.each || 0), max = Math.floor(day * (trips ? 1.5 : .5) / msu(cost('largeCargo', 1)));
   const want = Math.max(night, trips + exp) * 1.05 / hold, n = Math.max(5, step(Math.min(want, Math.max(5, max)))); // mezza giornata di produzione in cargo, una e mezza se ci sono raid che li ripagano
   t.largeCargo = n; why.push(['largeCargo', n, night > trips + exp ? 'per portare via le risorse di notte' : [trips ? `${w.raids.length} raid` : '', exp ? `${w.exp} spedizioni` : ''].filter(Boolean).join(' e ') + ' insieme']);
-  const rec = Math.max(1, Math.min(step(Math.max(1, (w.debris || 0) / room(s, 'recycler'))), Math.floor(day / 4 / msu(cost('recycler', 1)))));
-  t.recycler = rec; why.push(['recycler', rec, w.debris ? 'per i detriti visti in Galassia' : 'una basta finché non ci sono detriti']);
+  const rec = Math.max(1, Math.min(step(Math.max(1, (w.debris || 0) / room(s, 'recycler'))), Math.floor(day / 4 / msu(cost('recycler', 1)))), Math.min(30, Math.floor(day * .08 / msu(cost('recycler', 1))))); // crescono con l'impero: raccolgono dopo ogni attacco, proprio o altrui
+  t.recycler = rec; why.push(['recycler', rec, w.debris ? 'per i detriti visti in Galassia' : rec > 1 ? 'crescono con la produzione: ripuliscono dopo ogni battaglia' : 'una basta finché non ci sono detriti']);
   // Flotta madre: il suo valore segue la produzione dell'impero. Con due pianeti vale poche ore, con nove circa tre giorni.
   if (w.army && s.nPlanets >= 2) {
     const wing = !missing(s, I.battlecruiser.p).length, mix = wing ? { cruiser: .25, battleship: .3, battlecruiser: .3, lightFighter: .15 } : { cruiser: .35, battleship: .5, lightFighter: .15 }, sum = day * Math.min(3, (s.nPlanets - 1) * .35);

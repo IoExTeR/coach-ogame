@@ -426,21 +426,25 @@
 
   // Autopilota: preme Avanti e Invia come farebbe il giocatore, solo se la pagina mostra proprio il volo chiesto. Agli avvisi del gioco (bersaglio forte, troppi attacchi) non risponde: il volo resta fermo.
   function sendFleet() {
-    const want = { m: Number(args.get('mission')), at: ['galaxy', 'system', 'position'].map(k => Number(args.get(k))).join(':') }; let step = 0; const start = Date.now();
+    const want = { m: Number(args.get('mission')), at: ['galaxy', 'system', 'position'].map(k => Number(args.get(k))).join(':') }; let step = 0; const start = Date.now(), land = extra[0] === 5 && extra[7] > 1e9 ? extra[7] : 0;
     if (![1, 2, 3, 4, 6, 7, 8, 15].includes(want.m)) return;
     const type = Number(args.getAll('type').at(-1));
     const t = setInterval(() => {
       try {
         const f = typeof fleetDispatcher === 'undefined' ? null : fleetDispatcher, b = id => document.getElementById(id);
         if (!args.toString().includes('am2')) { clearInterval(t); const ok = f && b('continueToFleet2') && b('sendFleet'); if (!ok) try { sessionStorage.coachOutline = outline(); } catch (e) { /* resta senza pagina */ } return why(ok ? 'PROVA ok' : `PROVA ${f ? 'pulsanti' : 'modulo'} assenti`); } // controllo generale: nessuna nave, nessun invio
-        if (Date.now() - start > 15000) { clearInterval(t); return why(!f ? 'modulo Flotta non riconosciuto' : want.m === 2 && !(Number(f.union) > 0) ? 'il gruppo non è tra quelli a cui puoi unirti' : `invio fermo: passo ${f.currentPage}, navi ${f.shipsToSend.length}, missione ${f.mission} invece di ${want.m}, bersaglio ${[f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':')}`); }
+        if (Date.now() - start > (land ? 18000 : 15000)) { clearInterval(t); return why(!f ? 'modulo Flotta non riconosciuto' : want.m === 2 && !(Number(f.union) > 0) ? 'il gruppo non è tra quelli a cui puoi unirti' : `invio fermo: passo ${f.currentPage}, navi ${f.shipsToSend.length}, missione ${f.mission} invece di ${want.m}, bersaglio ${[f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':')}`); }
         if (!f || !f.shipsToSend.length || f.fetchTargetPlayerDataTimeout || (extra[0] === 5 && !window.coachLoaded)) return;
         const at = [f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':');
         if (step === 0 && f.currentPage === 'fleet1' && !b('continueToFleet2').classList.contains('off')) { step = 1; b('continueToFleet2').click(); return; }
         if (want.m === 2 && !(Number(f.union) > 0)) return; // senza il gruppo scelto non si parte: diventerebbe un attacco da soli
         if (step !== 1 || f.currentPage !== 'fleet2' || Number(f.mission) !== want.m || at !== want.at || (want.m !== 15 && Number(f.targetPlanet.type) !== type) || b('sendFleet').classList.contains('off')) return;
         if (f.targetIsStrong && !f.targetIsOutlaw && !f.playerIsOutlaw && f.fleetHelper.isAggressiveMission(want.m)) { /* il gioco avvisa solo se gli avvisi sono accesi nelle impostazioni */ clearInterval(t); return why('bersaglio troppo forte: attaccarlo o spiarlo toglie la protezione per 7 giorni'); }
-        clearInterval(t); answer(); rest(); b('sendFleet').click();
+        if (land) { // rinforzo o riciclatrici: contano i secondi dell'arrivo, non quelli della partenza
+          const w = land * 1000 - f.getDuration() * 1000 - serverNow(); if (!(w > -1500 && w < 16000)) { clearInterval(t); return why(w > 0 ? 'troppo presto per arrivare al secondo giusto' : 'troppo tardi per arrivare in tempo'); }
+          if (w > 300) return;
+        }
+        clearInterval(t); answer(); if (!land) rest(); b('sendFleet').click();
       } catch (e) { clearInterval(t); why('modulo Flotta: ' + e.message); }
     }, 300);
   }
