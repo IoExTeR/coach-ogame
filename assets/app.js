@@ -474,7 +474,7 @@ const labDue = i => i === home() && st.planets.some((p, k) => links[p.pid] && !u
 const raidFuel = () => Math.min(st.fuel || 0, capacity(st.planets[mainFleet()].l.dStore) * .3);
 function pilotPick(i) {
   if (doomed(i)) return null;
-  const e = exposed(i), may = x => auto(x) || (!!e && banded(part(x.id))), busy = busyOn(i), free = x => x && !held(`${st.planets[i].pid}.${x.id}`), P = planFor(i, 20).filter(may), go = startable(sim(i), P, busy, i === home() && may({ id: 'weapon' }) && !unread(i).length, may);
+  const e = exposed(i), may = x => auto(x) || (!!e && banded(part(x.id))), busy = busyOn(i), free = x => x && !held(`${st.planets[i].pid}.${x.id}`), P = planFor(i, 20).filter(x => may(x) && free(x)), go = startable(sim(i), P, busy, i === home() && may({ id: 'weapon' }) && !unread(i).length, may);
   if (go.r && labDue(i)) delete go.r;
   if (i === mainFleet() && does('raid') && !e) { const f = raidFuel(); for (const q of ['b', 'r', 's']) if (go[q]?.cost?.[2] > 0 && st.planets[i].res[2] - go[q].cost[2] < f) delete go[q]; } // il deuterio per i raid non si spende: senza carburante le spiate sono inutili
   // la fascia sta per finire: per ogni coda il lavoro del piano che copre meglio le ore di fermo
@@ -923,6 +923,7 @@ function pilotStep(first, done) {
   const t0 = Date.now(); if (!first && tour?.opened) st.lag = [...(st.lag || []), Math.min(20, (t0 - tour.opened) / 1000)].slice(-8);
   let s = first ? null : queued; queued = null;
   if (!s) { s = pilotTurn(first, done); const p = s.t > 0 || s.fly ? pace() : st.paced || 0; if (p !== (st.paced || 0)) { queued = s; st.paced = p; return { t: 0, n: -9, l: p }; } }
+  if (tour && (s.go || s.fly)) tour.at = s.go ? `${s.cp}${s.go}` : ''; // la pagina davvero aperta: un volo o un controllo a orario può averla cambiata
   if (tour) { tour.page = s.go || ''; tour.opened = s.go ? Date.now() : 0; }
   try { diary(s); } catch (e) { /* il diario non deve mai fermare un giro */ }
   return s;
@@ -1032,13 +1033,13 @@ function pilotTurn(first, done) {
       if (i >= 0) st.jobs = st.jobs.filter(y => y.q !== q || (q !== 'r' && y.pi !== i)); // la pagina può averlo già confermato: contarlo due volte falsa il piano
       if (i >= 0) st.jobs.push({ k: q + i, id: x.id, n: x.n, q, pi: i, cost: [0, 0, 0], end: Date.now() + Math.max(x.dur || 0, 1 / 60) * H }); // finché la pagina non lo conferma, evita un secondo ordine
       pilotNote(`${label(x)}${x.spare ? ' con ciò che avanza al piano' : ''}, ${x.name}: avviato.`); hold(`${x.pid}.${x.id}`, 3); again(x.pid);
-    } else { pilotNote(`${label(x)}, ${x.name}: il gioco non l'ha accettato. Riprovo tra un'ora.`); hold(`${x.pid}.${x.id}`, 60); }
+    } else { pilotNote(`${label(x)}, ${x.name}: il gioco non l'ha accettato. Riprovo tra 15 minuti, intanto vado avanti con il resto.`); hold(`${x.pid}.${x.id}`, 15); }
     best = null;
   }
   const fly = urgent => { const f = pilotFly(urgent); if (!f) return null; tour.why = 0; tour.pend = { fly: true, way: f.way, q: f.q, t: f.x.t, k: f.k, pid: f.q.match(/&cp=(\d+)/)[1], spy: /&mission=6(&|$)/.test(f.q) && [f.x.t.match(/\d+:\d+:\d+/)?.[0], +f.q.match(/&am210=(\d+)/)?.[1]] }; tour.here = ''; return { fly: f.q }; };
   if ((autoOn() || st.msgNow) && tour.pages < 80) { const w = warnNext(Date.now()) || askHelp(Date.now()); if (w) { tour.pages++; return w; } } // prima il messaggio: se si ritira non serve altro
   if ((st.order || (autoOn() && Object.keys(tour.seen).length)) && tour.pages < 80 && tour.made < 20) { const o = orders(); if (o) { tour.pages++; return o; } }
-  if (autoOn() && ++tour.pages <= 80) { const w = watch(); if (w) { if (tour.pages === 1) tour.quick = true; return w; } } // prima di tutto i controlli a orario
+  if (autoOn() && ++tour.pages <= 80) { const w = watch(); if (w) { tour.here = ''; if (tour.pages === 1) tour.quick = true; return w; } } // prima di tutto i controlli a orario
   if (autoOn() && tour.pages <= 80 && tour.made < 20 && (!tour.quick || threats().some(assault) || st.planets.some((_, i) => exposed(i)))) { // dopo un controllo a orario il resto aspetta il giro normale
     if (Object.keys(tour.seen).length) { const f = fly(true); if (f) return f; } // prima di tutto la flotta sotto attacco
     if (Object.keys(tour.seen).length) { const y = yard() || prizeWork(); if (y) return y; }
@@ -1055,7 +1056,7 @@ function pilotTurn(first, done) {
       if (unread(i).length) continue;
       const x = pilotPick(i); if (!x) continue;
       const c = PAGES[PAGE(x.id)], ship = I[x.id].q === 's';
-      if (tour.here !== p.pid + c) return go(c);
+      if (tour.here !== p.pid + c || (tour.at !== undefined && tour.at !== p.pid + c)) return go(c);
       tour.pend = { ...x, pid: p.pid, name: p.name };
       return { t: TID[x.id], n: ship ? x.n : 1, l: ship ? 0 : x.n };
     }
@@ -1074,7 +1075,7 @@ function pilotTurn(first, done) {
     // su un pianeta giovane le prime costruzioni durano pochi secondi: si resta finché finiscono e si avvia la prossima, invece di farne una a giro
     if (!brief && Date.now() - (st.began || 0) < 1.5 * MINUTE && (tour.stay || 0) < 14 && deadline(Date.now()) > Date.now() + 2 * MINUTE) for (const [i, p] of st.planets.entries()) {
       const j = st.jobs.find(j => j.q === 'b' && j.pi === i && j.end > Date.now()); if (!j || j.end - Date.now() > 40000 || unread(i).length || doomed(i) || !does('b')) continue;
-      const x = startable(sim(i), planFor(i, 20).filter(auto), { ...busyOn(i), b: 0 }).b; if (!x || held(`${p.pid}.${x.id}`)) continue;
+      const x = startable(sim(i), planFor(i, 20).filter(x => auto(x) && !held(`${p.pid}.${x.id}`)), { ...busyOn(i), b: 0 }).b; if (!x) continue;
       tour.stay = (tour.stay || 0) + 1; tour.here = p.pid + 'overview'; return { go: 'overview', cp: +p.pid };
     }
   }
@@ -1096,7 +1097,7 @@ let kick = 0, kickDue = -1, look = 0;
 // Tra quante ore una qualsiasi coda del pianeta avrà qualcosa da avviare: le risorse crescono, le code si liberano. Guarda tutte le code, non solo il primo lavoro del piano.
 function soonest(i, max = 60, none = 1) {
   if (doomed(i)) return none;
-  const s = sim(i), pr = production(s), cap = caps(s), P = planFor(i, 20).filter(auto), busy = busyOn(i), pid = st.planets[i].pid, lab = labDue(i);
+  const s = sim(i), pr = production(s), cap = caps(s), P = planFor(i, 20).filter(x => auto(x) && !held(`${st.planets[i].pid}.${x.id}`)), busy = busyOn(i), pid = st.planets[i].pid, lab = labDue(i);
   for (let m = 0; m <= max; m += m < 10 ? 2 : 5) {
     const h = m / 60, b = Object.fromEntries(Object.entries(busy).map(([k, v]) => [k, typeof v === 'number' && !['lab', 'site'].includes(k) ? v - h : v]).filter(x => x[1] > 0)), x = { ...s, p: { ...s.p, res: s.p.res.map((v, k) => v >= cap[k] ? v : Math.min(cap[k], v + pr[k] * h)) } };
     const go = startable(x, P, b, i === home() && does('r') && !unread(i).length, auto); if (go.r && lab) delete go.r;
@@ -1129,7 +1130,7 @@ function lanes() {
   // perché una coda è ferma: la prossima voce del piano, cosa le manca e quando parte
   const waits = (q, i) => {
     const u = unread(i), p = st.planets[i]; if (u.length) return `prima leggo ${u.join(', ')}, al prossimo giro`;
-    const P = planFor(i, 20), x = P.find(y => I[y.id]?.q === q), f = P.slice(0, x ? P.indexOf(x) : 4).filter(y => I[y.id] && I[y.id].q !== q).sort((a, b) => msu(b.cost) - msu(a.cost))[0]; // il motivo vero è la spesa più grande che viene prima
+    const P = planFor(i, 20), all = P.filter(y => I[y.id]?.q === q), x = all.find(y => !held(`${p.pid}.${y.id}`)) || all[0], f = P.slice(0, x ? P.indexOf(x) : 4).filter(y => I[y.id] && I[y.id].q !== q).sort((a, b) => msu(b.cost) - msu(a.cost))[0]; // il motivo vero è la spesa più grande che viene prima
     if (!x) return f ? `libera: prima il piano mette ${label(f)}` : 'libera';
     const miss = x.cost.map((c, k) => [c - p.res[k], ['metallo', 'cristallo', 'deuterio'][k]]).filter(y => y[0] > 0), who = part(x.id), off = autoOn() && !does(who), no = `${p.pid}.${x.id}`;
     return `libera. Prossima: <b>${label(x)}</b>, ${off ? `ma ${JOBS[who][0]} adesso è su Manuale o fuori fascia` : held(no) ? `il gioco non l'ha accettata, riprovo alle ${clock(st.pilotSkip[no]).slice(0, 5)}` : miss.length ? `mancano ${miss.map(y => `${num(y[0])} ${y[1]}`).join(' e ')}, verso le ${clock(now + x.start * H).slice(0, 5)}` : x.start > .1 && f ? `verso le ${clock(now + x.start * H).slice(0, 5)}: prima ${label(f)}, che fa crescere di più` : 'parte al prossimo giro'}`;
@@ -2111,8 +2112,9 @@ const DO = {
     const names = [...st.planets.map(p => p.name), ...Object.values(st.known || {}).map(x => x.n), ...(st.reports || []).map(x => x.name)].filter(x => x && x.length > 1).sort((a, b) => b.length - a.length), clean = t => names.reduce((x, n) => x.split(n).join('•'), String(t || '')).replace(/\d+:\d+:\d+/g, 'x:x:x');
     // perché ogni coda è libera o ferma, e i voli: numeri e tipi di missione, senza nomi né coordinate
     const now = Date.now(), min = t => Math.round((t - now) / 60000), piani = st.planets.map((_, i) => { if (unread(i).length) return { mancano: unread(i) }; const s = sim(i), P = planFor(i, 20), go = startable(s, P.filter(auto), busyOn(i), i === home(), auto), g = currentGoal(s); return { meta: [g.n, g.t], piano: P.map(x => [x.id, x.n, +x.start.toFixed(2), ...x.cost.map(Math.round)]), parte: Object.values(go).map(x => [x.id, x.n]), energia: energy(s), ripaga: bestMine(s) }; });
+    const seen = [], tag = at => { const k = seen.indexOf(at); return k < 0 ? seen.push(at) - 1 : k; }; // stesso numero = stesso bersaglio
     const extra = { ora: now, piani, code: $('#live') ? clean($('#live').innerText) : clean(lanes().replace(/<[^>]+>/g, ' ')), navi: need && { t: need.t, now: need.now, hunt: need.hunt, loads: need.loads, slots: need.slots }, posti: [slotsFree, slotsMax], rifiuti: Object.entries(st.pilotSkip || {}).filter(x => x[1] > now).map(x => [x[0].replace(/^\d+\./, '').replace(/\d+:\d+:\d+/g, 'x:x:x'), min(x[1])]).filter(x => /^(f\.[A-Z][a-z]+ x:x:x|\w+)$/.test(x[0])),
-      voli: (st.events || []).map(x => [x.m, x.foe ? 1 : 0, x.back ? 1 : 0, min(x.at), x.ships]), spiate: (st.reports || []).slice(0, 40).map(r => [min(r.time), r.idle ? 1 : 0, r.pct, ...(r.res || []), total(known(r.fleet || {})), total(known(r.def || {})), r.hidFleet ? 1 : 0, r.hidDef ? 1 : 0, r.activity, r.time > 0 && r.res ? verdict(r, mainFleet()).v : '']), battaglie: (st.fights || []).slice(0, 40).map(x => [x.me, min(x.t), x.win, x.loot, x.hope || 0, x.lost]) };
+      voli: (st.events || []).map(x => [x.m, x.foe ? 1 : 0, x.back ? 1 : 0, min(x.at), x.ships]), spiate: (st.reports || []).slice(0, 40).map(r => [min(r.time), r.idle ? 1 : 0, r.pct, ...(r.res || []), total(known(r.fleet || {})), total(known(r.def || {})), r.hidFleet ? 1 : 0, r.hidDef ? 1 : 0, r.activity, r.time > 0 && r.res ? verdict(r, mainFleet()).v : '', tag(r.at)]), battaglie: (st.fights || []).slice(0, 40).map(x => [x.me, min(x.t), x.win, x.loot, x.hope || 0, x.lost, tag(x.at)]) };
     native.share(JSON.stringify({ versione: VERSION, ...extra, ...Object.fromEntries(keep.map(k => [k, st[k]])), pilotLog: (st.pilotLog || []).filter(x => !/^Messaggio a | di /.test(x.t.replace(/Miniera di|Deposito di|Sintetizzatore di|Serbatoio di|Laboratorio di|Rete di/g, ''))).map(x => ({ ...x, t: clean(x.t) })), planets: st.planets.map(({ l, res, prod, temp, fields, seen }) => ({ l, res, prod, temp, fields, seen })) }));
   },
   ogame() { native ? native.openGame() : open('https://lobby.ogame.gameforge.com'); },
