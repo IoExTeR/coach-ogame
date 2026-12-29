@@ -201,6 +201,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   }
   const s = need(), a = E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo; s.p.l.smallCargo = 60; assert(E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo < a, 'i leggeri che ci sono già contano');
 }
+{ // vicino fortissimo ma poche difese: niente 300.000 risorse di antimissili per proteggerne 70.000
+  const m = (rocket, missiles) => E.plan({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 3, missiles, tech: { energy: 2, laser: 3, combustion: 5, impulse: 3, spy: 5, computer: 6, armour: 4, astro: 5 }, p: { main: true, temp: 67, l: { metal: 16, crystal: 15, deut: 11, solar: 19, mStore: 6, cStore: 5, dStore: 3, robot: 5, shipyard: 5, lab: 4, smallCargo: 60, probe: 7, rocket, lightLaser: 10 }, res: [3e5, 2e5, 1e5] } }, 40).findIndex(x => x.id === 'silo');
+  assert(m(35, 1) > 15 && m(35, 2) >= 0 && m(35, 2) < 5 && m(300, 1) >= 0 && m(300, 1) < 15, [m(35, 1), m(35, 2), m(300, 1)].join());
+}
 { // sonde necessarie: regola del gioco, sonde - differenza²: 2 flotta, 3 difese
   assert.deepEqual([[3, 1, 1], [7, 1, 1], [12, 1, 1], [19, 1, 1], [1, 1, 1], [3, 0, 1], [6, 0, 1], [5, 0, 0]].map(x => E.probesFor(...x)), [7, 12, 19, 28, 3, 4, 7, 5]);
   for (let d = 0; d < 5; d++) for (let n = 1, k = 0; k < 9; k++) { const f = n - d * d; if (f >= 3) break; const m = E.probesFor(n, f < 2, f < 3); assert(m > n && m <= d * d + 3, `d${d} n${n} m${m}`); n = m; } // sale sempre e non supera mai il numero giusto

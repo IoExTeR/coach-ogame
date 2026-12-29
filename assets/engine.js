@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 72; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 73; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -337,6 +337,8 @@ const num0 = n => n.toLocaleString('it-IT');
 // Missili interplanetari: distruggono le difese senza rischiare navi. Ogni livello di base tiene 10 missili anti balistici, ognuno ne ferma uno. s.missiles = 2 li hai già ricevuti, 1 hai vicino qualcuno molto forte.
 function umbrella(s) {
   if (!s.missiles || (s.p.l.rocket || 0) < 15) return null; const t = { silo: s.missiles * 2, abm: s.missiles * 20 };
+  // finché nessuno ne ha lanciati, si spende solo se le difese da proteggere valgono più degli intercettori
+  const walls = Object.keys(I).filter(id => I[id].d && !['abm', 'ipm'].includes(id)).reduce((a, id) => a + lvl(s, id) * msu(cost(id, 1)), 0); if (s.missiles < 2 && walls < msu(cost('abm', t.abm)) + msu(cost('silo', 1)) + msu(cost('silo', 2))) return null;
   return missing(s, t).length ? { n: 'Scudo antimissile', why: 'I missili interplanetari tolgono le difese prima di un attacco: gli anti balistici li fermano uno a uno.', h: AFFORD * s.speed, t } : null;
 }
 // Edifici per chi è in un'alleanza, scelti con il tasto nel Piano (s.ally). Un livello alla volta, solo quando costa al massimo 6 ore di produzione.
