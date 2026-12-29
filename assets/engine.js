@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 60; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 61; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -822,7 +822,7 @@ const known = o => Object.fromEntries(Object.entries(o || {}).filter(([k, n]) =>
 
 // Una battaglia: 6 round, bersagli a caso, scudi che si ricaricano, esplosione sotto il 70% dello scafo.
 // shortcut: oltre MAXU unità riduco in proporzione i due schieramenti, il risultato resta una stima
-function battle(A, D) {
+function battle(A, D, log) { // log: elenco da riempire con le navi rimaste e i colpi di ogni round
   const f = Math.min(1, MAXU / (total(A.units) + total(D.units)));
   const side = x => {
     const t = [], part = {}, q = TYPES.map(id => [U[id][0] / 10 * (1 + 0.1 * (x.a || 0)), U[id][1] * (1 + 0.1 * (x.s || 0)), U[id][2] * (1 + 0.1 * (x.w || 0))]);
@@ -834,12 +834,12 @@ function battle(A, D) {
     return { t, part, q, h: t.map(i => q[i][0]), s: t.map(i => q[i][1]) };
   };
   const a = side(A), d = side(D);
-  const fire = (x, y) => {
+  let hits; const fire = (x, y) => { hits = 0;
     for (const i of x.t) {
       if (x.part[i] < 1 && Math.random() >= x.part[i]) continue;
       const w = x.q[i][2], rf = RF[TYPES[i]];
       for (;;) {
-        const j = Math.floor(Math.random() * y.t.length), k = y.t[j], [hull, sh] = y.q[k];
+        hits++; const j = Math.floor(Math.random() * y.t.length), k = y.t[j], [hull, sh] = y.q[k];
         if (y.h[j] > 0 && w >= sh / 100) {
           if (w <= y.s[j]) y.s[j] -= w; else { y.h[j] -= w - y.s[j]; y.s[j] = 0; }
           if (y.h[j] < 0.7 * hull && Math.random() < 1 - y.h[j] / hull) y.h[j] = 0;
@@ -850,9 +850,9 @@ function battle(A, D) {
     }
   };
   const clean = x => { const ok = x.h.map((h, i) => h > 0 ? i : -1).filter(i => i >= 0); x.h = ok.map(i => x.h[i]); x.t = ok.map(i => x.t[i]); x.s = x.t.map(i => x.q[i][1]); };
-  let round = 0;
-  for (; round < 6 && a.t.length && d.t.length; round++) { fire(a, d); fire(d, a); clean(a); clean(d); }
   const left = (x, units) => { const o = {}; for (const i of x.t) o[TYPES[i]] = (o[TYPES[i]] || 0) + (x.part[i] || 1) / f; for (const k in o) o[k] = Math.min(units[k], o[k]); return o; };
+  let round = 0;
+  for (; round < 6 && a.t.length && d.t.length; round++) { fire(a, d); const n = hits; fire(d, a); clean(a); clean(d); log?.push([left(a, A.units), left(d, D.units), Math.round(n / f), Math.round(hits / f)]); }
   return { a: left(a, A.units), d: left(d, D.units), win: !d.t.length && a.t.length ? 1 : 0, lose: !a.t.length ? 1 : 0, round };
 }
 function simulate(A, D, runs = 5) {

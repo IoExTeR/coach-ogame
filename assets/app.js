@@ -602,7 +602,8 @@ const recorded = (to, t) => (st.fights || []).some(f => f.at === to && Math.abs(
 const unlearnt = now => [...(st.hits || []), ...(st.foes || []).filter(f => [1, 2, 9].includes(f.m) && !f.gone)].some(h => h.at < now - 20000 && now - h.at < 3 * H && !recorded(h.to, h.at));
 function learn(L, now) {
   for (const f of [...L].sort((a, b) => a.time - b.time)) {
-    if ((st.fights || []).some(x => x.id === f.id) || now - f.time > 30 * 24 * H) continue;
+    const seen = (st.fights || []).find(x => x.id === f.id); if (seen && !seen.film) seen.film = filmOf(f); // battaglia letta da una versione che non teneva i round
+    if (seen || now - f.time > 30 * 24 * H) continue;
     const side = f.A.mine ? f.A : f.D, m = x => ({ units: known(x.had), w: x.w, s: x.s, a: x.a }), lostOf = x => msu(worth(x.lost)), both = total(known(f.A.had)) && total(known(f.D.had)), b = both ? simulate(m(f.A), m(f.D), 6) : null;
     const e = { id: f.id, at: f.at, t: f.time, me: f.A.mine ? 'A' : 'D', who: (f.A.mine ? f.D : f.A).who[1], win: f.A.mine ? f.win : -f.win, loot: Math.round(msu(f.loot)), lost: Math.round(lostOf(side)), sim: b ? Math.round(msu(worth(f.A.mine ? b.lostA : b.lostD))) : 0, deb: f.deb[0] + f.deb[1] };
     if (f.luna?.percentage > 0 && f.luna.percentage < 20 && e.deb) st.moonPer = e.deb / f.luna.percentage; // quanti detriti valgono l'1% in questo universo
@@ -617,13 +618,37 @@ function learn(L, now) {
       e.why = f.win < 0 ? 'respinto' : ships && !meant ? 'ha trovato navi a terra: da ora la flotta parte subito, senza aspettare' : ships ? 'imboscata andata male' : e.loot > 1000 ? 'nessuna nave persa, ma ha preso risorse' : 'non ha trovato niente';
       if (ships && !meant && f.win > 0 && now - f.time < 14 * 24 * H) st.caught = Math.max(st.caught || 0, f.time);
     }
-    st.fights = [e, ...(st.fights || [])].sort((a, b) => b.t - a.t).slice(0, 60);
+    e.film = filmOf(f); st.fights = [e, ...(st.fights || [])].sort((a, b) => b.t - a.t).slice(0, 60); for (const x of st.fights.slice(20)) delete x.film;
     note(f.A.mine ? 'f' : 'x', `Battaglia su ${f.at}: ${e.win > 0 ? 'vinta' : e.win < 0 ? 'persa' : 'pari'}, ${e.why}. ${f.A.mine ? 'Bottino' : 'Rubato'} ${num(e.loot)}, perdite ${num(e.lost)}`, f.time, 0);
   }
   // Correzioni con prudenza: tre battaglie "normali" di partenza e limiti stretti, così un caso strano non cambia tutto.
   const A = st.fights.filter(x => x.me === 'A' && now - x.t < 30 * 24 * H).slice(0, 20), sum = (l, k) => l.reduce((a, x) => a + x[k], 0), P = A.filter(x => x.sim + x.lost > 2000), Q = A.filter(x => x.hope), mix = (n, r) => (n * r + 3) / (n + 3), cap = (x, a, z) => Math.min(z, Math.max(a, x));
   st.learn = { loss: P.length ? cap(mix(P.length, sum(P, 'lost') / Math.max(1, sum(P, 'sim'))), .85, 2) : 1, loot: Q.length ? cap(mix(Q.length, Math.min(1, sum(Q, 'loot') / sum(Q, 'hope'))), .5, 1) : 1 };
   if (st.server) st.server.learn = st.learn; memo.clear(); thought.clear(); best = null;
+}
+// ---- Battaglie in 3D (World.fight): i dati sono quelli del rapporto, qui diventano una scena ----
+const filmOf = f => ({ at: f.at, t: f.time, me: f.A.mine ? 'A' : 'D', a: known(f.A.had), d: known(f.D.had), who: [f.A.who[1] || '', f.D.who[1] || ''], steps: f.steps || [], win: f.win, loot: f.loot, deb: f.deb, la: f.A.lost, ld: f.D.lost, luna: f.luna?.percentage || 0 });
+// Battaglia non ancora combattuta: la rifà il simulatore del coach, un round alla volta.
+function filmSim(at, A, D, { t = Date.now(), who = ['Tu', ''], me = 'A', res = [0, 0, 0], pct = 50 } = {}) {
+  const steps = [], b = total(A.units) && total(D.units) ? battle(A, D, steps) : { a: A.units, d: {}, win: 1, lose: 0 }, gone = (u, x) => Object.fromEntries(Object.entries(u).map(([k, n]) => [k, Math.round(n - (x[k] || 0))]).filter(y => y[1] > 0)), la = gone(A.units, b.a), ld = gone(D.units, b.d);
+  const whole = o => Object.fromEntries(Object.entries(o).map(([k, n]) => [k, Math.round(n)]).filter(y => y[1] > 0)), k = st.server?.debrisFactor ?? .3, fleet = o => Object.fromEntries(Object.entries(o).filter(([id]) => flies(id) || id === 'sat')), S = seat(home()), want = res.map(x => x * pct / 100), hold = Object.entries(b.a).reduce((a, [id, n]) => a + (flies(id) ? n * room(S, id) : 0), 0), part = Math.min(1, hold / Math.max(1, want.reduce((a, x) => a + x, 0)));
+  const w = worth(plus(fleet(la), fleet(ld))); return { sim: true, at, t, me, a: A.units, d: D.units, who, steps: steps.map(s => [whole(s[0]), whole(s[1]), s[2], s[3]]), win: b.win ? 1 : b.lose ? -1 : 0, loot: b.win ? want.map(x => Math.round(x * part)) : [0, 0, 0], deb: [w[0] * k, w[1] * k, 0].map(Math.round), la, ld, luna: 0 };
+}
+function showFilm(x) {
+  const sum = v => (v || []).reduce((a, b) => a + b, 0), lost = o => Object.entries(o || {}).map(([k, n]) => `${num(n)} ${unitName(k)}`).join(', ') || 'niente', mine = x.me === 'A', won = x.win === 0 ? 0 : (x.win > 0) === mine ? 1 : -1, name = (k, n) => esc(n || (mine === (k === 0) ? 'Tu' : k ? 'Difensore' : 'Attaccante'));
+  World.fight({ at: x.at, t: x.t, me: x.me, title: `${x.sim ? 'Simulazione' : 'Battaglia'} su ${esc(x.at)}`, intro: x.sim ? 'Previsione del simulatore: ogni volta può cambiare un po\'.' : `Combattuta ${when(x.t)}. Navi e round sono quelli del rapporto.`, A: { n: name(0, x.who[0]), had: x.a }, D: { n: name(1, x.who[1]), had: x.d }, steps: x.steps, win: x.win, loot: sum(x.loot),
+    rounds: x.steps.map(s => `${s[2] ? `Colpi: ${num(s[2])} dell'attacco, ${num(s[3])} della difesa.` : ''}`),
+    end: `<b style="color:var(--${won > 0 ? 'ok' : won < 0 ? 'bad' : 'ac'})">${won > 0 ? (mine ? 'Vittoria' : 'Attacco respinto') : won < 0 ? 'Sconfitta' : 'Pareggio'}</b>${total(x.d) ? '' : 'Nessuna nave o difesa: solo da caricare. '}${x.win > 0 ? `${mine ? 'Bottino' : 'Rubato'} ${num(sum(x.loot))}. ` : ''}${total(x.la || {}) + total(x.ld || {}) ? `Persi in attacco: ${lost(x.la)}. Persi in difesa: ${lost(x.ld)}.` : 'Nessuna perdita.'}${sum(x.deb) ? ` Detriti ${num(sum(x.deb))}.` : ''}${x.luna ? ` Probabilità di luna ${x.luna}%.` : ''}` },
+  { name: unitName, num, value: k => msu(cost(k, 1)), power: k => U[k]?.[2] || 1 });
+}
+const myWar = () => military(st.tech, st.cls), FILMS = { // battaglie di prova, per chi non ne ha ancora
+  raid: () => filmSim('1:18:8', { units: { lightFighter: 60, cruiser: 14, largeCargo: 12 }, ...myWar() }, { units: { rocket: 60, lightLaser: 30, heavyLaser: 6, smallDome: 1 }, w: 2, s: 2, a: 2 }, { who: ['Attacco di prova', 'Difese'], res: [4e5, 2e5, 1e5] }),
+  hold: () => filmSim(st.planets[home()]?.coord || '1:73:6', { units: { lightFighter: 80, cruiser: 20, battleship: 6 }, w: 3, s: 3, a: 3 }, { units: { rocket: 220, lightLaser: 140, heavyLaser: 24, gauss: 6, ionCannon: 8, smallDome: 1, largeDome: 1 }, w: 4, s: 4, a: 4 }, { who: ['Nemico di prova', 'Il tuo pianeta'], me: 'D' }),
+  fleet: () => filmSim('1:120:9', { units: { lightFighter: 300, heavyFighter: 60, cruiser: 60, battleship: 40, battlecruiser: 12, bomber: 4, destroyer: 3 }, w: 8, s: 8, a: 8 }, { units: { lightFighter: 260, cruiser: 50, battleship: 36, battlecruiser: 10, largeCargo: 40, reaper: 2, plasmaCannon: 2 }, w: 8, s: 8, a: 8 }, { who: ['Prima flotta', 'Seconda flotta'] }),
+};
+function filmCard() {
+  const F = (st.fights || []).filter(x => x.film).slice(0, 8);
+  return `<h2>Battaglie in 3D</h2><section class="card">${F.length ? F.map(x => `<div class="row"><div><b>${x.me === 'A' ? 'Attacco' : 'Difesa'} ${esc(x.at)}</b><div class="mut">${x.win > 0 ? 'Vinta' : x.win < 0 ? 'Persa' : 'Pari'}, ${when(x.t)}</div></div><button data-do="film" data-id="${esc(x.id)}">Guarda in 3D</button></div>`).join('') : '<p>Le tue battaglie compaiono qui appena leggo il rapporto nei Messaggi, con le navi e i round veri. Intanto provane una:</p>'}<div class="chips"><button data-do="filmtest" data-k="raid">Assalto a un pianeta</button><button data-do="filmtest" data-k="hold">Difesa del pianeta</button><button data-do="filmtest" data-k="fleet">Flotta contro flotta</button></div><p class="mut">Nel gioco la battaglia è un calcolo istantaneo, al massimo 6 round: qui ogni round dura 6 secondi. Con molte navi ogni modello ne rappresenta tante, i numeri a schermo sono quelli esatti.</p></section>`;
 }
 function learnCard() {
   const F = st.fights || [], l = st.learn; if (!F.length) return '<h2>Cosa ho imparato</h2><section class="card"><p class="mut">Dopo ogni battaglia leggo il rapporto, lo confronto con la previsione e correggo i calcoli. Ancora nessuna battaglia letta.</p></section>';
@@ -1733,7 +1758,7 @@ function reportCard(r, open) {
   ${v.v === 'no' && v.take ? battleRows(v) : ''}${v.need?.length ? `<p>Ti servirebbero, in alternativa:</p><ul>${v.need.map(n => `<li>${num(n.n)} ${unitName(n.id)}${missing(s, I[n.id].p).length ? ' <span class="mut">(non ancora sbloccato)</span>' : ''}</li>`).join('')}</ul><p class="mut">${total(foe) ? 'Quantità da aggiungere alle navi che hai già. Costruirle solo per questo bersaglio conviene di rado.' : 'Basta una delle due.'}</p>` : ''}
   ${v.v === 'no' ? (x => !x ? '' : `<p><b>Con i missili diventa conveniente:</b> ${num(x.n)} missili interplanetari, prima ${unitName(x.prio)}. Costano ${num(x.cost)}, guadagno netto circa ${num(x.net)}.</p>${x.have >= x.n ? orderBtn(`Lancia ${num(x.n)} missili`, 'ipm', st.planets[x.i].pid, missileArgs(r, x), { t: `${x.n} missili su ${r.at}`, rid: r.id, pid: st.planets[x.i].pid, n: x.n }, 'I missili non tornano indietro. Poi rispia prima di attaccare.') : `<p class="mut">Ne hai ${num(x.have)} su ${esc(st.planets[x.i].name)}: ne mancano ${num(x.n - x.have)}.</p>${visit('Costruiscili in Difesa', st.planets[x.i].pid, 5, 503, x.n - x.have, 'Missili interplanetari: quantità già scritta|Controlla e premi Costruisci')}`}`)(volleyAt(r)) : ''}${!r.idle && scanner(r.at) ? orderBtn('Guarda con la falange', 'look', scanner(r.at).moon.id, coord(r.at), { t: `Falange su ${r.at}`, at: r.at }, 'Costa 5.000 deuterio della luna.') : ''}
   ${!r.idle && habitText(r.at) ? `<p><b>I suoi orari:</b> ${habitText(r.at)}</p>` : ''}<p class="mut">Risorse: ${costText(r.res) || 'zero'}. Bottino ${r.pct}%.<br>${total(foe) ? `Ha: ${shipText(foe)}` : 'Nessuna flotta né difesa vista.'}<br>Rapporto di ${when(r.time)}.</p>
-  ${own.length ? `<p><b>Prova una tua combinazione</b></p>${own.map(id => `<label class="row" style="margin:0"><div>${unitName(id)} <span class="mut">ne hai ${num(s.p.l[id])}</span></div><input inputmode="numeric" data-sim="${id}" value="${custom[r.id]?.fleet[id] ?? v.fleet?.[id] ?? 0}"></label>`).join('')}<button data-do="simula" data-id="${esc(r.id)}">Simula la battaglia</button>${custom[r.id] ? battleRows(custom[r.id]) + prep('Prepara questa flotta', pi, r.at, r.moon ? 3 : 1, 1, custom[r.id].fleet, 'Controlla Attacco e le navi|Se il risultato ti convince, premi Invia tu') : ''}` : ''}</details>`;
+  ${own.length ? `<p><b>Prova una tua combinazione</b></p>${own.map(id => `<label class="row" style="margin:0"><div>${unitName(id)} <span class="mut">ne hai ${num(s.p.l[id])}</span></div><input inputmode="numeric" data-sim="${id}" value="${custom[r.id]?.fleet[id] ?? v.fleet?.[id] ?? 0}"></label>`).join('')}<button data-do="simula" data-id="${esc(r.id)}">Simula la battaglia</button>${v.fleet || custom[r.id] ? ` <button data-do="filmrep" data-id="${esc(r.id)}">Guarda in 3D</button>` : ''}${custom[r.id] ? battleRows(custom[r.id]) + prep('Prepara questa flotta', pi, r.at, r.moon ? 3 : 1, 1, custom[r.id].fleet, 'Controlla Attacco e le navi|Se il risultato ti convince, premi Invia tu') : ''}` : ''}</details>`;
 }
 
 function alertCard() {
@@ -1820,7 +1845,7 @@ const V = {
     ${T.length ? T.map(threatCard).join('') : `<section class="card">${st.alert ? '<b>Il gioco segnala un attacco.</b> Tocca il triangolo in alto nel gioco per aprire gli Eventi, così leggo i dettagli.' : '<span class="ok">Nessun attacco in arrivo</span> all\'ultima lettura del gioco.'}<p class="mut">${st.guard ? `Controllo ogni ${st.guard} minuti, anche ad app chiusa.` : 'La guardia è spenta: controllo solo mentre Coach OGame è aperto. Si accende nel Piano, in Sveglia, timer e guardia attacchi.'}</p></section>`}
     ${raidCard()}<h2>Chi spiare adesso</h2>${targetCard()}
     ${lookCard()}${groupCard()}
-    <h2>Bersagli spiati</h2>${R.length ? R.slice(0, 12).map(([r], i) => reportCard(r, i === 0)).join('') : `<section class="card"><p>Ancora nessun rapporto. Manda le sonde ai bersagli qui sopra, poi apri Messaggi, Spionaggio: leggo i rapporti, simulo la battaglia e ti dico se attaccare e con quali navi.</p></section>`}
+    ${filmCard()}<h2>Bersagli spiati</h2>${R.length ? R.slice(0, 12).map(([r], i) => reportCard(r, i === 0)).join('') : `<section class="card"><p>Ancora nessun rapporto. Manda le sonde ai bersagli qui sopra, poi apri Messaggi, Spionaggio: leggo i rapporti, simulo la battaglia e ti dico se attaccare e con quali navi.</p></section>`}
     <h2>Orario di richiamo</h2><section class="card"><p class="mut">Una flotta richiamata impiega a tornare quanto ha già volato. Scrivi ore, minuti e secondi separati da un punto, come 21.05.30.</p><div class="three"><label>Partenza<input inputmode="numeric" placeholder="21.05.30" id="ra"></label><label>Attacco<input inputmode="numeric" placeholder="21.05.30" id="rb"></label><label>Torna dopo (s)<input inputmode="numeric" id="rc" value="60"></label></div><button data-do="recall">Calcola</button><p id="rout" aria-live="polite"></p></section>
     <h2>Contrattacco sul ritorno</h2><section class="card"><p class="mut">Chi ti ha attaccato riporta la flotta al suo pianeta. Se arrivi pochi secondi dopo il rientro, la trovi ferma con il bottino. Un volo di un'ora e venti si scrive 1.20.00.</p><div class="three"><label>Impatto su di te<input inputmode="numeric" placeholder="21.05.30" id="ka"></label><label>Durata del suo volo<input inputmode="numeric" placeholder="1.20.00" id="kb"></label><label>Durata del tuo volo<input inputmode="numeric" placeholder="1.20.00" id="kc"></label></div><button data-do="counter">Calcola</button><p id="kout" aria-live="polite"></p><p class="mut">La durata del suo volo la conosci se hai visto la partenza, oppure con la falange. Prima spia il suo pianeta: difese e altre flotte contano.</p></section>`;
   },
@@ -1835,7 +1860,7 @@ const V = {
     <section class="card"><b class="t">In breve</b>${seen && fresh ? `<p><span class="ok">${num(fresh)} novità</span> dall'ultima volta che hai aperto questa pagina.</p>` : ''}
       <div class="res three">${box('Costruzioni', num(n('b')))}${box('Azioni auto', num(n('a', /(: avviato|: partito|: fatto|lanciati)\b/)))}${box('Attacchi fatti', num(n('f', /^Hai attaccato/)))}${box('Attacchi subiti', num(D.filter(x => x.k === 'x' && / (ti ha attaccato|ha colpito la tua luna|ti ha lanciato missili)/.test(x.t)).length))}${box('Spiate subite', num(D.filter(x => x.k === 'x' && / ti ha spiato/.test(x.t)).length))}${box('Messaggi', num(n('m')))}</div>
       ${dp !== null ? `<p>Punti: <b>${dp >= 0 ? '+' : '−'}${num(Math.abs(dp))}</b>${dr ? `, ${num(Math.abs(dr))} posizioni ${dr > 0 ? 'guadagnate' : 'perse'}` : ''}.</p>` : '<p class="mut">I punti guadagnati compaiono dopo due letture della classifica.</p>'}</section>
-    ${learnCard()}<h2>Cosa è successo</h2><div class="chips"><button data-do="diarykind" data-k="" aria-pressed="${!diaryKind}">Tutto</button>${Object.entries(DIARY).map(([k, t]) => `<button data-do="diarykind" data-k="${k}" aria-pressed="${k === diaryKind}">${t}</button>`).join('')}</div>
+    ${filmCard()}${learnCard()}<h2>Cosa è successo</h2><div class="chips"><button data-do="diarykind" data-k="" aria-pressed="${!diaryKind}">Tutto</button>${Object.entries(DIARY).map(([k, t]) => `<button data-do="diarykind" data-k="${k}" aria-pressed="${k === diaryKind}">${t}</button>`).join('')}</div>
     ${L.length ? `<section class="card">${L.slice(0, 150).map(x => { const d = new Date(x.at).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }), h = d === day ? '' : `<p class="mut"><b>${d}</b></p>`; day = d; return `${h}<div class="row"><div style="overflow-wrap:anywhere">${seen && x.at > seen ? '<span class="ok">Nuovo</span> ' : ''}${x.k === 'x' ? `<b style="color:#ff9b9b">${esc(x.t)}</b>` : esc(x.t)}<div class="mut">${DIARY[x.k]}</div></div><div class="mut">${clock(x.at).slice(0, 5)}</div></div>`; }).join('')}${L.length > 150 ? `<p class="mut">Altre ${num(L.length - 150)} più vecchie non mostrate.</p>` : ''}</section>` : '<section class="card"><p>Ancora niente qui. L\'elenco si riempie da adesso, a ogni lettura del gioco.</p></section>'}`;
   },
   empire() {
@@ -1928,7 +1953,7 @@ const WORLD = {
 };
 const clampPct = x => Math.min(100, Math.max(0, x * 100));
 let worldLast = '';
-function worldTick() { const w = World.now; if (!w || w.dead) return; const d = worldData(Math.min(w.D.i, st.planets.length - 1)), s = worldSig(d); if (s !== worldLast) { worldLast = s; w.set(d); } } // il gioco è cambiato: cambia anche la colonia
+function worldTick() { const w = World.now; if (!w || w.dead || w.fight) return; const d = worldData(Math.min(w.D.i, st.planets.length - 1)), s = worldSig(d); if (s !== worldLast) { worldLast = s; w.set(d); } } // il gioco è cambiato: cambia anche la colonia
 let drawn = '', diaryKind = '', beat = 0;
 const live1 = () => { const e = $('#live'); if (e && !document.hidden) e.innerHTML = liveHtml(); };
 function draw() {
@@ -1957,6 +1982,9 @@ const DO = {
   keepplanet(d) { const p = st.planets[+d.i]; if (p) { p.keep = 1; delete p.drop; } best = null; save(); draw(); },
   diarydays(d) { st.diaryDays = +d.n; save(); draw(); },
   diarykind(d) { diaryKind = d.k; draw(); },
+  film(d) { const x = (st.fights || []).find(y => y.id === d.id)?.film; if (x) showFilm(x); },
+  filmtest(d) { showFilm(FILMS[d.k]()); },
+  filmrep(d) { const r = (st.reports || []).find(y => y.id === d.id), v = r && (custom[r.id] || verdict(r)), s = seat(pi); if (v?.fleet) showFilm(filmSim(r.at, { units: known(v.fleet), ...military(s.tech, s.cls) }, { units: known({ ...r.fleet, ...r.def }), ...military(r.tech || {}, r.cls) }, { who: ['Tu', r.name], res: r.res, pct: r.pct })); },
   raidon() { st.pilot.raid = { ...st.pilot.raid, m: 1 }; save(); draw(); },
   world(d) { World.open(WORLD.get(+d.i), WORLD); },
   pick(d) { pi = +d.i; const x = $('.chips').scrollLeft; draw(); $('.chips').scrollLeft = x; },
