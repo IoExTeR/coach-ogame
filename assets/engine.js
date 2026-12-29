@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 52; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 53; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -552,6 +552,14 @@ function targets(s, scan, u = {}, skip = new Set(), count = 10) {
 }
 // Chi può attaccarti: attivi vicini con navi, esclusi quelli fermati dalla protezione principianti.
 const protection = (pts, u = {}) => !u.newbieProtectionLimit ? 0 : pts < (u.newbieProtectionHigh || 0) ? 5 : pts < u.newbieProtectionLimit ? 10 : 0;
+// Fuorilegge: chi attacca un attivo troppo più forte perde la protezione per 7 giorni, e tutti possono attaccarlo.
+const outlaw = scan => /o/.test(scan.pl.find(x => x[0] === scan.me.id)?.[2] || ''), shielded = (scan, u) => outlaw(scan) ? 0 : protection(scan.me.pts, u);
+const maps = new WeakMap(); // coordinate -> giocatore, una volta per ogni lettura della classifica
+const holder = (scan, at) => { if (!scan?.ps) return null; if (!maps.has(scan)) maps.set(scan, new Map(scan.ps.map(x => [`${x[0]}:${x[1]}:${x[2]}`, x[3]]))); return scan.pl[maps.get(scan).get(at)] || null; };
+function tooStrong(scan, at, u = {}) {
+  const x = scan?.me && holder(scan, at), k = scan?.me && protection(scan.me.pts, u);
+  return !!(x && k && x[0] !== scan.me.id && !/[ivba]/i.test(x[2]) && x[4] > scan.me.pts * k);
+}
 // Un attivo si può attaccare se il gioco lo permette (protezione principianti nei due sensi), non è alleato e ha un punteggio militare non superiore al mio: può rispondere.
 function prey(scan, x, u = {}, { ally = 'none', str = .5 } = {}) { // ally: none = solo senza alleanza, small = anche fino a 5 membri, any = tutti; str = quota massima del mio punteggio militare
   const me = scan.me, mine = protection(me.pts, u), his = protection(x[4], u);
@@ -569,7 +577,7 @@ function rivals(s, scan, u = {}, skip = new Set(), count = 5, who) {
 }
 function dangers(s, scan, u = {}, count = 4) {
   const from = coord(s.p.coord); if (!scan || !from) return [];
-  const k = protection(scan.me.pts, u), seen = {};
+  const k = shielded(scan, u), seen = {};
   for (const [g, sy, p, i] of scan.ps) {
     const x = scan.pl[i]; if (g !== from[0] || x[0] === scan.me.id || /[ivba]/i.test(x[2]) || (scan.me.al && x[9] === scan.me.al) || !(x[7] > 0) || (k && x[4] > scan.me.pts * k)) continue;
     const d = ring(sy, from[1], u); if (d <= 60 && (!seen[i] || d < seen[i].d)) seen[i] = { name: x[1], at: `${g}:${sy}:${p}`, d, rank: x[3], mil: x[6], ships: x[7] };

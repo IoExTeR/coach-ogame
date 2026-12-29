@@ -313,7 +313,9 @@
       const l = [...t.querySelectorAll('.debris-content')].map(x => amount(x.textContent)), at = t.querySelector('#pos-debris')?.textContent.match(/\d+:\d+:\d+/)?.[0];
       if (l.length > 1 && at && at.startsWith(`${gx}:${sx}:`)) deb[at] = l.slice(0, 3);
     }
-    out.gal = { g: gx, s: sx, deb, busy: [...rows].filter(r => r.childElementCount).map(r => Number(r.closest('[id^="galaxyRow"]').id.replace('galaxyRow', ''))).filter(x => x > 0 && x < 16) };
+    const act = {}; // minuti dall'ultima attività su pianeta o luna: 10 = meno di un quarto d'ora fa
+    for (const a of document.querySelectorAll('[id^="galaxyRow"] .activity')) { const k = Number(a.closest('[id^="galaxyRow"]').id.replace('galaxyRow', '')), m = a.classList.contains('minute15') ? 10 : parseInt(a.textContent.replace(/\D/g, ''), 10); if (k > 0 && k < 16 && m >= 0 && m < 61) act[k] = Math.min(act[k] ?? 99, m); }
+    out.gal = { g: gx, s: sx, act, deb, busy: [...rows].filter(r => r.childElementCount).map(r => Number(r.closest('[id^="galaxyRow"]').id.replace('galaxyRow', ''))).filter(x => x > 0 && x < 16) };
   }
   const alarm = document.getElementById('attack_alert');
   if (alarm) out.alert = !alarm.classList.contains('noAttack');
@@ -411,6 +413,7 @@
         const at = [f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':');
         if (step === 0 && f.currentPage === 'fleet1' && !b('continueToFleet2').classList.contains('off')) { step = 1; b('continueToFleet2').click(); return; }
         if (step !== 1 || f.currentPage !== 'fleet2' || Number(f.mission) !== want.m || at !== want.at || (want.m !== 15 && Number(f.targetPlanet.type) !== type) || b('sendFleet').classList.contains('off')) return;
+        if (f.targetIsStrong && !f.targetIsOutlaw && !f.playerIsOutlaw && f.fleetHelper.isAggressiveMission(want.m)) { /* il gioco avvisa solo se gli avvisi sono accesi nelle impostazioni */ clearInterval(t); return why('bersaglio troppo forte: attaccarlo o spiarlo toglie la protezione per 7 giorni'); }
         clearInterval(t); answer(); b('sendFleet').click();
       } catch (e) { clearInterval(t); why('modulo Flotta: ' + e.message); }
     }, 300);
@@ -488,6 +491,10 @@ html, body { min-width: 0 !important; width: 670px !important; overflow-x: hidde
 #resources .resource_tile > div { float: none !important; width: auto !important; margin: 0 auto !important; }
 #resources .resourceIcon { float: none !important; margin: 0 auto !important; }
 #resources .value, #resources .value span { font-size: 17px !important; line-height: 26px !important; }
+#newmessagesindicatorcomponent { display: flex !important; gap: 8px; padding: 6px 8px !important; box-sizing: border-box; visibility: visible !important; }
+#newmessagesindicatorcomponent :is(.messagesIndicator, .chatIndicator) { position: static !important; float: none !important; flex: 1 1 0; display: flex !important; align-items: center; justify-content: center; gap: 12px; width: auto !important; height: 60px !important; margin: 0 !important; padding: 0 !important; background: #1b2c40 !important; border-radius: 10px; font: 600 22px/60px sans-serif !important; color: #dce8f5 !important; cursor: pointer; }
+#newmessagesindicatorcomponent .messagesIndicator::before { content: 'Messaggi'; position: static !important; } #newmessagesindicatorcomponent .chatIndicator::before { content: 'Chat'; position: static !important; }
+#newmessagesindicatorcomponent .newCount { position: static !important; width: auto !important; height: auto !important; min-width: 22px; margin: 0 !important; padding: 0 10px !important; border-radius: 16px; background: #ffb454 !important; color: #14202e !important; font: 700 19px/32px sans-serif !important; text-align: center; }
 #commandercomponent { display: flex !important; gap: 10px; }
 #commandercomponent > div { position: static !important; float: none !important; }
 #message-wrapper { position: relative !important; left: 0 !important; top: 0 !important; margin: 0 !important; }
