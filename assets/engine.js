@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 54; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 55; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -877,13 +877,16 @@ function raid(s, r, u = {}, now = Date.now()) {
   if (r.vac) return { v: 'no', t: 'È in modalità vacanza: non si può attaccare.', warn };
   if (r.hidFleet || r.hidDef) return { v: 'spy', t: `Non vedi ${r.hidFleet && r.hidDef ? 'flotta e difese' : r.hidFleet ? 'la flotta' : 'le difese'}. Rimanda più sonde, circa il triplo: attaccare alla cieca è il modo più comune di perdere le navi.`, warn };
   const own = Object.fromEntries(FIGHT.filter(id => s.p.l[id] > 0).map(id => [id, s.p.l[id]])), tries = [];
-  for (const k of total(foe) ? [0, .05, .1, .2, .35, .6, 1] : [0]) {
-    if (k && !total(own)) break;
-    const f = Object.fromEntries(Object.entries(own).map(([id, n]) => [id, Math.ceil(n * k)]).filter(x => x[1])), c = takeCargo(s, loot * 1.05, f), fleet = { ...f, ...c.ships };
+  // la nave più lenta decide il passo di tutti: si prova anche senza le navi da guerra più lente dei cargo
+  const pace = Math.min(...CARGO.filter(id => s.p.l[id] > 0).map(id => speedOf(s, id))), quick = Object.fromEntries(Object.entries(own).filter(([id]) => speedOf(s, id) >= pace)), packs = Number.isFinite(pace) && total(quick) && total(quick) < total(own) ? [own, quick] : [own];
+  for (const pack of packs) for (const k of total(foe) ? [0, .05, .1, .2, .35, .6, 1] : [0]) {
+    if (k && !total(pack)) break; if (!k && pack !== own) continue;
+    const f = Object.fromEntries(Object.entries(pack).map(([id, n]) => [id, Math.ceil(n * k)]).filter(x => x[1])), c = takeCargo(s, loot * 1.05, f), fleet = { ...f, ...c.ships };
     if (!total(fleet)) continue;
     const t = tryFleet(s, r, fleet, u, 5); t.short = c.short; tries.push(t);
   }
-  const good = tries.filter(t => t.win >= .99).sort((a, b) => b.gain - a.gain)[0];
+  const safe = tries.filter(t => t.win >= .99).sort((a, b) => b.gain - a.gain), rate = t => t.gain / (t.sec + 300);
+  const good = safe[0]?.gain > 0 ? safe.filter(t => t.gain >= safe[0].gain * .75).sort((a, b) => rate(b) - rate(a))[0] : safe[0]; // a guadagno simile vince chi torna prima
   if (good && good.gain > 0) return { v: 'go', t: 'Attacco conveniente.', warn, ...good, foe };
   if (good) return { v: 'no', t: msu(good.lost) ? 'Vinceresti, ma perderesti più di quello che guadagni.' : 'Bottino troppo piccolo rispetto al carburante.', warn, ...good, foe };
   if (!total(foe)) return { v: 'build', t: 'Bersaglio senza flotta né difese. Ti mancano i cargo.', warn, foe, need: [{ id: 'largeCargo', n: Math.ceil(loot * 1.05 / room(s, 'largeCargo')) }, { id: 'smallCargo', n: Math.ceil(loot * 1.05 / room(s, 'smallCargo')) }] };

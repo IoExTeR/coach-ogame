@@ -390,6 +390,7 @@ function spendDown(i, e, may) {
 // Ricerca libera e laboratorio di una colonia pronto da pagare: prima quello, perché con una ricerca in corso il gioco non lo lascia ampliare.
 const labDue = i => i === home() && st.planets.some((p, k) => links[p.pid] && !unread(k).length && !held(`${p.pid}.lab`) && startable(sim(k), planFor(k, 20).filter(auto), busyOn(k)).b?.id === 'lab');
 function pilotPick(i) {
+  if (doomed(i)) return null;
   const e = exposed(i), may = x => auto(x) || (!!e && banded(part(x.id))), busy = busyOn(i), free = x => x && !held(`${st.planets[i].pid}.${x.id}`), P = planFor(i, 20).filter(may), go = startable(sim(i), P, busy, i === home() && may({ id: 'weapon' }) && !unread(i).length);
   if (go.r && labDue(i)) delete go.r;
   // la fascia sta per finire: per ogni coda il lavoro del piano che copre meglio le ore di fermo
@@ -406,7 +407,7 @@ function pilotFly(urgent) {
     if (k === 'save' && x.at && patient(x.at)) { if (threats().some(t => t.to === x.at && holds(t)) && !held('h' + x.at)) { hold('h' + x.at, 60); pilotNote(`Attacco a ${x.at}: in simulazione le difese lo respingono, la flotta resta.`); } continue; }
     const hit = /&mission=1(&|$)/.test(q) && (k === 'pvp' || k === 'raid') && ['galaxy', 'system', 'position'].map(z => q.match(`&${z}=(\\d+)`)?.[1]).join(':'), seen = hit && (st.reports || []).find(r => r.at === hit && !r.moon), risky = hit && (k === 'pvp' || !seen || foeW(seen) > 0), pend = (st.ops || []).filter(o => must(o) && legsOf(o).some(x => !o.s[x.j]));
     if (risky && !(seat(mainFleet()).p.l.probe > 0)) continue; // senza sonde non si può fare la spiata finale: non si parte
-    const keep = (does('save') && slotsMax >= 4 ? 1 : 0) + pend.filter(o => o.kind === 'pvp').length + (pend.some(o => o.kind !== 'pvp') ? 1 : 0) + (risky ? 1 : 0);
+    const keep = (does('save') && slotsMax >= 2 ? 1 : 0) + pend.filter(o => o.kind === 'pvp').length + (pend.some(o => o.kind !== 'pvp') ? 1 : 0) + (risky ? 1 : 0);
     if (k !== 'save' && slotsFree <= keep) continue; // posti che servono per salvare la flotta e per ricontrollare i bersagli
     if (/&mission=6(&|$)/.test(q) && tour?.spied?.[k] >= (k === 'spy' ? 4 : 3)) continue;
     if (k === 'save' && urgent) q = q.replace('&mission=4', '&mission=3'); // un trasporto torna da solo, uno schieramento andrebbe richiamato
@@ -682,7 +683,7 @@ function pilotTurn(first, done) {
   }
   // si torna quando si può avviare qualcosa, rientra una flotta o si avvicina l'ora di dormire: al massimo tra un'ora
   const now = Date.now(), sleep = ((minutes(st.sleep, '23:00') - new Date().getHours() * 60 - new Date().getMinutes() + 1440) % 1440) / 60;
-  const next = Math.min(Object.keys(JOBS).some(k => !GUARDS.includes(k) && does(k)) ? 1 : 2, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i, 60, 2)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.back && x.at > now).map(x => (x.at - now) / H) : []), ...(does('save') && !watched() && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
+  const next = Math.min(Object.keys(JOBS).some(k => !GUARDS.includes(k) && does(k)) ? 1 : 2, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i, 60, 2)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.at > now && (x.back || (x.m === 1 && (st.ops || []).some(o => o.id === x.id && o.was > 0)))).map(x => (x.at - now) / H) : []), ...(st.events || []).filter(x => !x.foe && !x.back && x.m === 7 && x.at > now).map(x => (x.at - now) / H + .005), ...(does('save') && !watched() && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
   const probes = does('raid') || does('pvp') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   if (does('pvp')) for (const r of st.reports || []) { const t = verdict(r, mainFleet()).v === 'go' ? recheck(r) : 0; if (t) probes.push(Math.max(1, (t - now) / 60000)); }
   const quick = tour.quick, plain = tour.pages >= 99 ? 2 : probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
@@ -697,6 +698,7 @@ const pilotInfo = () => { try { return JSON.parse(native?.pilotState?.() || 'nul
 let kick = 0, kickDue = -1, look = 0;
 // Tra quante ore una qualsiasi coda del pianeta avrà qualcosa da avviare: le risorse crescono, le code si liberano. Guarda tutte le code, non solo il primo lavoro del piano.
 function soonest(i, max = 60, none = 1) {
+  if (doomed(i)) return none;
   const s = sim(i), pr = production(s), cap = caps(s), P = planFor(i, 20).filter(auto), busy = busyOn(i), pid = st.planets[i].pid, lab = labDue(i);
   for (let m = 0; m <= max; m += m < 10 ? 2 : 5) {
     const h = m / 60, b = Object.fromEntries(Object.entries(busy).map(([k, v]) => [k, typeof v === 'number' && !['lab', 'site'].includes(k) ? v - h : v]).filter(x => x[1] > 0)), x = { ...s, p: { ...s.p, res: s.p.res.map((v, k) => v >= cap[k] ? v : Math.min(cap[k], v + pr[k] * h)) } };
@@ -1106,6 +1108,8 @@ function decoy(i, sec) {
   return targets(s, st.scan, st.server || {}, new Set(), 80).filter(x => x.risk === 0).map(x => ({ at: x.at, ...flight(s, sh, distance(a, coord(x.at), st.server || {}), 10, true, st.server || {}) })).filter(x => 2 * x.sec >= sec && x.fuel <= s.p.res[2]).sort((x, y) => x.fuel - y.fuel)[0];
 }
 // Cargo per portare un carico, i pesanti per primi. null se non bastano.
+// Colonia nata troppo piccola: per tre giorni non ci si spende niente e si aspetta la tua scelta, poi si costruisce comunque.
+const doomed = i => { const p = st.planets[i]; if (!p || p.keep || planetView(p, i === home(), i === bunkerAt()).v !== 'drop') return false; p.dropAt ||= Date.now(); return Date.now() - p.dropAt < 72 * H; };
 function haul(i, load) {
   const s = seat(i), need = load.reduce((a, b) => a + b, 0) * 1.02, big = Math.min(s.p.l.largeCargo || 0, Math.ceil(need / room(s, 'largeCargo'))), rest = need - big * room(s, 'largeCargo'), small = rest > 0 ? Math.ceil(rest / room(s, 'smallCargo')) : 0;
   return small > (s.p.l.smallCargo || 0) ? null : { largeCargo: big, smallCargo: small };
@@ -1141,6 +1145,7 @@ function decide() {
     const s = seat(fi), u6 = u.bashlimit || 6, hit = at => (st.hits || []).filter(x => x.to === at).length, l = s.p.l;
     // 5. nuovo pianeta, un posto solo: il migliore
     const spot = 2 * (st.planets.length + 1) - 3 <= (st.tech.astro || 0) && !ev.some(x => x.m === 7) && st.planets.findIndex(p => p.l.colony > 0), sp = spot !== false && spot >= 0 && freeSpots()[0];
+    st.planets.forEach((p, i) => { if (doomed(i)) add(790, `Decidi su ${p.name}: solo ${p.fields.max} campi`, 'È quasi vuoto e troppo piccolo: abbandonandolo se ne fonda uno migliore. Finché non decidi non ci spendo niente, al massimo tre giorni.', `${visit('Apri la Panoramica per abbandonarlo', p.pid, 11, 0, 0, `${p.name}: Abbandona/Rinomina|Lo confermi tu con la password`)}<button data-do="keepplanet" data-i="${i}">Tienilo e costruisci</button>`, 'Apri la Panoramica'); });
     if (sp) add(800, `Fonda un pianeta a ${sp.at}`, spotWhy(sp), colonyBtn(spot, sp.at));
     // 6. detriti visti in Galassia
     for (const x of st.debris || []) {
@@ -1172,8 +1177,9 @@ function decide() {
       if (x) add(590, `Spia ${x.at}, attivo`, `${esc(x.name)} gioca ancora ma è alla tua portata: bottino stimato ${num(Math.round(x.loot.reduce((a, b) => a + b, 0) / 1000) * 1000)}, volo ${dur(x.sec / 3600)}.`, prep('Prepara la spiata', fi, x.at, 1, 6, { probe: Math.min(3, l.probe) }, 'Controlla Spionaggio|Poi premi Invia tu e apri il rapporto nei Messaggi'));
     }
     // 10. dopo una battaglia restano detriti: guardare quel sistema costa pochissimo
-    const fights = [...(st.hits || []).filter(x => x.at < now && now - x.at < 6 * H && (st.reports || []).some(r => r.at === x.to && total({ ...r.fleet, ...r.def }))).map(x => x.to), ...(st.foes || []).filter(x => x.m !== 6 && x.at < now && now - x.at < 12 * H).map(x => x.to)];
-    const look = fights.map(x => x.split(':').slice(0, 2).join(':') + ':').find(x => !(st.looked || {})[x]);
+    const fights = [ // luogo e ora: la Galassia va guardata dopo la battaglia, non prima
+      ...(st.hits || []).filter(x => x.at < now && now - x.at < 6 * H && (st.reports || []).some(r => r.at === x.to && total({ ...r.fleet, ...r.def }))), ...(st.foes || []).filter(x => x.m !== 6 && !x.gone && x.at < now && now - x.at < 12 * H)].map(x => [x.to.split(':').slice(0, 2).join(':') + ':', x.at]);
+    const look = fights.find(x => !((st.looked || {})[x[0]] > x[1]))?.[0];
     if (look) add(770, `Guarda i detriti a ${look.slice(0, -1)}`, 'Lì c\'è stata una battaglia: se restano risorse ti preparo le Riciclatrici.', visit('Apri la Galassia', st.planets[fi].pid, 8, 0, 0, 'Leggo i detriti da qui|Poi torna al coach', look + '1'), 'Apri la Galassia');
     else if (l.recycler && st.scan && coord(s.p.coord)) { // giro dei sistemi vicini più popolati, uno alla volta
       const [g, y] = coord(s.p.coord), cnt = {}; for (const [a, b, , k] of st.scan.ps) if (a === g && ring(b, y, u) <= 15 && st.scan.pl[k][7] > 0) cnt[b] = (cnt[b] || 0) + 1;
@@ -1184,10 +1190,12 @@ function decide() {
     const wants = (i, n) => planFor(i, 8).filter(x => I[x.id]?.q === 'b').slice(0, n).reduce((a, x) => a.map((v, k) => v + x.cost[k]), [0, 0, 0]), sent = i => ev.some(x => !x.back && x.m === 3 && x.from === st.planets[i].coord);
     const next = planFor(h, 1)[0], keep = next?.cost || [0, 0, 0], spare = st.planets[h].res.map((x, k) => x - keep[k]);
     st.planets.forEach((p, i) => {
-      if (i === h || !p.seen?.metal || to(p.coord, 3) || (toSleep < 1 && !watched()) || T.some(t => t.to === p.coord)) return;
+      if (i === h || doomed(i) || !p.seen?.metal || to(p.coord, 3) || (toSleep < 1 && !watched()) || T.some(t => t.to === p.coord)) return;
       const young = (p.l.metal || 0) < 14, need = wants(i, young ? 6 : 2).map((v, k) => Math.max(0, Math.ceil(v - p.res[k]))), sum = need.reduce((a, b) => a + b, 0);
-      const c = sum > (young ? 2000 : production(sim(i)).reduce((a, b) => a + b, 0)) && need.every((v, k) => v <= Math.max(0, spare[k])) && haul(h, need);
-      if (c) { add(650, `Manda risorse a ${p.name}`, `${costText(need)}: bastano per le sue prossime costruzioni.`, prep('Prepara il trasporto', h, p.coord, 1, 3, c, 'Controlla Trasporto e il carico|Poi premi Invia tu', { res: need })); return; }
+      // se non basta per tutto parte quello che c'è: una colonia appena nata non può aspettare il carico perfetto
+      const part = need.map((v, k) => Math.min(v, Math.max(0, Math.floor(spare[k])))), S0 = seat(h), hold0 = CARGO.reduce((a, id) => a + (S0.p.l[id] || 0) * room(S0, id), 0) * .97, cut = Math.min(1, hold0 / Math.max(1, part.reduce((a, b) => a + b, 0))), go = part.map(v => Math.floor(v * cut)), sent0 = go.reduce((a, b) => a + b, 0), least = young ? 2000 : production(sim(i)).reduce((a, b) => a + b, 0);
+      const c0 = sum > least && sent0 > Math.max(least, young ? 0 : sum * .5) && haul(h, go), f0 = c0 && flight(S0, c0, distance(coord(st.planets[h].coord), coord(p.coord), u), 100, false, u), c = f0 && f0.fuel <= S0.p.res[2] - go[2] && sent0 > 3 * f0.fuel && c0;
+      if (c) { add(650, `Manda risorse a ${p.name}`, `${costText(go)}: ${sent0 >= sum * .95 ? 'bastano per le sue prossime costruzioni' : 'quello che posso mandare adesso, il resto con i prossimi voli'}.`, prep('Prepara il trasporto', h, p.coord, 1, 3, c, 'Controlla Trasporto e il carico|Poi premi Invia tu', { res: go })); return; }
       const bk = bunkerAt(), hub = bk >= 0 && bk !== i && targeted(h).length && !targeted(bk).length ? bk : h; // centro sotto tiro: si raccoglie nel bunker
       if (young || sent(i)) return;
       const mineOwn = wants(i, 2), s2 = seat(i), n = s2.p.l.largeCargo || 0, hold = n * room(s2, 'largeCargo'), H0 = st.planets[hub], left = STORES.map((x, k) => Math.max(0, capacity(H0.l[x]) * .95 - H0.res[k]));
@@ -1516,6 +1524,7 @@ function planetForm(i) {
   });
 }
 const DO = {
+  keepplanet(d) { const p = st.planets[+d.i]; if (p) p.keep = 1; best = null; save(); draw(); },
   diarydays(d) { st.diaryDays = +d.n; save(); draw(); },
   diarykind(d) { diaryKind = d.k; draw(); },
   world(d) { World.open(WORLD.get(+d.i), WORLD); },
