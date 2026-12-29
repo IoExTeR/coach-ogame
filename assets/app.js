@@ -528,16 +528,25 @@ function prizeWork() {
   tour.here = ''; tour.seen.rew = 1; tour.won = 0; tour.pend = { prize: true, t: 'Premi delle Direttive', pid: p.pid }; return { t: 0, n: -2, l: 0 };
 }
 // Un passo alla volta: { go, cp } apre una pagina (in Galassia anche g e s), { t, n, l } avvia una voce, { fly } invia un volo, { end } chiude il giro e dice tra quanti minuti tornare.
+// Pausa dopo ogni azione, solo se stai guardando il coach. Mai quando i secondi contano, e basta dopo due minuti: il telefono chiude i giri più lunghi di quattro.
+let queued = null; // azione già decisa, in attesa che la pagina conosca la nuova pausa
+const slow = () => st.slow ?? 15;
+function pace() {
+  const now = Date.now(), x = tour?.pend; if (!native?.pilotState || document.hidden || !tour || tour.quick || x?.call || x?.msg || x?.op !== undefined || x?.k === 'save') return 0;
+  return now - (st.began || now) > 2 * MINUTE || threats().some(assault) || st.planets.some((_, i) => exposed(i)) || (st.ops || []).some(o => o.hit - now < 8 * MINUTE) || deadline(now) < now + 2 * MINUTE ? 0 : slow();
+}
 function pilotStep(first, done) {
   if (first) { const now = Date.now(), late = st.due ? now - st.due : 0; st.live = []; st.late = late > 10 * MINUTE && st.round?.at < st.due ? { at: now, min: Math.round(late / MINUTE) } : null; }
   const t0 = Date.now(); if (!first && tour?.opened) st.lag = [...(st.lag || []), Math.min(20, (t0 - tour.opened) / 1000)].slice(-8);
-  const s = pilotTurn(first, done); if (tour) { tour.page = s.go || ''; tour.opened = s.go ? Date.now() : 0; }
+  let s = first ? null : queued; queued = null;
+  if (!s) { s = pilotTurn(first, done); const p = s.t > 0 || s.fly ? pace() : st.paced || 0; if (p !== (st.paced || 0)) { queued = s; st.paced = p; return { t: 0, n: -9, l: p }; } }
+  if (tour) { tour.page = s.go || ''; tour.opened = s.go ? Date.now() : 0; }
   try { diary(s); } catch (e) { /* il diario non deve mai fermare un giro */ }
   return s;
 }
 function diary(s) {
   const on = st.planets.find(p => +p.pid === s.cp || p.pid === s.fly?.match(/&cp=(\d+)/)?.[1])?.name || '', x = tour?.pend, t = s.end !== undefined ? 'giro finito' : s.go ? `guardo ${VIEW[s.go] || s.go}${on ? ` di ${on}` : ''}` : x ? I[x.id] ? `avvio ${label(x)} su ${x.name}` : x.t || (x.call ? 'richiamo una flotta' : x.msg ? `messaggio a ${x.n}` : 'mando un ordine') : `apro una pagina${on ? ` di ${on}` : ''}`;
-  st.live = [...(st.live || []), { at: Date.now(), t }].slice(-6);
+  st.live = [...(st.live || []), { at: Date.now(), t, ...(s.t > 0 || s.fly ? { p: st.paced || 0 } : {}) }].slice(-10);
   if (s.end !== undefined) st.rounds = [{ at: st.began, end: Date.now(), made: st.round?.made || 0, pages: st.round?.pages || 0, late: st.late?.min || 0 }, ...(st.rounds || [])].slice(0, 6);
   showPilot();
 }
@@ -724,7 +733,7 @@ function liveHtml() {
   const ev = (st.events || []).filter(x => x.at > now).sort((x, y) => x.at - y.at).slice(0, 8).map(x => { const s = Object.entries(x.ships || {}).map(([n, q]) => [NAMES[n.toLowerCase()], q]).filter(y => y[0] && y[1]); return [x.foe ? `<b style="color:#ff9b9b">${{ 6: 'Ti spiano', 10: 'Missili contro di te', 9: 'Attaccano la tua luna' }[x.m] || 'Ti attaccano'}: ${esc(spot(x.to))}</b>` : `${{ 1: 'Il tuo attacco', 2: 'Il tuo attacco di gruppo', 6: 'La tua spiata' }[x.m] || FLIGHT[x.m] || 'Volo'} ${x.back ? `, rientro da ${esc(spot(x.to))}` : `verso ${esc(spot(x.to))}`}`.replace(' ,', ','), s.length ? esc(shipText(Object.fromEntries(s))) : x.back ? 'Flotta in rientro' : x.foe ? `Da ${esc(whose(x.from))}` : 'Flotta in volo', x.at]; });
   return `<section class="card" aria-live="off"><b class="t"><i class="dot ${dot}" style="display:inline-block;margin-right:6px"></i>${head}</b>
     ${foe ? `<p><b style="color:#ff9b9b">${{ 10: 'Missili contro', 9: 'Attaccano la luna di' }[foe.m] || 'Ti attaccano su'} ${esc(spot(foe.to))} tra ${down(foe.at)}.</b> ${does('save') ? rescue(foe) : 'La protezione è spenta: tocca a te.'}</p>` : ''}
-    ${run ? L.map((x, i) => `<div class="row"><div>${i === L.length - 1 ? `<b class="ok">${esc(x.t)}</b>` : esc(x.t)}</div><div class="mut">${clock(x.at)}</div></div>`).join('') || '<p>Sto aprendo il gioco.</p>' : on ? `<p>${resting() ? `Riparte alle ${wakeAt()}.` : (st.due || 0) > now ? `Prossimo giro tra <b>${down(st.due)}</b>. Prima, se si libera qualcosa.` : 'Il prossimo giro parte a momenti.'}</p>${r ? `<p class="mut">Ultimo giro alle ${clock(r.at).slice(0, 5)}: ${r.pages} pagine guardate, ${r.made ? `${r.made} ${r.made > 1 ? 'cose avviate' : 'cosa avviata'}` : 'niente da avviare'}.${L.length ? ` Ultimo passo: ${esc(L.filter(x => x.t !== 'giro finito').at(-1)?.t || 'nessuno')}.` : ''}</p>` : ''}` : `<p>${a ? `Tocca a te: <b>${esc(a.t)}</b>.` : 'L\'automatico è spento: accendilo in Auto.'}</p>`}</section>
+    ${run && L.at(-1)?.p && L.at(-1).at + L.at(-1).p * 1000 > now ? `<p>Pausa per farti seguire: continua tra <b>${down(L.at(-1).at + L.at(-1).p * 1000)}</b>.</p>` : ''}${run ? L.map((x, i) => `<div class="row"><div>${i === L.length - 1 ? `<b class="ok">${esc(x.t)}</b>` : esc(x.t)}</div><div class="mut">${clock(x.at)}</div></div>`).join('') || '<p>Sto aprendo il gioco.</p>' : on ? `<p>${resting() ? `Riparte alle ${wakeAt()}.` : (st.due || 0) > now ? `Prossimo giro tra <b>${down(st.due)}</b>. Prima, se si libera qualcosa.` : 'Il prossimo giro parte a momenti.'}</p>${r ? `<p class="mut">Ultimo giro alle ${clock(r.at).slice(0, 5)}: ${r.pages} pagine guardate, ${r.made ? `${r.made} ${r.made > 1 ? 'cose avviate' : 'cosa avviata'}` : 'niente da avviare'}.${L.length ? ` Ultimo passo: ${esc(L.filter(x => x.t !== 'giro finito').at(-1)?.t || 'nessuno')}.` : ''}</p>` : ''}` : `<p>${a ? `Tocca a te: <b>${esc(a.t)}</b>.` : 'L\'automatico è spento: accendilo in Auto.'}</p>`}</section>
     <h2>In corso</h2><section class="card">${[...ev, ...jobs].sort((x, y) => x[2] - y[2]).map(([t, d, at]) => `<div class="row"><div>${t}<div class="mut">${d}</div></div><b style="font-variant-numeric:tabular-nums">${down(at)}</b></div>`).join('') || '<p>Nessuna costruzione e nessun volo all\'ultima lettura del gioco.</p>'}</section>`;
 }
 // Che cosa sta aspettando, pianeta per pianeta: senza questo un giro a vuoto sembra un guasto.
@@ -1384,7 +1393,7 @@ const V = {
     const fresh = D.filter(x => x.at > seen).length;
     const box = (t, v) => `<div style="font-size:12px">${t}<b>${v}</b></div>`; let day = '';
     if (st.diary?.[0]?.at > seen) { st.diarySeen = now; save(); }
-    return `<h1>In diretta</h1><div id="live">${liveHtml()}</div>${waitCard()}
+    return `<h1>In diretta</h1><div id="live">${liveHtml()}</div>${native?.pilotState ? `<section class="card"><label>Pausa dopo ogni azione<select data-ch="slow">${[[0, 'Nessuna: più veloce'], [8, '8 secondi'], [15, '15 secondi'], [30, '30 secondi']].map(([v, t]) => `<option value="${v}" ${slow() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><p class="mut">Solo mentre guardi il coach. Se ti attaccano, o nei controlli prima di un impatto, non aspetta. Dopo due minuti finisce il giro senza pause.</p></section>` : ''}${waitCard()}
     <h2>Riassunto</h2><div class="chips">${[[1, 'Ultime 24 ore'], [3, '3 giorni'], [7, '7 giorni'], [14, '14 giorni']].map(([v, t]) => `<button data-do="diarydays" data-n="${v}" aria-pressed="${v === days}">${t}</button>`).join('')}</div>
     <section class="card"><b class="t">In breve</b>${seen && fresh ? `<p><span class="ok">${num(fresh)} novità</span> dall'ultima volta che hai aperto questa pagina.</p>` : ''}
       <div class="res three">${box('Costruzioni', num(n('b')))}${box('Azioni auto', num(n('a', /(: avviato|: partito|: fatto|lanciati)\b/)))}${box('Attacchi fatti', num(n('f', /^Hai attaccato/)))}${box('Attacchi subiti', num(D.filter(x => x.k === 'x' && / (ti ha attaccato|ha colpito la tua luna|ti ha lanciato missili)/.test(x.t)).length))}${box('Spiate subite', num(D.filter(x => x.k === 'x' && / ti ha spiato/.test(x.t)).length))}${box('Messaggi', num(n('m')))}</div>
@@ -1589,6 +1598,7 @@ const CH = {
   tell(e) { st.tell = e.value; save(); },
   siren(e) { st.siren = e.value; save(); },
   chat(e) { st.chat = e.value; save(); },
+  slow(e) { st.slow = +e.value; save(); },
   fast(e) { st.fast = !!e.value; if (autoOn()) native.pilot(1); save(); },
   prey(e) { st.prey = { ...st.prey, [e.dataset.k]: e.dataset.k === 'str' ? +e.value : e.value }; best = null; save(); },
   pace(e) { st.pace = +e.value; save(); },

@@ -174,6 +174,8 @@
   }
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
+    if (t === 0 && n === -9) { try { localStorage.coachPace = Math.min(30, Math.max(0, l)); } catch (e) { /* senza memoria: nessuna pausa */ } return 'ok'; } // pausa scelta dal giocatore per seguire le azioni
+    rest();
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
       const f = document.getElementById('fleet' + t), a = f && !/^(1|true)$/.test(f.dataset.returnFlight || '') && f.querySelector('.reversal a'); if (args.get('component') !== 'movement' || !a) { why('volo non trovato o non richiamabile'); return 'no'; }
       a.click(); return 'via';
@@ -267,6 +269,7 @@
   }
 
   // autopilota: rapporti e Galassia arrivano dopo la pagina, si aspetta che ci siano
+  if (window.coachPilot && !window.coachSend) { try { if (Date.now() < Number(sessionStorage.coachRest)) return 'wait'; sessionStorage.removeItem('coachRest'); } catch (e) { /* senza memoria: nessuna pausa */ } }
   if (window.coachPilot && (comp === 'messages' || comp === 'galaxy') && (window.coachWait = (window.coachWait || 0) + 1) < 9) {
     if (comp === 'messages') {
       const t = document.querySelector('.innerTabItem[data-subtab-id="20"]'); // Spionaggio
@@ -358,6 +361,9 @@
     return true;
   }
 
+  // Dopo un'azione la lettura successiva aspetta, così chi guarda la Diretta vede cosa è successo.
+  function rest() { try { const s = Number(localStorage.coachPace); if (s > 0) sessionStorage.coachRest = Date.now() + Math.min(30, s) * 1000; } catch (e) { /* nessuna pausa */ } }
+
   // Una volta per ogni pulsante premuto: se il giocatore corregge, non riscrivo sopra.
   function once(key) { try { if (sessionStorage.coachFill === String(key)) return false; sessionStorage.coachFill = key; return true; } catch (e) { return false; } }
   function mark() { if (document.getElementById('coachMark')) return; const c = document.createElement('style'); c.id = 'coachMark'; c.textContent = '.coachHere { outline: 4px solid #ffb74d !important; outline-offset: 2px; }'; document.head.append(c); }
@@ -414,7 +420,7 @@
         if (step === 0 && f.currentPage === 'fleet1' && !b('continueToFleet2').classList.contains('off')) { step = 1; b('continueToFleet2').click(); return; }
         if (step !== 1 || f.currentPage !== 'fleet2' || Number(f.mission) !== want.m || at !== want.at || (want.m !== 15 && Number(f.targetPlanet.type) !== type) || b('sendFleet').classList.contains('off')) return;
         if (f.targetIsStrong && !f.targetIsOutlaw && !f.playerIsOutlaw && f.fleetHelper.isAggressiveMission(want.m)) { /* il gioco avvisa solo se gli avvisi sono accesi nelle impostazioni */ clearInterval(t); return why('bersaglio troppo forte: attaccarlo o spiarlo toglie la protezione per 7 giorni'); }
-        clearInterval(t); answer(); b('sendFleet').click();
+        clearInterval(t); answer(); rest(); b('sendFleet').click();
       } catch (e) { clearInterval(t); why('modulo Flotta: ' + e.message); }
     }, 300);
   }
