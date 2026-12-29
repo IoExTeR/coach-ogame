@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 76; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 77; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -78,9 +78,11 @@ const PHASES = [
   { n: 'Impero a 4 pianeti', why: 'Più pianeti significa più miniere che rendono in fretta. Con Spionaggio 8 vedi navi e quantità di chi ti attacca.', t: { planets: 4, spy: 8 } },
   { n: 'Prima flotta da combattimento', why: 'Incrociatori contro lanciamissili e caccia leggeri; i caccia fanno da scudo.', t: { weapon: 5, shield: 5, armour: 5, lightFighter: 40, cruiser: 15 } },
   { n: 'Economia forte', why: 'La Tecnologia dei plasma aumenta la produzione di tutti i pianeti insieme.', t: { metal: 20, crystal: 17, deut: 14, plasma: 5, planets: 6 } },
+  { n: 'Ricerca in rete', why: 'La Rete intergalattica somma i laboratori dei pianeti: da qui ogni ricerca dura molto meno.', t: { lab: 10, computer: 10, energy: 8, network: 1 } },
   { n: 'Flotta pesante', why: 'Le navi da battaglia sono la spina dorsale della flotta. Da qui salvarla ogni notte è obbligatorio.', t: { weapon: 9, shield: 9, armour: 9, largeCargo: 40, recycler: 15, battleship: 25, battlecruiser: 10 } },
   { n: 'Livelli alti', why: 'Naniti per costruire in fretta, plasma e nuove colonie per crescere.', t: { nanite: 2, plasma: 9, planets: 8, destroyer: 10 } },
   { n: 'Account completo', why: 'Dieci pianeti, tecnologie alte e una flotta che può affrontare quasi tutti. Da qui si cresce sempre, senza un punto finale.', t: { planets: 10, plasma: 12, nanite: 4, weapon: 14, shield: 14, armour: 14, largeCargo: 150, recycler: 60, battleship: 150, destroyer: 40 } },
+  { n: 'Impero maturo', why: 'Miniere alte, dodici pianeti e motori veloci: rendono più punti della Morte Nera e servono comunque per pagarla.', t: { metal: 30, crystal: 27, deut: 26, planets: 12, plasma: 14, network: 4, hyperDrive: 10, impulse: 12, combustion: 14 } },
   { n: 'Morte Nera', why: 'La nave più potente. Serve la Tecnologia gravitonica: non costa risorse ma chiede 300.000 di energia, che si raggiunge con molti satelliti solari.', t: { deathstar: 1 } },
 ];
 // Tappe di ogni colonia: senza robot e difese minime una colonia resta indietro e diventa un bersaglio facile.
@@ -258,7 +260,7 @@ function fleetNeed(s, w) {
   const pr = production(s).map(x => Math.max(0, x)), sum = a => a.reduce((x, y) => x + y, 0), hold = room(s, 'largeCargo'), day = 24 * msu(pr) * Math.max(1, (s.nPlanets - 1) * .4 + 1), t = {}, why = [];
   // il massimo teorico delle spedizioni non arriva quasi mai: al più quanto una notte di produzione. I leggeri che ci sono già contano
   const night = sum(pr.map((x, i) => Math.min(x * 10, caps(s)[i]))), trips = sum(w.raids || []), exp = Math.min((w.exp || 0) * (w.each || 0), night), max = Math.floor(day * (trips ? 1.5 : .5) / msu(cost('largeCargo', 1)));
-  const small = lvl(s, 'smallCargo') * room(s, 'smallCargo'), want = Math.max(0, Math.max(night, trips + exp) * 1.05 - small) / hold, n = Math.max(5, step(Math.min(want, Math.max(5, max)))); // mezza giornata di produzione in cargo, una e mezza se ci sono raid che li ripagano
+  const small = lvl(s, 'smallCargo') * room(s, 'smallCargo'), want = Math.max(0, Math.max(night, trips + exp) * 1.05 + (w.guard || 0) - small) / hold, n = Math.max(5, step(Math.min(want, Math.max(5, max)))); // mezza giornata di produzione in cargo, una e mezza se ci sono raid che li ripagano
   t.largeCargo = n; why.push(['largeCargo', n, night > trips + exp ? 'per portare via le risorse di notte' : [trips ? `${w.raids.length} raid` : '', exp ? `${w.exp} spedizioni` : ''].filter(Boolean).join(' e ') + ' insieme']);
   // all'inizio il Cargo pesante non c'è ancora: i raid di oggi li fanno i leggeri
   const young = trips && missing(s, I.largeCargo.p).length > 0; if (young) { const m = Math.max(5, Math.min(60, Math.ceil(trips / room(s, 'smallCargo')), Math.floor(day * .75 / msu(cost('smallCargo', 1))))); t.smallCargo = m; why.push(['smallCargo', m, 'per i raid di adesso, in attesa dei Cargo pesanti']); }
@@ -279,14 +281,17 @@ function phasesFor(s) {
   return PHASES.map(f => {
     const t = {}; let war = false, cut = false;
     for (const [id, n] of Object.entries(f.t)) { if (WARSHIP.test(id) || id === 'largeCargo' || id === 'recycler') { const k = Math.min(n, s.need.t[id] || 0); if (k) t[id] = k; if (WARSHIP.test(id)) k ? war = true : cut = true; } else t[id] = n; }
-    return cut && !war && t.weapon ? { ...f, n: t.weapon < 9 ? 'Tecnologie militari' : 'Tecnologie avanzate', why: 'Rinforzano le difese e preparano la flotta. Nessun bersaglio visto finora ripaga le navi da guerra: niente spesa a vuoto.', t } : { ...f, t };
+    return cut && !war && t.weapon ? { ...f, n: t.weapon < 9 ? 'Tecnologie militari' : t.weapon < 14 ? 'Tecnologie avanzate' : 'Tecnologie al massimo', why: 'Rinforzano le difese e preparano la flotta. Nessun bersaglio visto finora ripaga le navi da guerra: niente spesa a vuoto.', t } : { ...f, t };
   });
 }
 // Spionaggio come investimento: 4 mostra i tipi di nave in arrivo, 8 anche le quantità; oltre serve solo se i rapporti restano nascosti. Un livello alla volta, quando costa meno di mezza giornata.
 // Regola del gioco: sonde meno (o più) il quadrato della differenza di Spionaggio. Con 2 si vede la flotta, con 3 le difese, con 5 gli edifici, con 7 le ricerche.
 // Quello che un rapporto nasconde dice quanti livelli ha in più il bersaglio, quindi quante sonde servono: 3 che non vedono la flotta = almeno 2 livelli = 7 sonde, poi 12, 19, 28.
 const MANY = 28; // oltre conviene la ricerca
-function probesFor(sent, hidFleet, hidDef) { if (!hidFleet) return hidDef ? sent + 1 : sent; let d = 0; while (sent - d * d >= 2) d++; return d * d + 3; }
+// Ricerche non viste e qualcosa che spara: il rapporto non basta. Contarle zero vuol dire perdere la flotta.
+const noTech = r => total(known({ ...r.fleet, ...r.def })) > 0 && (!!r.hidTech || !total(r.tech || {}));
+function probesFor(sent, hidFleet, hidDef, hidTech) { if (!hidFleet) return hidDef ? sent + 1 : hidTech ? sent + 4 : sent; // difese viste = bastano quattro sonde in più per le ricerche
+  let d = 0; while (sent - d * d >= 2) d++; return d * d + 3; }
 function scoutTech(s) {
   if (s.blind > lvl(s, 'probe') && !missing(s, I.probe.p).length) return { n: 'Sonde per vedere tutto', why: 'Alcuni rapporti nascondono navi o difese di bersagli ricchi: più sonde costano molto meno di un livello di Spionaggio.', h: AFFORD * s.speed, t: { probe: s.blind } };
   const n = lvl(s, 'spy') + 1; if (!(s.spyAim >= n) || missing(s, I.spy.p).length || msu(cost('spy', n)) > AFFORD / (s.speed || 1) * msu(production(s))) return null; // solo se costa poco: con tanti livelli davanti un pianeta nuovo rende di più
@@ -691,6 +696,31 @@ function nextRole(own, astro = 99, shut = {}) { // own = posizioni delle colonie
   const have = {}; for (const p of own) { const k = roleAt(p); if (k) have[k] = (have[k] || 0) + 1; }
   for (const k of ORDER) { if (have[k]) have[k]--; else if (ROLES[k].pos.some(p => reach(p, astro, shut))) return k; } return 'metal';
 }
+// Nomi dei pianeti: i protagonisti di The Seven Deadly Sins, scelti per ruolo. L'ordine deve restare uguale a HEROES in read.js: al gioco passa solo il numero.
+const HEROES = [
+  ['Meliodas', 'home', 'il capitano: comanda da qui, con la flotta e le ricerche'],
+  ['Diane', 'metal', 'la gigantessa della terra: pianeta grande e pieno di metallo'],
+  ['Ban', 'metal', 'l\'Avidità: scava e accumula senza fermarsi'],
+  ['Hawk', 'metal', 'il capitano degli Avanzi: non lascia indietro niente'],
+  ['Gilthunder', 'metal', 'il cavaliere in armatura: metallo e difese'],
+  ['Howzer', 'metal', 'il cavaliere del vento: tanto spazio per crescere'],
+  ['Escanor', 'crystal', 'il Leone del sole: vicino alla stella rende di più'],
+  ['Merlin', 'crystal', 'la maga dell\'Infinito: cristallo ed energia'],
+  ['Gowther', 'crystal', 'la magia della luce: cristallo per le ricerche'],
+  ['Elizabeth', 'crystal', 'la luce della Dea: satelliti ed energia'],
+  ['Arthur', 'crystal', 'il re di Camelot: cristallo per l\'impero'],
+  ['King', 'deut', 'fa volare la lancia Chastiefol: il deuterio fa volare la flotta'],
+  ['Jericho', 'deut', 'la dama del ghiaccio: pianeta freddo, tanto deuterio'],
+  ['Elaine', 'deut', 'la custode della Fonte: la riserva di deuterio'],
+  ['Boar Hat', 'bunker', 'la taverna che si sposta: il rifugio lontano dalla folla'],
+  ['Tristan', '', 'il principe: un pianeta che deve ancora crescere'],
+  ['Lancelot', '', 'il figlio di Ban: pronto a ogni compito'],
+  ['Percival', '', 'il giovane cavaliere: tutto da costruire'],
+  ['Zeldris', '', 'il fratello di Meliodas: guardia dell\'impero'],
+];
+function heroFor(role, used) { // il primo libero con quel ruolo, poi i jolly, poi chiunque
+  const free = HEROES.map((_, i) => i).filter(i => i && !used.includes(i)); return free.find(i => HEROES[i][1] === role) ?? free.find(i => !HEROES[i][1]) ?? free[0] ?? -1;
+}
 // Bunker: il pianeta grande lontano dalla folla. Dal sesto pianeta in poi, uno solo, in una galassia confinante (l'universo può essere circolare: la 7 tocca la 1).
 const needsBunker = (scan, own, home, n, u) => n >= 6 && scan.far && (u.galaxies || 1) > 1 && !own.some(x => coord(x) && coord(x)[0] !== coord(home)[0]);
 // Sistemi con il posto libero: vicini abbastanza per trasporti economici, lontani abbastanza per un fleetsave lungo, con inattivi intorno e pochi giocatori forti.
@@ -964,6 +994,7 @@ function takeCargo(s, load, fleet = {}) { // cargo che servono per portare via "
 }
 // Valuta una flotta precisa contro un rapporto di spionaggio.
 function tryFleet(s, r, fleet, u = {}, runs = 5) {
+  if (noTech(r)) { const g = id => Math.max(10, (s.tech[id] || 0) + 5); r = { ...r, tech: { weapon: g('weapon'), shield: g('shield'), armour: g('armour') } }; } // mai supporle zero
   const foe = known({ ...r.fleet, ...r.def }), a = coord(s.p.coord), b = coord(r.at), fl = a && b ? flight(s, fleet, distance(a, b, u), 100, true, u) : { sec: 0, fuel: 0 };
   const sim = total(foe) ? simulate({ units: fleet, ...military(s.tech, s.cls) }, { units: foe, ...military(r.tech || {}, r.cls) }, runs) : { win: 1, lose: 0, lostA: {}, lostD: {} };
   const hold = Object.entries(fleet).reduce((x, [id, n]) => x + (n - (sim.lostA[id] || 0)) * room(s, id), 0) - fl.fuel;
@@ -986,6 +1017,9 @@ function raid(s, r, u = {}, now = Date.now()) {
   if (r.activity >= 0) warn.push(r.activity < 15 ? 'Attività negli ultimi 15 minuti: può essere online e spostare tutto, o prepararti una trappola.' : `Attività ${r.activity} minuti fa.`);
   if (r.vac) return { v: 'no', t: 'È in modalità vacanza: non si può attaccare.', warn };
   if (r.hidFleet || r.hidDef) return { v: 'spy', t: `Non vedi ${r.hidFleet && r.hidDef ? 'flotta e difese' : r.hidFleet ? 'la flotta' : 'le difese'}. Rimanda più sonde, circa il triplo: attaccare alla cieca è il modo più comune di perdere le navi.`, warn };
+  if (noTech(r) && !r.deep) return { v: 'spy', t: 'Vedo navi o difese ma non le sue ricerche: possono renderle molto più forti. Servono più sonde.', warn };
+  // margine: la vittoria deve reggere anche con più difese e ricerche migliori di quelle viste, di più dopo una sconfitta
+  const extra = 1.15 + .25 * Math.min(3, u.learn?.fear || 0), up = o => Object.fromEntries(Object.entries(o || {}).map(([k, n]) => [k, /Dome$/.test(k) ? n : Math.ceil(n * extra)])), hard = { ...r, fleet: up(r.fleet), def: up(r.def), tech: noTech(r) ? {} : { ...r.tech, weapon: (r.tech?.weapon || 0) + 1, shield: (r.tech?.shield || 0) + 1, armour: (r.tech?.armour || 0) + 1 } }, firm = t => !total(foe) || tryFleet(s, hard, t.fleet, u, 8).win >= .99;
   const own = Object.fromEntries(FIGHT.filter(id => s.p.l[id] > 0).map(id => [id, s.p.l[id]])), tries = [];
   const attack = (f, more = 1) => { const c = takeCargo(s, loot * 1.05, f); for (const id of CARGO) if (more > 1 && s.p.l[id] > 0 && (c.ships[id] || id === 'largeCargo')) c.ships[id] = Math.min(s.p.l[id], Math.ceil(Math.max(c.ships[id] || 0, loot / room(s, id) * .3) * more)); const fleet = { ...f, ...c.ships }; if (!total(fleet)) return null; const t = tryFleet(s, r, fleet, u, 5); t.short = c.short; t.war = f; tries.push(t); return t; };
   // la nave più lenta decide il passo di tutti: si prova anche senza le navi da guerra più lente dei cargo
@@ -1000,15 +1034,15 @@ function raid(s, r, u = {}, now = Date.now()) {
   const top = () => tries.filter(t => t.win >= .99 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain)[0];
   if (total(foe) && Object.keys(own).length > 1) { const seed = top()?.war || own; for (const id of Object.keys(own)) for (const n of [0, own[id]]) { const b = top()?.war || seed; if ((b[id] || 0) !== n) attack(Object.fromEntries(Object.entries({ ...b, [id]: n }).filter(x => x[1]))); } }
   if (total(foe) && loot) for (const k of [1.5, 2.5]) { const b = top()?.war; if (b) attack(b, k); } // cargo in più: alcuni cadono, e con meno stiva il bottino resterebbe lì
-  const safe = tries.filter(t => t.win >= .99 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain), rate = t => t.gain / (t.sec + 300);
-  const good = safe[0]?.gain > 0 ? safe.filter(t => t.gain >= safe[0].gain * .75).sort((a, b) => rate(b) - rate(a))[0] : safe[0]; // a guadagno simile vince chi torna prima
+  const safe = tries.filter(t => t.win >= .99 && t.gain > 0 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain).slice(0, 10).filter(firm), poor = tries.filter(t => t.win >= .99 && t.gain <= 0).sort((a, b) => b.gain - a.gain)[0], rate = t => t.gain / (t.sec + 300);
+  const good = safe[0]?.gain > 0 ? safe.filter(t => t.gain >= safe[0].gain * .75).sort((a, b) => rate(b) - rate(a))[0] : poor && firm(poor) ? poor : undefined; // a guadagno simile vince chi torna prima
   if (good && good.gain > 0) return { v: 'go', t: 'Attacco conveniente.', warn, ...good, foe };
   if (u.within !== undefined) return { v: 'no', t: 'Non conviene o non si fa in tempo.', warn, foe };
   if (good) return { v: 'no', t: msu(good.lost) ? 'Vinceresti, ma perderesti più di quello che guadagni.' : 'Bottino troppo piccolo rispetto al carburante.', warn, ...good, foe };
   if (!total(foe)) return { v: 'build', t: 'Bersaglio senza flotta né difese. Ti mancano i cargo.', warn, foe, need: [{ id: 'largeCargo', n: Math.ceil(loot * 1.05 / room(s, 'largeCargo')) }, { id: 'smallCargo', n: Math.ceil(loot * 1.05 / room(s, 'smallCargo')) }] };
   const need = [];
   for (const id of ['lightFighter', 'heavyFighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer']) {
-    const x = n => tryFleet(s, r, { ...own, [id]: (own[id] || 0) + n }, u, 2), ok = t => t.win === 1 && msu(t.lost) < msu(cost(id, 1)) * total(t.fleet) * .3;
+    const x = n => tryFleet(s, hard, { ...own, [id]: (own[id] || 0) + n }, u, 2), ok = t => t.win === 1 && msu(t.lost) < msu(cost(id, 1)) * total(t.fleet) * .3;
     let hi = 1; const cap = 3e8 / msu(cost(id, 1));
     while (hi < cap && !ok(x(hi))) hi *= 2;
     if (hi >= cap) continue;
@@ -1028,7 +1062,7 @@ function blast(def, n, prio, weapon = 0, armour = 0) {
 }
 // Quanti missili rendono conveniente un bersaglio che adesso le difese proteggono. null = i missili non bastano o costano più del guadagno.
 function volley(s, r, u = {}, max = 0, now = Date.now()) {
-  if (!(max > 0) || r.hidDef || r.hidFleet || r.vac || r.moon || !WALL.some(id => r.def?.[id] > 0) || raid(s, r, u, now).v === 'go') return null;
+  if (!(max > 0) || r.hidDef || r.hidFleet || noTech(r) || r.vac || r.moon || !WALL.some(id => r.def?.[id] > 0) || raid(s, r, u, now).v === 'go') return null;
   const price = msu(cost('ipm', 1)), prio = WALL.filter(id => r.def[id] > 0).sort((a, b) => msu(cost(b, 1)) * r.def[b] - msu(cost(a, 1)) * r.def[a])[0]; let best = null;
   if (msu(r.res) * r.pct / 100 <= price * ((r.def.abm || 0) + 1)) return null;
   for (let n = (r.def.abm || 0) + 1, i = 0; i < 9; i++) {
@@ -1069,4 +1103,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

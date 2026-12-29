@@ -49,7 +49,7 @@ assert.equal(E.simulate({ units: { cruiser: 100 } }, { units: { lightFighter: 30
 assert.equal(E.simulate({ units: { lightFighter: 200 } }, { units: { largeDome: 1 } }).win, 0);
 const eq = E.simulate({ units: { battleship: 200 } }, { units: { battleship: 200 } }, 20); near(E.simulate({ units: { battleship: 200 } }, { units: { battleship: 200 } }, 20).lostA.battleship, eq.lostD.battleship, 15, 'simmetria');
 assert(E.simulate({ units: { cruiser: 50 }, w: 10, s: 10, a: 10 }, { units: { cruiser: 50 } }).win > .9);
-const T0 = 1e12, rep = o => ({ at: '1:73:8', res: [200000, 100000, 50000], pct: 50, fleet: {}, def: {}, tech: {}, activity: -1, time: T0, ...o });
+const T0 = 1e12, rep = o => ({ at: '1:73:8', res: [200000, 100000, 50000], pct: 50, fleet: {}, def: {}, tech: { spy: 1 }, activity: -1, time: T0, ...o });
 const me = l => S({ p: { main: true, temp: 40, coord: '1:73:6', res: [0, 0, 0], l } });
 const g1 = E.raid(me({ largeCargo: 20, smallCargo: 5 }), rep(), {}, T0); assert.equal(g1.v, 'go'); assert.deepEqual(g1.fleet, { largeCargo: 8 }); near(g1.take[0], 100000, 1, 'bottino');
 assert.equal(E.raid(me({}), rep(), {}, T0).v, 'build');
@@ -234,7 +234,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const me = [1, 'Io', '', 9, 1000, 900, 100], scan = { me: { id: 1, pts: 1000, eco: 900, mil: 100 }, al: [], pl: [me], ps: [] }, u = { newbieProtectionLimit: 5e5, newbieProtectionHigh: 5e4, systems: 499 }, x = (f, mil = 90, pts = 1000) => [2, 'X', f, 9, pts, 900, mil, 5, 1, 0], ok = (f, mil, pts, w) => E.prey(scan, x(f, mil, pts), u, w);
   assert(ok('h') && !ok('') && ok('', 40) && !ok('h', 120) && !ok('h', 90, 1000, { str: .25 })); assert(!ok('n', 40) && !ok('s', 40) && !ok('hs', 40)); assert(ok('o', 40, 9000) && !ok('', 40, 9000));
   const at = f => E.rivals({ speed: 10, tech: { combustion: 5 }, p: { coord: '1:1:1', l: { smallCargo: 5 }, res: [0, 0, 0] } }, { ...scan, pl: [me, x(f, 40)], ps: [[1, 5, 5, 1]] }, u)[0]; assert.equal(Math.round(at('h').loot[0] / at('').loot[0] * 2), 3);
-  const s = { speed: 10, tech: { combustion: 8, impulse: 6, weapon: 5, shield: 5, armour: 5 }, p: { coord: '1:1:1', l: { cruiser: 60, recycler: 50 }, res: [0, 0, 9e5] } }, t = h => E.tryFleet(s, { at: '1:5:5', res: [0, 0, 0], pct: 50, fleet: { cruiser: 5 }, def: {}, tech: {}, pts: 1000, hon: h }, { cruiser: 60 }, u, 3);
+  const s = { speed: 10, tech: { combustion: 8, impulse: 6, weapon: 5, shield: 5, armour: 5 }, p: { coord: '1:1:1', l: { cruiser: 60, recycler: 50 }, res: [0, 0, 9e5] } }, t = h => E.tryFleet(s, { at: '1:5:5', res: [0, 0, 0], pct: 50, fleet: { cruiser: 5 }, def: {}, tech: { spy: 1 }, pts: 1000, hon: h }, { cruiser: 60 }, u, 3);
   assert(t(false).flee && t(false).harvest[0] === 0 && !t(true).flee && t(true).harvest[0] > 0);
 }
 { // riempito il primo raid i cargo si alternano alle miniere; prima vengono solo loro
@@ -243,10 +243,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
 }
 { // dopo l'ultima tappa il piano continua: ricerche che salgono con la produzione, mai un punto finale
   const t = {}, l = {}; for (const f of E.PHASES) for (const [k, n] of Object.entries(f.t)) if (E.I[k]) (E.I[k].q === 'r' ? t : l)[k] = Math.max(n, (E.I[k].q === 'r' ? t : l)[k] || 0);
-  Object.assign(t, { energy: 12, laser: 12, ion: 5, hyper: 8, combustion: 6, impulse: 6, hyperDrive: 7, astro: 19, graviton: 1 }); Object.assign(l, { metal: 38, crystal: 33, deut: 32, solar: 30, robot: 10, shipyard: 12, lab: 16, sat: 9000, rocket: 9000, lightLaser: 9000, heavyLaser: 900, gauss: 900, plasmaCannon: 200, smallDome: 1, largeDome: 1 });
-  const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 10, tech: t, p: { main: true, temp: 40, l, res: [0, 0, 0] } }, seen = new Set(); let x = s;
+  Object.assign(t, { energy: 12, laser: 12, ion: 5, hyper: 8, astro: 23, graviton: 1 }); Object.assign(l, { metal: 38, crystal: 33, deut: 32, solar: 30, robot: 10, shipyard: 12, lab: 16, sat: 9000, rocket: 9000, lightLaser: 9000, heavyLaser: 900, gauss: 900, plasmaCannon: 200, smallDome: 1, largeDome: 1 });
+  const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 12, tech: t, p: { main: true, temp: 40, l, res: [0, 0, 0] } }, seen = new Set(); let x = s;
   for (let i = 0; i < 12; i++) { const g = E.currentGoal(x); assert.equal(g.n, 'Crescita continua'); const [id] = Object.keys(g.t); if (!id) break; seen.add(id); x = { ...x, tech: { ...x.tech, [id]: g.t[id] } }; }
-  assert(seen.size >= 3 && seen.has('combustion')); assert.equal(E.beyond({ ...s, skip: new Set(['r']) }), null); assert.equal(E.beyond({ ...s, p: { ...s.p, main: false } }), null); assert(E.plan(s, 20).length === 20);
+  assert(seen.size >= 3, [...seen].join()); assert.equal(E.beyond({ ...s, skip: new Set(['r']) }), null); assert.equal(E.beyond({ ...s, p: { ...s.p, main: false } }), null); assert(E.plan(s, 20).length === 20);
 }
 { // laboratorio fermo: ricerca breve ed economica, mai se ferma quella del piano, mai prima del settimo pianeta, mai a coda occupata
   const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 8, pool: { prod: [3e6, 1e6, 5e5], res: [5e6, 5e6, 5e6] }, tech: { energy: 8, laser: 12, ion: 5, combustion: 6, impulse: 4, spy: 8, computer: 10, astro: 15, shield: 6, weapon: 6, armour: 6, hyper: 5, plasma: 9 }, p: { main: true, temp: 40, l: { metal: 30, crystal: 25, deut: 23, solar: 26, robot: 10, shipyard: 8, lab: 11, largeCargo: 50 }, res: [5e6, 5e6, 5e6] } };
@@ -257,7 +257,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
 { // missili: gli anti balistici assorbono, l'armatura conta, un bersaglio povero non vale i missili
   const d = { rocket: 100, gauss: 10, abm: 5 };
   assert.equal(E.blast(d, 5, 'rocket').rocket, 100); assert.equal(E.blast(d, 5, 'rocket').abm, undefined); assert.equal(E.blast(d, 6, 'rocket').rocket, 40); assert.equal(E.blast(d, 6, 'rocket', 0, 10).rocket, 70); assert.equal(E.blast(d, 6, 'gauss').gauss, 7); assert.equal(E.ipmRange(1), 4); assert.equal(E.ipmRange(0), 0);
-  const s = { speed: 10, cls: 'none', tech: { weapon: 8, shield: 8, armour: 8, combustion: 8, impulse: 6 }, p: { coord: '1:10:5', l: { largeCargo: 300, cruiser: 5 }, res: [1e6, 1e6, 1e6] } }, r = { id: 'x', at: '1:12:5', time: Date.now(), res: [4e6, 2e6, 1e6], pct: 50, activity: -1, fleet: {}, def: { gauss: 20, rocket: 50 }, tech: {}, idle: true };
+  const s = { speed: 10, cls: 'none', tech: { weapon: 8, shield: 8, armour: 8, combustion: 8, impulse: 6 }, p: { coord: '1:10:5', l: { largeCargo: 300, cruiser: 5 }, res: [1e6, 1e6, 1e6] } }, r = { id: 'x', at: '1:12:5', time: Date.now(), res: [4e6, 2e6, 1e6], pct: 50, activity: -1, fleet: {}, def: { gauss: 20, rocket: 50 }, tech: { spy: 1 }, idle: true };
   const v = E.volley(s, r, {}, 60); assert(v && v.n > 0 && v.n <= 60 && v.net > 0 && v.prio === 'gauss'); assert.equal(E.volley(s, { ...r, res: [1e4, 0, 0] }, {}, 60), null); assert.equal(E.volley(s, { ...r, def: {} }, {}, 60), null); assert.equal(E.volley(s, r, {}, 0), null); assert.equal(E.volley(s, { ...r, hidDef: true }, {}, 60), null);
 }
 console.log('OK');

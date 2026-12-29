@@ -93,6 +93,18 @@
     if (!won && no) return why(no);
     why(`PREMI ${won}`); location.replace(`${location.pathname}?page=ingame&component=overview`);
   }
+  // Nome del pianeta: la stessa finestra "Abbandona/Rinomina" del gioco. Parte solo il modulo del nome, mai quello che abbandona.
+  async function rename(k, pid) {
+    const HEROES = ['Meliodas', 'Diane', 'Ban', 'Hawk', 'Gilthunder', 'Howzer', 'Escanor', 'Merlin', 'Gowther', 'Elizabeth', 'Arthur', 'King', 'Jericho', 'Elaine', 'Boar Hat', 'Tristan', 'Lancelot', 'Percival', 'Zeldris'], name = HEROES[k], id = () => Number(document.querySelector('meta[name="ogame-planet-id"]')?.content); if (!name || !(pid > 0) || id() !== pid) throw new Error('non è il pianeta da rinominare');
+    const send = async old => {
+      const txt = await web(`page=planetlayer&cp=${pid}`), d = dom(txt), inp = d.querySelector('input[name="newPlanetName"]'), token = inp?.closest('form')?.querySelector('input[name="token"]')?.value; if (!token) strange(d, 'nome');
+      const now = txt.match(/["']([^"']*[?&](?:page|action)=planetRename[^"']*)["']/)?.[1].replace(/\\\//g, '/').replace(/&amp;/g, '&'), u = now && new URL(now, location.href), q = u && u.origin === location.origin && u.pathname === location.pathname ? u.search.slice(1) : old ? 'page=planetRename' : 'page=ingame&component=overview&action=planetRename&ajax=1&asJson=1';
+      try { return JSON.parse(await web(q, { newPlanetName: name, token })); } catch (e) { return null; }
+    };
+    const x = await send(false) || await send(true); if (!x) throw new Error('il gioco non ha risposto al cambio di nome');
+    if (!(x.status === true || x.status === 1 || x.success === true) && x.newName !== name) throw new Error(String(x.errorbox?.text || x.error || x.message || 'nome non accettato'));
+    location.replace(`${location.pathname}?page=ingame&component=overview&cp=${pid}`);
+  }
   function web(q, body) { return fetch(`${location.pathname}?${q}`, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(body ? { method: 'POST', body: new URLSearchParams(body) } : {}) }).then(x => x.text()); }
   function dom(t) { return new DOMParser().parseFromString(t, 'text/html'); }
   function digits(e) { return Number(String(e?.textContent ?? e ?? '').replace(/\D/g, '')) || 0; }
@@ -184,6 +196,7 @@
       if (w > 300) setTimeout(() => a.click(), w - 300); else a.click(); return 'via';
     }
     if (n === -1 && (t === 36 || t === 34)) { dockWork(t, l); return 'via'; }
+    if (n === -3) { rename(t, l).catch(e => why(String(e.message || 'il nome non è stato cambiato'))); return 'via'; }
     if (n === -2) { prizes().catch(() => why('Direttive: il gioco non ha risposto')); return 'via'; }
     const li = document.querySelector(`li.technology[data-technology="${t}"]`), lv = Number(li?.querySelector('.level[data-value]')?.dataset.value);
     if (!li || li.dataset.status !== 'on' || window.planetMoveInProgress || (l > 0 && lv !== l - 1)) { why(!li ? `voce ${t} assente dalla pagina` : li.dataset.status !== 'on' ? `voce ${t} non avviabile (stato ${li.dataset.status})` : window.planetMoveInProgress ? 'spostamento del pianeta in corso' : `livello in pagina ${lv}, atteso ${l - 1}`); return 'no'; }
@@ -301,7 +314,7 @@
     // la data: a seconda della versione del gioco sta in timestamp o in datetime; altrimenti quella scritta nel messaggio, in ora del server
     const sec = Number(g('timestamp')) || Number(g('datetime')) || 0, w = box.querySelector('.msgDate, .msg_date')?.textContent.match(/(\d+)\.(\d+)\.(\d{4})\D+(\d+):(\d+):(\d+)/), time = sec ? sec * 1000 : w ? new Date(+w[3], w[2] - 1, +w[1], +w[4], +w[5], +w[6]).getTime() - (window.timeZoneDiffSeconds || 0) * 1000 : 0;
     return { id: g('hashcode') || g('coordinates') + (g('timestamp') || g('datetime') || box.dataset.msgId), at: g('coordinates'), moon: g('targetplanettype') === '3', name: g('playername') || '', time, res: ['metal', 'crystal', 'deuterium'].map(k => Number(g(k)) || 0),
-      pct: Number(g('loot')) || 50, activity: Number(g('activity') ?? -1), fleet: pick(g('fleet')), def: pick(g('defense')), tech: pick(g('research')), hidFleet: flag(g('hiddenships')), hidDef: flag(g('hiddendef')),
+      pct: Number(g('loot')) || 50, activity: Number(g('activity') ?? -1), fleet: pick(g('fleet')), def: pick(g('defense')), tech: pick(g('research')), hidFleet: flag(g('hiddenships')), hidDef: flag(g('hiddendef')), hidTech: flag(g('hiddenresearch')),
       cls: { miner: 'collector', warrior: 'general', explorer: 'explorer' }[icon] || 'none', vac: /vacation/.test(st), idle: /inactive/.test(st), hon: /honorable/.test(st) };
   });
 
