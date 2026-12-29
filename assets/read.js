@@ -298,7 +298,9 @@
   out.reports = [...document.querySelectorAll('.rawMessageData[data-raw-targetplanetid][data-raw-coordinates]')].slice(0, 30).map(e => {
     const g = k => e.getAttribute('data-raw-' + k), box = e.closest('[data-msg-id]') || e.parentElement, flag = v => !!v && v !== '0' && v !== 'false';
     const icon = parse(g('characterclass')).icon, st = box.querySelector('[class*="status_abbr_"]')?.className || '';
-    return { id: g('hashcode') || g('coordinates') + g('datetime'), at: g('coordinates'), moon: g('targetplanettype') === '3', name: g('playername') || '', time: Number(g('datetime')) * 1000, res: ['metal', 'crystal', 'deuterium'].map(k => Number(g(k)) || 0),
+    // la data: a seconda della versione del gioco sta in timestamp o in datetime; altrimenti quella scritta nel messaggio, in ora del server
+    const sec = Number(g('timestamp')) || Number(g('datetime')) || 0, w = box.querySelector('.msgDate, .msg_date')?.textContent.match(/(\d+)\.(\d+)\.(\d{4})\D+(\d+):(\d+):(\d+)/), time = sec ? sec * 1000 : w ? new Date(+w[3], w[2] - 1, +w[1], +w[4], +w[5], +w[6]).getTime() - (window.timeZoneDiffSeconds || 0) * 1000 : 0;
+    return { id: g('hashcode') || g('coordinates') + (g('timestamp') || g('datetime') || box.dataset.msgId), at: g('coordinates'), moon: g('targetplanettype') === '3', name: g('playername') || '', time, res: ['metal', 'crystal', 'deuterium'].map(k => Number(g(k)) || 0),
       pct: Number(g('loot')) || 50, activity: Number(g('activity') ?? -1), fleet: pick(g('fleet')), def: pick(g('defense')), tech: pick(g('research')), hidFleet: flag(g('hiddenships')), hidDef: flag(g('hiddendef')),
       cls: { miner: 'collector', warrior: 'general', explorer: 'explorer' }[icon] || 'none', vac: /vacation/.test(st), idle: /inactive/.test(st), hon: /honorable/.test(st) };
   });

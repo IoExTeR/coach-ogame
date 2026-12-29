@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 68; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 69; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -567,14 +567,22 @@ function filler(s, steps) {
 // can = quali attività si possono avviare: con questo, ciò che avanza va in difese finché non superano la misura normale
 function startable(s, steps, busy = {}, fill = false, can = null) {
   let res = [...s.p.res], ships = [0, 0, 0]; const out = {}; // ships = le prossime navi del piano, se aspettano risorse: le difese non gliele portano via
+  const site = ['shipyard', 'nanite'], free = (x, q) => !out[q] && !(busy[q] > 0) && (q === 's' || x.n === lvl(s, x.id) + 1) && !missing(s, I[x.id].p || {}).length
+    && !(q === 'r' && (busy.lab || out.b?.id === 'lab')) && !(x.id === 'lab' && (busy.r > 0 || out.r)) && !(q === 's' && (busy.site || site.includes(out.b?.id))) && !(site.includes(x.id) && (busy.s > 0 || out.s))
+    && (!MINES.includes(x.id) || (a => a.made >= a.used)(energy(withLevel(s, x.id, x.n))));
   for (const x of steps) {
     const q = I[x.id]?.q; if (!q) continue;
-    const pay = x.cost.every((c, i) => c <= res[i]), site = ['shipyard', 'nanite'];
-    const ok = !out[q] && !(busy[q] > 0) && pay && (q === 's' || x.n === lvl(s, x.id) + 1) && !missing(s, I[x.id].p || {}).length
-      && !(q === 'r' && (busy.lab || out.b?.id === 'lab')) && !(x.id === 'lab' && (busy.r > 0 || out.r)) && !(q === 's' && (busy.site || site.includes(out.b?.id))) && !(site.includes(x.id) && (busy.s > 0 || out.s))
-      && (!MINES.includes(x.id) || (a => a.made >= a.used)(energy(withLevel(s, x.id, x.n))));
+    const pay = x.cost.every((c, i) => c <= res[i]), ok = pay && free(x, q);
     if (ok) out[q] = x;
     if (ok || q !== 's' || pay) res = res.map((r, i) => Math.max(0, r - x.cost[i])); else if (!total(ships)) ships = x.cost;
+  }
+  // Le risorse prenotate per un passo lontano intanto si usano, se la produzione le rimette prima che tocchi a lui e la coda torna libera in tempo: niente si ferma e niente ritarda.
+  const pr = production(s), used = [0, 0, 0]; for (const x of Object.values(out)) x.cost.forEach((c, i) => { used[i] += c; });
+  for (const [k, x] of steps.entries()) {
+    const q = I[x.id]?.q; if (!q || out[q] || x.cost.some((c, i) => c + used[i] > s.p.res[i]) || !free(x, q)) continue;
+    const sum = [...used], first = steps.slice(0, k).find(y => I[y.id]?.q === q); let late = !!first && x.dur > first.start + .05;
+    for (const y of steps.slice(0, k)) if (I[y.id] && out[I[y.id].q] !== y) y.cost.forEach((c, i) => { sum[i] += c; if (c && sum[i] + x.cost[i] > s.p.res[i] + pr[i] * y.start && x.cost[i]) late = true; });
+    if (!late) { out[q] = x; x.cost.forEach((c, i) => { used[i] += c; res[i] = Math.max(0, res[i] - c); }); }
   }
   if (can?.({ id: 'rocket' }) && !out.s && !(busy.s > 0) && !busy.site && !['shipyard', 'nanite'].includes(out.b?.id) && s.p.l.shipyard > 0 && s.goal !== 'eco') {
     const lot = defence(s).list.map(x => { const c = cost(x.id, 1), n = Math.min(x.n - x.have, ...c.map((v, i) => v ? Math.floor((res[i] - ships[i]) / v) : Infinity)); return { id: x.id, n, cost: cost(x.id, Math.max(0, n)), start: 0, spare: true, why: 'Risorse che avanzano al piano: protette in difese invece che ferme a terra' }; })

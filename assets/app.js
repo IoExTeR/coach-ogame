@@ -87,7 +87,7 @@ function tune(force) {
   const wants = k => !autoOn() || st.pilot?.[k]?.m || (k === 'raid' && (st.hits || []).length > 0); // cargo solo per le attività che fai o che fa l'autopilota
   const ex = wants('exp') ? expeditions(s) : 0, slots = Math.max(1, 1 + (st.tech.computer || 0) + (st.cls === 'general' ? 2 : 0) - 1 - ex), raids = !wants('raid') ? [] : targets(s, st.scan, u).filter(x => x.risk === 0).slice(0, Math.min(5, slots)).map(x => x.loot.reduce((a, b) => a + b, 0));
   // con almeno quattro spiate del giorno contano le risorse viste davvero, non le stime dalla classifica: di solito sono molte meno
-  const seen = (st.reports || []).filter(r => r.idle && !r.moon && Date.now() - r.time < 24 * H).map(r => r.res.reduce((a, b) => a + b, 0) * r.pct / 100).sort((a, b) => b - a);
+  const seen = (st.reports || []).filter(r => r.idle && !r.moon && Date.now() - r.time < 24 * H && ['go', 'build'].includes(verdict(r, fi).v)).map(r => r.res.reduce((a, b) => a + b, 0) * r.pct / 100).sort((a, b) => b - a);
   if (seen.length > 3) raids.splice(0, raids.length, ...seen.slice(0, raids.length));
   const debris = Math.max(0, ...(st.debris || []).filter(x => Date.now() - x.seen < 12 * H).map(x => x.v[0] + x.v[1] + (x.v[2] || 0)));
   // navi da guerra solo se un bersaglio già spiato le ripaga prima della prossima miniera, contando un attacco al giorno
@@ -1266,7 +1266,8 @@ function fromGame(json) {
   let news = false, raidNow = false;
   if (d.events) { const old = new Set((st.events || []).map(x => x.id)); if (d.events.some(x => x.foe && x.m !== 6 && !old.has(x.id))) news = raidNow = true; if (d.events.length || !d.alert) { for (const x of st.events || []) if (x.at <= now && !d.events.some(y => y.id === x.id)) flown(x); st.events = d.events; } }
   st.alert = !!d.alert; st.reading = (d.reports || []).map(r => r.id);
-  for (const r of d.reports || []) r.pts = ownerAt(r.at)?.[4]; // serve per la ritirata tattica
+  st.reports = (st.reports || []).filter(r => r.time > 0); // fino alla versione 68 la data non veniva letta: quei rapporti si rileggono
+  for (const r of d.reports || []) { r.pts = ownerAt(r.at)?.[4]; if (!(r.time > 0)) r.time = st.reports.find(x => x.id === r.id)?.time || now; } // pts serve per la ritirata tattica; senza data vale il momento in cui lo vedo la prima volta
   for (const r of d.reports || []) if (!(st.reports ||= []).some(x => x.id === r.id || (x.at === r.at && x.moon === r.moon && x.time >= r.time))) { st.reports = [r, ...st.reports.filter(x => x.at !== r.at || x.moon !== r.moon)].sort((a, b) => b.time - a.time).slice(0, 25); news = true; note('f', `Rapporto su ${r.at}: ${costText(r.res) || 'niente risorse'}`, Math.min(now, r.time || now), 0); }
   for (const r of d.reports || []) if (!r.moon && !r.idle && !r.hidFleet && !(st.met ||= []).includes(r.id)) { meet(r.at, known(r.fleet), r.tech, r.cls); st.met = [...st.met, r.id].slice(-40); }
   for (const r of d.reports || []) if (!r.moon && !r.idle && now - r.time < 24 * H && !(st.scout?.[r.at] || []).some(x => x.t === r.time)) habit(r.at, r.time, r.activity);
@@ -2061,7 +2062,7 @@ const DO = {
     // perché ogni coda è libera o ferma, e i voli: numeri e tipi di missione, senza nomi né coordinate
     const now = Date.now(), min = t => Math.round((t - now) / 60000), piani = st.planets.map((_, i) => { if (unread(i).length) return { mancano: unread(i) }; const s = sim(i), P = planFor(i, 20), go = startable(s, P.filter(auto), busyOn(i), i === home(), auto), g = currentGoal(s); return { meta: [g.n, g.t], piano: P.map(x => [x.id, x.n, +x.start.toFixed(2), ...x.cost.map(Math.round)]), parte: Object.values(go).map(x => [x.id, x.n]), energia: energy(s), ripaga: bestMine(s) }; });
     const extra = { ora: now, piani, code: $('#live') ? clean($('#live').innerText) : clean(lanes().replace(/<[^>]+>/g, ' ')), navi: need && { t: need.t, now: need.now, hunt: need.hunt, loads: need.loads, slots: need.slots }, posti: [slotsFree, slotsMax], rifiuti: Object.entries(st.pilotSkip || {}).filter(x => x[1] > now).map(x => [x[0].replace(/^\d+\./, '').replace(/\d+:\d+:\d+/g, 'x:x:x'), min(x[1])]).filter(x => /^(f\.[A-Z][a-z]+ x:x:x|\w+)$/.test(x[0])),
-      voli: (st.events || []).map(x => [x.m, x.foe ? 1 : 0, x.back ? 1 : 0, min(x.at), x.ships]), spiate: (st.reports || []).slice(0, 40).map(r => [min(r.time), r.idle ? 1 : 0, r.pct, ...(r.res || [])]), battaglie: (st.fights || []).slice(0, 40).map(x => [x.me, min(x.t), x.win, x.loot, x.hope || 0, x.lost]) };
+      voli: (st.events || []).map(x => [x.m, x.foe ? 1 : 0, x.back ? 1 : 0, min(x.at), x.ships]), spiate: (st.reports || []).slice(0, 40).map(r => [min(r.time), r.idle ? 1 : 0, r.pct, ...(r.res || []), total(known(r.fleet || {})), total(known(r.def || {})), r.hidFleet ? 1 : 0, r.hidDef ? 1 : 0, r.activity, r.time > 0 && r.res ? verdict(r, mainFleet()).v : '']), battaglie: (st.fights || []).slice(0, 40).map(x => [x.me, min(x.t), x.win, x.loot, x.hope || 0, x.lost]) };
     native.share(JSON.stringify({ versione: VERSION, ...extra, ...Object.fromEntries(keep.map(k => [k, st[k]])), pilotLog: (st.pilotLog || []).filter(x => !/^Messaggio a | di /.test(x.t.replace(/Miniera di|Deposito di|Sintetizzatore di|Serbatoio di|Laboratorio di|Rete di/g, ''))).map(x => ({ ...x, t: clean(x.t) })), planets: st.planets.map(({ l, res, prod, temp, fields, seen }) => ({ l, res, prod, temp, fields, seen })) }));
   },
   ogame() { native ? native.openGame() : open('https://lobby.ogame.gameforge.com'); },

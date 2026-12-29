@@ -201,6 +201,13 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   }
   const s = need(), a = E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo; s.p.l.smallCargo = 60; assert(E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo < a, 'i leggeri che ci sono già contano');
 }
+{ // dati veri: il metallo prenotato per passi lontani intanto fa lavorare il laboratorio, ma niente ritarda chi viene prima
+  const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, tech: { energy: 1, combustion: 5, impulse: 2, spy: 4, computer: 6, armour: 2 }, p: { main: true, temp: 67, l: { metal: 12, crystal: 13, deut: 8, solar: 14, mStore: 4, cStore: 4, dStore: 2, robot: 2, shipyard: 3, lab: 3 }, res: [69333, 8207, 52789] } };
+  const step = (id, n, start, dur, cost) => ({ id, n, start, dur, cost }), first = [step('impulse', 3, .69, .3, [8000, 16000, 2400]), step('solar', 15, 4, .4, [60000, 8757, 0])], arm = (d, c = 4000) => step('armour', 3, 9, d, [c, 0, 0]);
+  assert.equal(E.startable(s, [...first, arm(.05)]).r?.id, 'armour'); // finisce prima che tocchi al Propulsore
+  assert.equal(E.startable(s, [...first, arm(2)]).r, undefined); // terrebbe occupato il laboratorio
+  assert.equal(E.startable(s, [first[0], step('solar', 15, .5, .4, [68000, 8757, 0]), arm(.05, 69000)]).r, undefined); // ritarderebbe la Centrale
+}
 { // ogni coda ha sempre un prossimo passo utile, anche se il piano ne guarda altri
   const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, tech: { energy: 3, computer: 6 }, p: { main: true, temp: 40, l: { metal: 13, crystal: 13, deut: 9, solar: 15, mStore: 5, cStore: 4, dStore: 4, robot: 4, shipyard: 4, lab: 4 }, res: [3e3, 2e3, 2e4] } };
   const P = E.allQueues(s, [{ id: 'smallCargo', n: 1, start: 0, dur: 0, cost: [2e3, 2e3, 0] }]); assert.deepEqual(P.map(x => E.I[x.id].q), ['s', 'b', 'r']); assert(P.every(x => x.start >= 0 && x.start < 1000 && x.cost.length === 3));
