@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 66; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 67; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -256,8 +256,9 @@ function guardLevel(s, foes, u = {}) {
 const ARMY = .25;
 function fleetNeed(s, w) {
   const pr = production(s).map(x => Math.max(0, x)), sum = a => a.reduce((x, y) => x + y, 0), hold = room(s, 'largeCargo'), day = 24 * msu(pr) * Math.max(1, (s.nPlanets - 1) * .4 + 1), t = {}, why = [];
-  const night = sum(pr.map((x, i) => Math.min(x * 10, caps(s)[i]))), trips = sum(w.raids || []), exp = (w.exp || 0) * (w.each || 0), max = Math.floor(day * (trips ? 1.5 : .5) / msu(cost('largeCargo', 1)));
-  const want = Math.max(night, trips + exp) * 1.05 / hold, n = Math.max(5, step(Math.min(want, Math.max(5, max)))); // mezza giornata di produzione in cargo, una e mezza se ci sono raid che li ripagano
+  // il massimo teorico delle spedizioni non arriva quasi mai: al più quanto una notte di produzione. I leggeri che ci sono già contano
+  const night = sum(pr.map((x, i) => Math.min(x * 10, caps(s)[i]))), trips = sum(w.raids || []), exp = Math.min((w.exp || 0) * (w.each || 0), night), max = Math.floor(day * (trips ? 1.5 : .5) / msu(cost('largeCargo', 1)));
+  const small = lvl(s, 'smallCargo') * room(s, 'smallCargo'), want = Math.max(0, Math.max(night, trips + exp) * 1.05 - small) / hold, n = Math.max(5, step(Math.min(want, Math.max(5, max)))); // mezza giornata di produzione in cargo, una e mezza se ci sono raid che li ripagano
   t.largeCargo = n; why.push(['largeCargo', n, night > trips + exp ? 'per portare via le risorse di notte' : [trips ? `${w.raids.length} raid` : '', exp ? `${w.exp} spedizioni` : ''].filter(Boolean).join(' e ') + ' insieme']);
   // all'inizio il Cargo pesante non c'è ancora: i raid di oggi li fanno i leggeri
   const young = trips && missing(s, I.largeCargo.p).length > 0; if (young) { const m = Math.max(5, Math.min(60, Math.ceil(trips / room(s, 'smallCargo')), Math.floor(day * .75 / msu(cost('smallCargo', 1))))); t.smallCargo = m; why.push(['smallCargo', m, 'per i raid di adesso, in attesa dei Cargo pesanti']); }
@@ -269,7 +270,7 @@ function fleetNeed(s, w) {
     if (sum > 3e5 * ARMY) for (const [id, k] of Object.entries(mix)) { const n = step(Math.floor(sum * k / msu(cost(id, 1)))); if (n > 0) { t[id] = n; why.push([id, n, 'per la flotta madre, che cresce con la produzione']); } }
   }
   if (w.war && !(t[w.war.id] >= w.war.n)) { t[w.war.id] = w.war.n; why.push([w.war.id, w.war.n, w.war.t]); }
-  return { t, why, one: Math.max(0, ...(w.raids || [])), slots: w.slots || 0, now: [...(w.war ? [w.war.id] : []), ...(trips ? [young ? 'smallCargo' : 'largeCargo'] : [])] };
+  return { t, why, one: Math.max(0, ...(w.raids || [])), loads: w.raids || [], hunt: Math.ceil(Math.max(0, trips * 1.05 - small) / hold), slots: w.slots || 0, now: [...(w.war ? [w.war.id] : []), ...(trips ? [young ? 'smallCargo' : 'largeCargo'] : [])] };
 }
 const WARSHIP = /^(lightFighter|heavyFighter|cruiser|battleship|battlecruiser|bomber|destroyer)$/;
 // Le tappe con le navi che servono davvero a questa partita: mai più di quelle previste, il resto lo aggiunge la "Flotta in proporzione".
@@ -302,6 +303,7 @@ function warPack(L, trips) {
 function growFleet(s, now) { // now = solo le navi che i raid di oggi ripagano subito
   if (!s.need || (now && !s.need.now?.length)) return null;
   const t = Object.fromEntries(Object.entries(s.need.t).filter(([id]) => (!now || s.need.now.includes(id)) && (!missing(s, I[id].p).length || (!now && WARSHIP.test(id)))));
+  if (now && t.largeCargo && s.need.hunt !== undefined) t.largeCargo = Math.min(t.largeCargo, s.need.hunt); // prima di tutto solo quelli che riempiono i raid, gli altri con calma
   const lack = Object.keys(t).find(id => t[id] > lvl(s, id)); if (!lack) return null;
   // un lotto alla volta, da circa 4 ore di produzione: tutto insieme bloccherebbe il piano ad aspettare
   const lot = { [lack]: Math.min(t[lack], lvl(s, lack) + Math.max(1, Math.floor(4 * msu(production(s)) / msu(cost(lack, 1))))) };
@@ -500,7 +502,7 @@ function sooner(s, st, prod) {
 // shortcut: la produzione di una miniera conta dall'avvio e non dalla fine lavori, da rifinire se i tempi stimati risultano corti
 function plan(s, count) {
   let t = 0, res = [...s.p.res];
-  const free = { b: 0, r: 0, s: 0, ...s.free }, done = { ...s.done }, out = [];
+  const free = { b: 0, r: 0, s: 0, ...s.free }, done = { ...s.done }, out = []; let merged = 0;
   const when = (st, t, res) => { // quando può partire, e quanto dipende solo dalle risorse
     if (st.id === 'colonize') return { c: [0, 0, 0], start: Math.max(t, done.colony || 0, done.astro || 0), money: t };
     const q = I[st.id].q, c = cost(st.id, st.n), prod = production(s);
@@ -527,7 +529,9 @@ function plan(s, count) {
     const q = I[st.id].q, c = w.c, start = w.start, prod = production(s), cap = caps(s);
     const dur = duration(s, st.id, st.n);
     res = res.map((x, i) => Math.max(0, (x >= cap[i] ? x : Math.min(cap[i], x + prod[i] * (start - t))) - c[i]));
-    out.push({ ...st, start, dur, cost: c });
+    // cargo comprati uno alla volta: il primo parte appena si può, i seguenti sono una voce sola, altrimenti riempiono il piano e tutte le altre code restano ferme
+    const last = out.at(-1), join = CARGO.includes(st.id) && last?.id === st.id && out.at(-2)?.id === st.id && merged < 60;
+    if (join) { merged++; k--; last.n += st.n; last.dur += dur; last.cost = last.cost.map((x, i) => x + c[i]); } else out.push({ ...st, start, dur, cost: c });
     t = start; free[q] = start + dur; done[st.id] = start + dur;
     s = apply(s, st);
   }

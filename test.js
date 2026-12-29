@@ -193,6 +193,14 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert(E.I[lot.id].d && lot.cost.every((x, i) => x <= rich.p.res[i]) && lot.cost[1] === 0, 'il cristallo messo da parte non si tocca'); assert.deepEqual(E.startable(rich, far), {});
   assert(!E.startable(rich, far, { s: 1 }, false, any).s && !E.startable(rich, far, { site: 1 }, false, any).s && !E.startable(rich, far, {}, false, x => x.id !== 'rocket').s);
   assert(!E.startable(rich, [{ id: 'battleship', n: 50, cost: [2.25e6, 7.5e5, 0], start: 5 }], {}, false, any).s, 'il metallo aspetta le navi'); }
+{ // i cargo per i raid non riempiono il piano: edifici e ricerche restano sempre in fila insieme a loro
+  const need = (raids, x = {}) => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, tech: { energy: 3, combustion: 6, impulse: 3, computer: 6, spy: 4 }, p: { main: true, temp: 40, l: { metal: 13, crystal: 13, deut: 9, solar: 15, mStore: 5, cStore: 4, dStore: 4, robot: 4, shipyard: 4, lab: 4, smallCargo: 20, ...x }, res: [3000, 2500, 20000] } });
+  for (const [x, raids] of [[{}, [45000, 40000, 40000, 30000, 30000]], [{ smallCargo: 40 }, [186000, 186000, 186000]]]) {
+    const s = need(raids, x); s.need = E.fleetNeed(s, { slots: 8, army: true, raids, exp: 1, each: 5e6 }); const P = E.plan(s, 20);
+    for (const q of ['b', 'r']) assert(P.some(y => E.I[y.id]?.q === q), `coda ${q} assente: ${P.map(y => y.id + y.n)}`);
+  }
+  const s = need(), a = E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo; s.p.l.smallCargo = 60; assert(E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo < a, 'i leggeri che ci sono già contano');
+}
 { // le tecnologie che servono ai raid non rubano la precedenza alla prima colonia: il limite segue la velocità
   const s = (k, n = 1, x = {}) => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: n, spyAim: 8, need: { t: {}, why: [], now: [], one: 60000, slots: 11 }, tech: { energy: 1, combustion: 3, spy: 5, computer: k }, p: { main: true, temp: 40, l: { metal: 14, crystal: 12, deut: 10, solar: 16, mStore: 4, cStore: 3, dStore: 3, robot: 3, shipyard: 3, lab: 3, smallCargo: 40 }, res: [9e4, 5e4, 5e4] }, ...x });
   assert.deepEqual(E.currentGoal(s(2)).t, { computer: 3 }); assert(!E.currentGoal(s(8)).t.computer && !E.currentGoal(s(8)).t.spy);

@@ -86,6 +86,9 @@ function tune(force) {
   spyAim = Math.max(Object.values(st.known || {}).some(k => k.a || k.y) ? 8 : near ? 4 : 0, hid >= 2 ? Math.min(12, cur + 1) : 0);
   const wants = k => !autoOn() || st.pilot?.[k]?.m || (k === 'raid' && (st.hits || []).length > 0); // cargo solo per le attività che fai o che fa l'autopilota
   const ex = wants('exp') ? expeditions(s) : 0, slots = Math.max(1, 1 + (st.tech.computer || 0) + (st.cls === 'general' ? 2 : 0) - 1 - ex), raids = !wants('raid') ? [] : targets(s, st.scan, u).filter(x => x.risk === 0).slice(0, Math.min(5, slots)).map(x => x.loot.reduce((a, b) => a + b, 0));
+  // con almeno quattro spiate del giorno contano le risorse viste davvero, non le stime dalla classifica: di solito sono molte meno
+  const seen = (st.reports || []).filter(r => r.idle && !r.moon && Date.now() - r.time < 24 * H).map(r => r.res.reduce((a, b) => a + b, 0) * r.pct / 100).sort((a, b) => b - a);
+  if (seen.length > 3) raids.splice(0, raids.length, ...seen.slice(0, raids.length));
   const debris = Math.max(0, ...(st.debris || []).filter(x => Date.now() - x.seen < 12 * H).map(x => x.v[0] + x.v[1] + (x.v[2] || 0)));
   // navi da guerra solo se un bersaglio già spiato le ripaga prima della prossima miniera, contando un attacco al giorno
   const mine = bestMine(sim(home())).payback, packs = []; let war = null;
@@ -102,7 +105,12 @@ const wealth = () => ({ prod: st.planets.map(p => production({ speed: st.speed, 
 const missilesAt = i => (st.foes || []).some(f => f.m === 10 && Date.now() - f.at < 168 * H) ? 2 : guards[st.planets[i].pid]?.k >= 2 ? 1 : 0;
 const lostSats = p => (p.sl || []).filter(x => Date.now() - x.at < 14 * 24 * H).reduce((a, x) => a + x.f, 0) * 30 / 14; // perdite totali di satelliti attese in 30 giorni
 // step: con gli edifici in Manuale l'automatico non deve aspettare le miniere per fare navi, difese e ricerche
-const sim = (i, extra) => ({ step: autoOn() && !st.pilot?.b?.m ? 12 : 0, ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? need : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
+// Cargo già fermi a terra che bastano per i prossimi raid: comprarne altri adesso lascerebbe ferme miniere e ricerche.
+function wanted() {
+  const i = home(), s = { cls: st.cls, tech: st.tech, p: st.planets[i] }, l = ground(i, s.p.l, true), hold = CARGO.reduce((a, id) => a + (l[id] || 0) * room(s, id), 0);
+  return need.loads.length && hold >= need.loads.slice(0, Math.max(1, (st.free ?? 1) - 1)).reduce((a, b) => a + b, 0) ? { ...need, now: need.now.filter(id => !CARGO.includes(id)), t: Object.fromEntries(Object.entries(need.t).map(([id, n]) => [id, CARGO.includes(id) ? Math.min(n, s.p.l[id] || 0) : n])) } : need;
+}
+const sim = (i, extra) => ({ step: autoOn() && !st.pilot?.b?.m ? 12 : 0, ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? wanted() : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
 function accrue(i) { // aggiorna le risorse stimate con la produzione
   const p = st.planets[i], now = Date.now(), h = Math.max(0, now - p.at) / H, pr = production(sim(i)), cap = STORES.map(x => capacity(p.l[x]));
   p.res = p.res.map((x, k) => Math.max(0, x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * h))); p.at = now;
@@ -1089,8 +1097,8 @@ function lanes() {
   const now = Date.now(), J = st.jobs.filter(j => j.end > now), n = st.planets.length, of = q => J.filter(j => I[j.id].q === q), site = new Set(J.filter(j => ['shipyard', 'nanite'].includes(j.id)).map(j => j.pi)).size === n, lab = J.some(j => j.id === 'lab');
   // perché una coda è ferma: la prossima voce del piano, cosa le manca e quando parte
   const waits = q => { const blind = st.planets.find((p, i) => unread(i).length); if (blind) return `libera: prima devo leggere le pagine di ${esc(blind.name)}`; for (let i = 0; i < n; i++) { const p = st.planets[i]; if ((q === 'r' && i !== home()) || of(q).some(j => j.pi === i)) continue; const P = planFor(i, 20), x = P.find(y => I[y.id]?.q === q); if (!x) continue;
-    const miss = x.cost.map((c, k) => [c - p.res[k], ['metallo', 'cristallo', 'deuterio'][k]]).filter(y => y[0] > 0), f = P.find(y => I[y.id] && I[y.id].q !== q), who = part(x.id), off = autoOn() && !does(who);
-    return `libera${n > 1 && q !== 'r' ? ` su ${esc(p.name)}` : ''}. Prossima: <b>${label(x)}</b>, ${off ? `ma ${JOBS[who][0]} adesso è su Manuale o fuori fascia` : miss.length ? `mancano ${miss.map(y => `${num(y[0])} ${y[1]}`).join(' e ')}, verso le ${clock(now + x.start * H).slice(0, 5)}` : x.start > .1 && f ? `le risorse sono tenute per ${label(f)}, che viene prima` : 'parte al prossimo giro'}`; } return of(q).length < (q === 'r' ? 1 : n) ? 'libera: per ora il piano non ne ha bisogno' : ''; };
+    const miss = x.cost.map((c, k) => [c - p.res[k], ['metallo', 'cristallo', 'deuterio'][k]]).filter(y => y[0] > 0), f = P.find(y => I[y.id] && I[y.id].q !== q), who = part(x.id), off = autoOn() && !does(who), no = `${p.pid}.${x.id}`;
+    return `libera${n > 1 && q !== 'r' ? ` su ${esc(p.name)}` : ''}. Prossima: <b>${label(x)}</b>, ${off ? `ma ${JOBS[who][0]} adesso è su Manuale o fuori fascia` : held(no) ? `il gioco non l'ha accettata, riprovo alle ${clock(st.pilotSkip[no]).slice(0, 5)}` : miss.length ? `mancano ${miss.map(y => `${num(y[0])} ${y[1]}`).join(' e ')}, verso le ${clock(now + x.start * H).slice(0, 5)}` : x.start > .1 && f ? `le risorse sono tenute per ${label(f)}, che viene prima` : 'parte al prossimo giro'}`; } return of(q).length < (q === 'r' ? 1 : n) ? (P => P ? `libera: prima il piano mette ${label(P)}` : 'libera')(planFor(home(), 1)[0]) : ''; };
   const row = (t, max, l, stop) => `<div class="row"><div>${t}<div class="mut">${l.length ? l.map(j => `${label(j)}${n > 1 && I[j.id].q !== 'r' ? ` su ${esc(st.planets[j.pi].name)}` : ''}`).join(', ') : stop || ''}</div></div><b>${l.length} su ${max}</b></div>`;
   return !n ? '' : `<h2>Al lavoro insieme</h2><section class="card">${row('Costruzioni', n, of('b'), waits('b'))}${row('Ricerca', 1, of('r'), lab ? 'ferma finché il laboratorio si amplia: è una regola del gioco' : waits('r'))}${row('Navi e difese', n, of('s'), site ? 'ferma finché cantiere o naniti si ampliano: è una regola del gioco' : waits('s'))}${slotsMax ? `<div class="row"><div>Flotte in volo<div class="mut">${slotsFree > 0 ? 'partono quando c\'è un bersaglio o un carico che conviene' : 'tutti i posti sono occupati'}</div></div><b>${slotsMax - slotsFree} su ${slotsMax}</b></div>` : ''}</section>`;
 }
@@ -1549,7 +1557,7 @@ function decide() {
   const now = Date.now(), u = st.server || {}, out = [], h = home(), fi = mainFleet(), ev = (st.events || []).filter(x => !x.foe && x.at > now), T = threats().filter(x => x.m !== 6 && x.m !== 10);
   const add = (v, t, w, b, go, at) => { if (b) out.push({ v, t, w, b, go, at }); };
   const own = ev.filter(x => x.back || x.m === 4), max = Math.max(1 + (st.tech.computer || 0) + (st.cls === 'general' ? 2 : 0), st.slots?.max || 0); let free = max - Math.max(own.length, st.slots && now - st.slots.at < 120000 ? st.slots.used : 0);
-  slotsFree = free; slotsMax = max;
+  slotsFree = st.free = free; slotsMax = max;
   const to = (at, m) => ev.some(x => !x.back && x.to === at && x.m === m), toSleep = (() => { const d = new Date(), [a, b] = (st.sleep || '23:00').split(':').map(Number); return ((a * 60 + b - d.getHours() * 60 - d.getMinutes() + 1440) % 1440) / 60; })();
 
   // 1. salvare la flotta
