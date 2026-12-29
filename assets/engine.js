@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 69; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 70; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -283,8 +283,13 @@ function phasesFor(s) {
   });
 }
 // Spionaggio come investimento: 4 mostra i tipi di nave in arrivo, 8 anche le quantità; oltre serve solo se i rapporti restano nascosti. Un livello alla volta, quando costa meno di mezza giornata.
+// Regola del gioco: sonde meno (o più) il quadrato della differenza di Spionaggio. Con 2 si vede la flotta, con 3 le difese, con 5 gli edifici, con 7 le ricerche.
+// Quello che un rapporto nasconde dice quanti livelli ha in più il bersaglio, quindi quante sonde servono: 3 che non vedono la flotta = almeno 2 livelli = 7 sonde, poi 12, 19, 28.
+const MANY = 28; // oltre conviene la ricerca
+function probesFor(sent, hidFleet, hidDef) { if (!hidFleet) return hidDef ? sent + 1 : sent; let d = 0; while (sent - d * d >= 2) d++; return d * d + 3; }
 function scoutTech(s) {
-  const n = lvl(s, 'spy') + 1; if (!(s.spyAim >= n) || missing(s, I.spy.p).length || msu(cost('spy', n)) > AFFORD / (s.nPlanets < 2 && !s.threat ? s.speed || 1 : 1) * msu(production(s))) return null; // prima della prima colonia solo se costa poco: un pianeta nuovo rende di più
+  if (s.blind > lvl(s, 'probe') && !missing(s, I.probe.p).length) return { n: 'Sonde per vedere tutto', why: 'Alcuni rapporti nascondono navi o difese di bersagli ricchi: più sonde costano molto meno di un livello di Spionaggio.', h: AFFORD * s.speed, t: { probe: s.blind } };
+  const n = lvl(s, 'spy') + 1; if (!(s.spyAim >= n) || missing(s, I.spy.p).length || msu(cost('spy', n)) > AFFORD / (s.speed || 1) * msu(production(s))) return null; // solo se costa poco: con tanti livelli davanti un pianeta nuovo rende di più
   return { n: 'Vedere chi attacca', why: s.spyAim > 8 ? 'Alcuni rapporti nascondono flotta o difese: serve più Spionaggio.' : 'Con Spionaggio 4 vedi i tipi di nave in arrivo, con 8 anche quante sono: il coach può simulare la battaglia prima che arrivi.', h: AFFORD * s.speed, t: { spy: n } };
 }
 // Più bersagli che posti in volo: ogni livello di Tecnologia informatica è un raid in più, sempre in volo.
@@ -458,6 +463,7 @@ function nextStep(s) {
   if (st.id === 'colonize') return st;
   // Se il passo deve aspettare le sue risorse, intanto una miniera che si ripaga in tempi simili: metterne da parte per ore e lasciare ferme le altre code costa più della miniera.
   if (!goal.urgent && !skip && mine.id !== 'colonize' && st.id !== mine.id && I[st.id]) { const c = cost(st.id, I[st.id].q === 's' ? 1 : st.n), wait = Math.max(0, ...c.map((x, i) => x > s.p.res[i] ? (x - s.p.res[i]) / Math.max(prod[i], 1e-9) : 0)); if (mine.payback < wait * MEANTIME) st = { id: mine.id, n: mine.n, why: `Si ripaga in ${days(mine.payback)}, intanto che arrivano le risorse per: ${I[st.id].n}` }; }
+  if (!goal.urgent && !skip && !MINES.includes(st.id) && !(goal.mix && CARGO.includes(st.id))) st = scarce(s, prod) || st; // i cargo che riempiono i raid rendono ancora prima
   if (!goal.urgent) st = quicker(s, st) || st;
   st = makeRoom(s, st);
   if (st.id === 'graviton') { const e = energy(s), gap = 300000 * 3 ** (st.n - 1) - (e.made - e.used); if (gap > 0) st = { id: 'sat', n: Math.ceil(gap / satEnergy(s)), why: 'La Tecnologia gravitonica chiede 300.000 di energia libera' }; }
@@ -484,6 +490,14 @@ function nextStep(s) {
   }
   if (c[2] > (s.p.res[2] || 0) && prod[2] <= 0) st = { id: 'deut', n: lvl(s, 'deut') + 1, why: 'Ti serve produzione di deuterio' };
   return sooner(s, st, prod);
+}
+// Verso il prossimo pianeta manca quasi sempre una risorsa sola: se la sua miniera la restituisce prima che la strada finisca, alzarla subito non ritarda niente e dopo rende per sempre.
+const SLACK = 1.6; // con 1,6 produzione pari o più alta che con 0 e 1,1 in tre partite simulate
+function scarce(s, prod) {
+  if (!s.p.main || s.goal !== 'guided' || s.nPlanets >= 15) return null;
+  const need = missing(s, { planets: s.nPlanets + 1 }).reduce((a, x) => I[x.id] ? a.map((v, i) => v + cost(x.id, x.n)[i]) : a, [0, 0, 0]), wait = need.map((v, i) => Math.max(0, v - s.p.res[i]) / Math.max(1, prod[i])), k = wait.indexOf(Math.max(...wait)), id = MINES[k], n = lvl(s, id) + 1, a = withLevel(s, id, n), e = energy(a), c = cost(id, n);
+  if (e.made < e.used || c.some((x, i) => x > caps(s)[i])) return null;
+  return c[k] / (production(a)[k] - prod[k]) <= wait[k] * SLACK ? { id, n, why: `È la risorsa che frena il prossimo pianeta: si ripaga prima di arrivarci` } : null;
 }
 // Se la mossa aspetta una sola risorsa, alzare prima quella miniera può farla arrivare prima.
 function sooner(s, st, prod) {
@@ -1053,4 +1067,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

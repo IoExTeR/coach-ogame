@@ -134,7 +134,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   }
   const f = E.forecast(S(), 0, [7, 30]); assert(f.length === 2 && f[1].pts > f[0].pts && f[0].pts > 0);
   const col = E.plan(S({ nPlanets: 3, p: { main: false, temp: 20, l: {}, res: [500, 500, 0] } }), 60); assert(col.some(x => x.id === 'robot') && !col.some(x => x.id === 'colonize'));
-  const w = S({ speed: 10, rspeed: 10, p: { main: true, temp: 40, l: { metal: 8, crystal: 6, deut: 3, solar: 9, robot: 2 }, res: [3000, 2000, 500] } }), pl2 = E.plan(w, 60), t0 = pl2.find(x => x.id === 'probe').start; assert(pl2.some(x => /^Fa arrivare prima/.test(x.why)) && t0 < 12, 'non resta fermo ad aspettare il deuterio ' + t0); }
+  const w = S({ speed: 10, rspeed: 10, p: { main: true, temp: 40, l: { metal: 8, crystal: 6, deut: 3, solar: 9, robot: 2 }, res: [3000, 2000, 500] } }), pl2 = E.plan(w, 60), t0 = pl2.find(x => x.id === 'probe').start; assert(pl2.some(x => /^Fa arrivare prima|la risorsa che frena/.test(x.why)) && t0 < 12, 'non resta fermo ad aspettare il deuterio ' + t0); }
 { // piano dinamico: sotto minaccia arrivano le difese, poi si torna a crescere; nessun ciclo infinito con le code occupate
   const w = o => S({ speed: 10, rspeed: 10, p: { main: true, temp: 40, l: { metal: 12, crystal: 10, deut: 6, solar: 14, robot: 4, shipyard: 2 }, res: [30000, 20000, 5000] }, ...o });
   const calm = E.plan(w(), 6), hit = E.plan(w({ threat: true }), 30); assert(!calm.some(x => x.id === 'rocket') && hit.slice(0, 6).some(x => x.id === 'rocket')); assert(hit.some(x => ['metal', 'crystal', 'deut'].includes(x.id)));
@@ -200,6 +200,15 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
     for (const q of ['b', 'r']) assert(P.some(y => E.I[y.id]?.q === q), `coda ${q} assente: ${P.map(y => y.id + y.n)}`);
   }
   const s = need(), a = E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo; s.p.l.smallCargo = 60; assert(E.fleetNeed(s, { raids: [4e4, 4e4], exp: 1, each: 5e6 }).t.largeCargo < a, 'i leggeri che ci sono già contano');
+}
+{ // sonde necessarie: regola del gioco, sonde - differenza²: 2 flotta, 3 difese
+  assert.deepEqual([[3, 1, 1], [7, 1, 1], [12, 1, 1], [19, 1, 1], [1, 1, 1], [3, 0, 1], [6, 0, 1], [5, 0, 0]].map(x => E.probesFor(...x)), [7, 12, 19, 28, 3, 4, 7, 5]);
+  for (let d = 0; d < 5; d++) for (let n = 1, k = 0; k < 9; k++) { const f = n - d * d; if (f >= 3) break; const m = E.probesFor(n, f < 2, f < 3); assert(m > n && m <= d * d + 3, `d${d} n${n} m${m}`); n = m; } // sale sempre e non supera mai il numero giusto
+}
+{ // dati veri: il cristallo frena, quindi la sua miniera e le sonde vengono prima dello Spionaggio 6
+  const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, blind: 7, need: { t: { smallCargo: 60 }, why: [], now: [], loads: [], one: 4e5, hunt: 0, slots: 10 }, spyAim: 8, tech: { energy: 1, combustion: 5, impulse: 3, spy: 5, computer: 6, armour: 2, astro: 1 }, p: { main: true, temp: 67, l: { metal: 12, crystal: 13, deut: 8, solar: 15, mStore: 5, cStore: 4, dStore: 2, robot: 2, shipyard: 4, lab: 3, smallCargo: 60, probe: 3, rocket: 35, colony: 1 }, res: [52069, 8674, 69508] } };
+  const P = E.plan(s, 20), at = (id, n) => { const k = P.findIndex(x => x.id === id && (!n || x.n === n)); return k < 0 ? 99 : k; };
+  assert.equal(P[at('probe')].n, 4); assert(at('probe') < 3 && at('crystal', 14) < at('astro', 3) && at('spy', 6) > at('astro', 3), P.map(x => x.id + x.n).join());
 }
 { // dati veri: il metallo prenotato per passi lontani intanto fa lavorare il laboratorio, ma niente ritarda chi viene prima
   const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, tech: { energy: 1, combustion: 5, impulse: 2, spy: 4, computer: 6, armour: 2 }, p: { main: true, temp: 67, l: { metal: 12, crystal: 13, deut: 8, solar: 14, mStore: 4, cStore: 4, dStore: 2, robot: 2, shipyard: 3, lab: 3 }, res: [69333, 8207, 52789] } };

@@ -64,7 +64,8 @@ function warnNext(now) { // il prossimo messaggio da mandare: uno per attacco, e
   }
   return null;
 }
-let spyAim = 0;
+let spyAim = 0, blind = 0; // blind = sonde che servono per i rapporti incompleti
+const probesOf = r => probesFor(st.pn?.[r.at] || 3, r.hidFleet, r.hidDef);
 // Laboratori delle colonie che conviene alzare per la Rete di ricerca. Uno alla volta: il primo che rende.
 let links = {};
 function tuneLabs() {
@@ -82,7 +83,10 @@ function tune(force) {
     for (const f of (st.foes || []).filter(f => f.to === p.coord && f.from)) { const x = ownerAt(f.from); if (x && x[0] !== st.scan.me.id) list.set(x[1], { name: x[1], mil: x[6], p: .5, ...force4(f.from) }); } // chi ti ha spiato o attaccato conta dieci volte un vicino
     near += list.size; guards[p.pid] = guardLevel(sim(i), [...list.values()].filter(x => x.mil > 0), u);
   });
-  const hid = (st.reports || []).filter(r => (r.hidFleet || r.hidDef) && !(r.idle && bare(r.at)) && Date.now() - r.time < 72 * H).length, cur = st.tech.spy || 0;
+  // rapporti incompleti: il numero di sonde si calcola, e se ne comprano solo se il bottino vale molto più di loro. La ricerca sale quando non ne basterebbero nemmeno 28
+  const dim = (st.reports || []).filter(r => (r.hidFleet || r.hidDef) && Date.now() - r.time < 72 * H), few = r => probesOf(r) <= MANY;
+  blind = Math.max(0, ...dim.filter(r => few(r) && msu(r.res) * r.pct / 100 > 3 * msu(cost('probe', probesOf(r)))).map(probesOf));
+  const hid = dim.filter(r => !few(r) && !(r.idle && bare(r.at))).length, cur = st.tech.spy || 0;
   spyAim = Math.max(Object.values(st.known || {}).some(k => k.a || k.y) ? 8 : near ? 4 : 0, hid >= 2 ? Math.min(12, cur + 1) : 0);
   const wants = k => !autoOn() || st.pilot?.[k]?.m || (k === 'raid' && (st.hits || []).length > 0); // cargo solo per le attività che fai o che fa l'autopilota
   const ex = wants('exp') ? expeditions(s) : 0, slots = Math.max(1, 1 + (st.tech.computer || 0) + (st.cls === 'general' ? 2 : 0) - 1 - ex), raids = !wants('raid') ? [] : targets(s, st.scan, u).filter(x => x.risk === 0).slice(0, Math.min(5, slots)).map(x => x.loot.reduce((a, b) => a + b, 0));
@@ -110,7 +114,7 @@ function wanted() {
   const i = home(), s = { cls: st.cls, tech: st.tech, p: st.planets[i] }, l = ground(i, s.p.l, true), hold = CARGO.reduce((a, id) => a + (l[id] || 0) * room(s, id), 0);
   return need.loads.length && hold >= need.loads.slice(0, Math.max(1, (st.free ?? 1) - 1)).reduce((a, b) => a + b, 0) ? { ...need, now: need.now.filter(id => !CARGO.includes(id)), t: Object.fromEntries(Object.entries(need.t).map(([id, n]) => [id, CARGO.includes(id) ? Math.min(n, s.p.l[id] || 0) : n])) } : need;
 }
-const sim = (i, extra) => ({ step: autoOn() && !st.pilot?.b?.m ? 12 : 0, ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? wanted() : null, spyAim: i === home() ? spyAim : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
+const sim = (i, extra) => ({ step: autoOn() && !st.pilot?.b?.m ? 12 : 0, ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? wanted() : null, spyAim: i === home() ? spyAim : 0, blind: i === home() ? blind : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length, tech: st.tech, p: { ...st.planets[i], main: i === home() }, ...extra });
 function accrue(i) { // aggiorna le risorse stimate con la produzione
   const p = st.planets[i], now = Date.now(), h = Math.max(0, now - p.at) / H, pr = production(sim(i)), cap = STORES.map(x => capacity(p.l[x]));
   p.res = p.res.map((x, k) => Math.max(0, x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * h))); p.at = now;
@@ -387,6 +391,7 @@ function watch() {
       const p = st.planets[t.i], n = Math.min(st.pn?.[o.to] || 3, seat(t.i).p.l.probe || 0);
       if (!o.s[j] && now >= t.from) {
         decide(); // aggiorna i posti flotta liberi
+        if (!end && LEGS().length > 1 && (slotsFree < 2 || seat(t.i).p.l.probe < 2 * n) && 2 * t.fly > (lead - LAST() - 20) * 1000) { o.s[j] = -1; pilotNote(`Attacco a ${o.to}: tengo ${slotsFree < 2 ? 'il posto' : 'le sonde'} per l'ultimo ricontrollo.`); continue; }
         if (now > t.last || !n || slotsFree < 1) { o.s[j] = -1; const no = !n ? 'nessuna sonda' : slotsFree < 1 ? 'nessun posto flotta libero' : 'è troppo tardi'; if (only && must(o)) o.back = `non posso fare l'ultima spiata: ${no}`; else pilotNote(`Attacco a ${o.to}: salto ${end ? 'l\'ultimo ricontrollo' : 'il ricontrollo'} (${no}).`); continue; }
         const [g, y, z] = coord(o.to); o.s[j] = now + t.fly + 8000; tour.pend = { fly: true, op: o.id, j, t: `${end ? 'Ultimo ricontrollo' : 'Ricontrollo'} ${o.to} prima dell'impatto`, pid: p.pid };
         return { fly: `&cp=${cpOf(o.from)}&galaxy=${g}&system=${y}&position=${z}&type=1&mission=6&am210=${n}` };
@@ -992,7 +997,7 @@ function pilotTurn(first, done) {
       if (x.k === 'acs' && tour.why) done = false; // la pagina riaperta per il gruppo non prova che sia partito
       if (done && x.way) { st.homes = [...(st.homes || []).filter(h => h.land > Date.now()), { ...x.way, s: Date.now() + (st.skew || 0) - 2000 }]; }
       if (done && x.help) st.helps = [...(st.helps || []), x.help];
-      if (done) { tour.made++; shipped(x.q); if (/, contrattacco$/.test(x.t)) { const i = mainFleet(), f = flight(seat(i), { probe: 1 }, distance(coord(st.planets[i].coord), coord(x.spy[0]), st.server || {}), 100, true, st.server || {}); st.chaseTo = Date.now() + (f?.sec || 60) * 1000 + 75000; } pilotNote(`${x.t}: partito.`); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(y => Date.now() - y[1] < 24 * H)), [x.t]: Date.now() }; again(x.pid); if (x.spy) (tour.spied ||= {})[x.k] = (tour.spied[x.k] || 0) + 1; if (x.spy) st.pn = Object.fromEntries([...Object.entries(st.pn || {}).filter(y => y[0] !== x.spy[0]).slice(-40), x.spy]); if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 360); }
+      if (done) { tour.made++; shipped(x.q); if (/, contrattacco$/.test(x.t)) { const i = mainFleet(), f = flight(seat(i), { probe: 1 }, distance(coord(st.planets[i].coord), coord(x.spy[0]), st.server || {}), 100, true, st.server || {}); st.chaseTo = Date.now() + (f?.sec || 60) * 1000 + 75000; } pilotNote(`${x.t}: partito.`); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(y => Date.now() - y[1] < 24 * H)), [x.t]: Date.now() }; again(x.pid); if (x.spy) (tour.spied ||= {})[x.k] = (tour.spied[x.k] || 0) + 1; if (x.spy) st.pn = Object.fromEntries([...Object.entries(st.pn || {}).filter(y => y[0] !== x.spy[0]).slice(-40), x.spy]); if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 20); }
       else { pilotNote(`${x.t}: il gioco non l'ha accettato.`); hold('f.' + x.t, x.k === 'save' ? 5 : x.help || x.t === SWEEP(x.t.split(' ').at(-1)) ? .3 : 30); if (x.k === 'col') { const at = x.t.match(/\d+:\d+:\d+/)[0], z = coord(at)[2]; (st.busy ||= []).push(at); if (z < 4 || z > 12) { const n = (st.noPosN ||= {})[z] = (st.noPosN[z] || 0) + 1; if (n % 2 === 0) { (st.noPos ||= {})[z] = st.tech.astro || 0; pilotNote(`La posizione ${z} chiede più Astrofisica: riprovo dal livello ${(st.tech.astro || 0) + 1}.`); } } } }
     } else if (x.sp) {
       ordered(x, done); again(st.planets[home()].pid);
@@ -1005,6 +1010,7 @@ function pilotTurn(first, done) {
       if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'avviato' : 'la coda è occupata o mancano requisiti'}.`); hold('f.' + x.t, done ? 60 : 180); again(x.pid);
     } else if (done) {
       const i = st.planets.findIndex(p => p.pid === x.pid), q = I[x.id].q; tour.made++;
+      if (i >= 0) st.jobs = st.jobs.filter(y => y.q !== q || (q !== 'r' && y.pi !== i)); // la pagina può averlo già confermato: contarlo due volte falsa il piano
       if (i >= 0) st.jobs.push({ k: q + i, id: x.id, n: x.n, q, pi: i, cost: [0, 0, 0], end: Date.now() + Math.max(x.dur || 0, 1 / 60) * H }); // finché la pagina non lo conferma, evita un secondo ordine
       pilotNote(`${label(x)}${x.spare ? ' con ciò che avanza al piano' : ''}, ${x.name}: avviato.`); hold(`${x.pid}.${x.id}`, 3); again(x.pid);
     } else { pilotNote(`${label(x)}, ${x.name}: il gioco non l'ha accettato. Riprovo tra un'ora.`); hold(`${x.pid}.${x.id}`, 60); }
@@ -1616,8 +1622,8 @@ function decide() {
     for (const [r, v] of good.slice(0, 3)) add(760, `Attacca ${r.at}`, `Vittoria ${Math.round(v.win * 100)}%, bottino ${num(v.take.reduce((a, b) => a + b, 0))}${v.harvest[0] + v.harvest[1] > 1000 ? `, detriti da raccogliere circa ${num(v.harvest[0] + v.harvest[1])}` : ''}, volo ${dur(v.sec / 3600)}.`, prep('Prepara questo attacco', fi, r.at, 1, 1, v.fleet, 'Controlla Attacco e le navi|Poi premi Invia tu'));
     // nessun rapporto utile: gli inattivi senza navi né difese si attaccano lo stesso, così un posto libero non aspetta le sonde
     if (!good.length && st.scan && (l.smallCargo || l.largeCargo) && (max === 1 || !l.probe || (st.reports || []).filter(r => r.idle && now - r.time < H).length >= 3)) {
-      const known = new Set([...(st.reports || []).filter(r => now - r.time < 6 * H).map(r => r.at), ...(st.hits || []).filter(x => now - x.at < 8 * H).map(x => x.to)]), a = coord(s.p.coord), sum = v => v.reduce((x, y) => x + y, 0);
-      const x = targets(s, st.scan, u, known, 80).filter(x => x.risk === 0 && bare(x.at) && !to(x.at, 1) && !held('f.Attacca ' + x.at)).map(x => { const est = sum(x.loot) * .6 * (u.learn?.loot || 1), c = takeCargo(s, est, {}).ships, f = total(c) && flight(s, c, distance(a, coord(x.at), u), 100, true, u), got = Math.min(est, Object.entries(c).reduce((v, [id, n]) => v + n * room(s, id), 0)); return f && { ...x, c, f, got, rate: (got - 3 * f.fuel) / (2 * f.sec + 300) }; }).filter(x => x && x.rate > 0 && x.f.fuel <= s.p.res[2]).sort((p, q) => q.rate - p.rate)[0];
+      const known = new Set([...(st.reports || []).filter(r => now - r.time < 6 * H).map(r => r.at), ...(st.hits || []).filter(x => now - x.at < 8 * H).map(x => x.to)]), a = coord(s.p.coord), sum = v => v.reduce((x, y) => x + y, 0), real = (st.reports || []).filter(r => r.idle && !r.moon && now - r.time < 24 * H).map(r => sum(r.res) * r.pct / 100).sort((x, y) => x - y), least = real.length > 3 ? real[Math.floor(real.length / 4)] : 0; // tre inattivi su quattro avevano almeno tanto
+      const x = targets(s, st.scan, u, known, 80).filter(x => x.risk === 0 && bare(x.at) && !to(x.at, 1) && !held('f.Attacca ' + x.at)).map(x => { const est = Math.max(sum(x.loot), least) * .6 * (u.learn?.loot || 1), c = takeCargo(s, est, {}).ships, f = total(c) && flight(s, c, distance(a, coord(x.at), u), 100, true, u), got = Math.min(est, Object.entries(c).reduce((v, [id, n]) => v + n * room(s, id), 0)); return f && { ...x, c, f, got, rate: (got - 3 * f.fuel) / (2 * f.sec + 300) }; }).filter(x => x && x.rate > 0 && x.f.fuel <= s.p.res[2]).sort((p, q) => q.rate - p.rate)[0];
       if (x) { st.fuel ||= x.f.fuel; add(max === 1 ? 755 : 685, `Attacca ${x.at}`, `Inattivo senza navi né difese, lo dice la classifica: bastano i cargo. Bottino stimato ${num(Math.round(x.got / 1000) * 1000)}, volo ${dur(x.f.sec / 3600)}.`, prep('Prepara questo attacco', fi, x.at, 1, 1, x.c, 'Controlla Attacco e le navi|Poi premi Invia tu')); }
     }
     for (const at of new Set((st.ops || []).map(o => o.to))) {
@@ -1633,13 +1639,13 @@ function decide() {
     }
     // 9. prossimo bersaglio da spiare
     if (l.probe && (l.smallCargo || l.largeCargo) && st.scan) {
-      const blind = (st.reports || []).find(r => now - r.time < H && verdict(r, fi).v === 'spy' && !to(r.at, 6));
-      if (blind) add(700, `Spia meglio ${blind.at}`, 'Il rapporto non mostra tutto: servono più sonde.', prep('Prepara la spiata', fi, blind.at, 1, 6, { probe: Math.min(l.probe, 9) }, 'Controlla Spionaggio|Poi premi Invia tu e apri il rapporto nei Messaggi'));
+      const blind = (st.reports || []).filter(r => now - r.time < 24 * H && l.probe >= probesOf(r) && probesOf(r) <= MANY && verdict(r, fi).v === 'spy' && !to(r.at, 6)).sort((a, b) => msu(b.res) * b.pct - msu(a.res) * a.pct)[0];
+      if (blind) add(700, `Spia meglio ${blind.at}`, `Il rapporto non mostra tutto: con ${probesOf(blind)} sonde si vedono navi e difese.`, prep('Prepara la spiata', fi, blind.at, 1, 6, { probe: probesOf(blind) }, 'Controlla Spionaggio|Poi premi Invia tu e apri il rapporto nei Messaggi'));
       const rich = r => msu(r.res) * r.pct / 100 > 3 * msu(guessOutput((ownerAt(r.at)?.[5] || 0) / (ownerAt(r.at)?.[8] || 1), u.speed || st.speed)); // aveva tanto: vale la pena tornarci presto
       const sent = Object.keys(st.did || {}).filter(t => now - st.did[t] < 2 * H).map(t => t.match(/^Spia (\d+:\d+:\d+)$/)?.[1]).filter(Boolean); // appena spiati: se il rapporto non si legge si passa a un altro, senza insistere
       const pick = (a, b, top) => targets(s, st.scan, u, new Set([...(st.reports || []).filter(r => now - r.time < (rich(r) ? Math.min(a, 2) : a) * H).map(r => r.at), ...(st.hits || []).filter(x => now - x.at < b * H).map(x => x.to), ...ev.filter(x => x.m === 6).map(x => x.to), ...sent]), 40).filter(x => x.risk <= top)[0];
       const x = pick(6, 8, 1) || pick(2.5, 3, 1) || pick(12, 12, 2); // finiti quelli nuovi si rifà il giro; poi quelli con difese, per sapere quali navi servono
-      if (x) add(good.length ? 600 : 690, `Spia ${x.at}`, `Il miglior inattivo adesso: bottino stimato ${num(Math.round(x.loot.reduce((a, b) => a + b, 0) / 1000) * 1000)}, volo ${dur(x.sec / 3600)}.`, prep('Prepara la spiata', fi, x.at, 1, 6, { probe: Math.min(3, l.probe) }, 'Controlla Spionaggio|Poi premi Invia tu e apri il rapporto nei Messaggi'));
+      if (x) add(good.length ? 600 : 690, `Spia ${x.at}`, `Il miglior inattivo adesso: bottino stimato ${num(Math.round(x.loot.reduce((a, b) => a + b, 0) / 1000) * 1000)}, volo ${dur(x.sec / 3600)}.`, prep('Prepara la spiata', fi, x.at, 1, 6, { probe: l.probe >= 14 ? 7 : Math.min(3, l.probe) }, 'Controlla Spionaggio|Poi premi Invia tu e apri il rapporto nei Messaggi'));
     }
     if (st.pilot?.pvp?.m && l.probe && (l.smallCargo || l.largeCargo) && st.scan) { // solo se il giocatore ha scelto di affrontare gli attivi
       const skip = new Set([...(st.reports || []).filter(r => now - r.time < 3 * H).map(r => r.at), ...(st.hits || []).filter(x => now - x.at < 8 * H).map(x => x.to), ...ev.filter(x => x.m === 6).map(x => x.to), ...Object.keys(st.did || {}).filter(t => now - st.did[t] < 3 * H).map(t => t.match(/^Spia (\d+:\d+:\d+), attivo/)?.[1])]), x = Object.keys(st.did || {}).filter(t => t.endsWith(', attivo') && !dormant(t.match(/\d+:\d+:\d+/)[0]) && now - st.did[t] < H).length < 3 && rivals(s, st.scan, u, skip, 12, st.prey).filter(x => quiet(x.at)).sort((a, b) => dormant(b.at) - dormant(a.at) || b.score * (1 - odds(ownerAt(b.at)[0], now)) - a.score * (1 - odds(ownerAt(a.at)[0], now)))[0]; // pochi bersagli alla volta, seguiti bene
