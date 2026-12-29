@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 55; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 56; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -869,6 +869,8 @@ function tryFleet(s, r, fleet, u = {}, runs = 5) {
   const lost = worth(sim.lostA), gain = msu(take) - msu(lost) - (fl.fuel * 3);
   return { fleet, ...sim, take, lost, debris: deb, recyclers: Math.ceil((deb[0] + deb[1]) / room(s, 'recycler')), sec: fl.sec, fuel: fl.fuel, gain, perHour: gain / Math.max(1 / 60, fl.sec / 1800) };
 }
+// Il bersaglio dopo un'ondata: le navi non tornano, le difese quasi tutte sì. Si contano tutte in piedi.
+const aftermath = (r, take) => ({ ...r, fleet: {}, res: r.res.map((x, k) => Math.max(0, x - take[k])) });
 // Decide se attaccare, con quali navi, oppure cosa manca.
 function raid(s, r, u = {}, now = Date.now()) {
   const warn = [], foe = known({ ...r.fleet, ...r.def }), loot = r.res.reduce((a, b) => a + b, 0) * r.pct / 100, age = (now - r.time) / 60000;
@@ -953,4 +955,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
