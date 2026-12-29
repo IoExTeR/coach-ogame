@@ -7,7 +7,7 @@
     location.replace(`${location.pathname}?page=ingame&component=${page}${n('cp') ? `&cp=${n('cp')}` : ''}${extra[2] ? `&openTech=${extra[2]}` : ''}${page === 'galaxy' && n('galaxy') ? `&galaxy=${n('galaxy')}&system=${n('system')}` : ''}#coach=${[extra[2], extra[3], extra[4]].map(x => x || 0).join('.')}`);
     return null;
   }
-  const TEXTS = { 1: 'Ciao, sono online e ho visto il tuo attacco.', 2: 'Attacco visto: flotta e risorse partono prima che arrivi, non troverai niente.', 3: 'Ciao! Ti ho visto arrivare. Ti conviene richiamare la flotta.' }; // stesso elenco in app.js
+  const TEXTS = { 1: 'Ciao, sono online e ho visto il tuo attacco.', 2: 'Attacco visto: flotta e risorse partono prima che arrivi, non troverai niente.', 3: 'Ciao! Ti ho visto arrivare. Ti conviene richiamare la flotta.', 4: 'Mi attaccano su [{at}], impatto alle {h}. Se puoi, manda una difesa che arrivi 3-5 secondi prima: i detriti li dividiamo.' }; // stesso elenco in app.js
   // Perché il gioco ha detto no: lo racconta la pagina successiva, così il registro dell'autopilota è leggibile.
   const why = t => { try { sessionStorage.coachWhy = String(t).replace(/\s+/g, ' ').trim().slice(0, 160); } catch (e) { /* senza memoria di sessione resta solo il rifiuto */ } };
   const answer = () => setTimeout(() => why([...document.querySelectorAll('#errorBoxNotifyContent, #errorBoxDecisionContent, #fadeBoxContent, .ui-dialog-content')].filter(x => x.offsetParent && x.textContent.trim()).map(x => x.textContent)[0] || 'nessuna risposta dal gioco'), 6000); // se l'ordine passa, la pagina cambia prima
@@ -22,7 +22,7 @@
     dead.forEach(x => x.remove()); return `[${tag}] ` + root.outerHTML.replace(/>\s+</g, '><').slice(0, 25000);
   };
   if (extra[0] === 8 && window.coachSend) { // messaggio a chi attacca: testo scelto da un elenco fisso, un invio solo, dalla stessa chat del gioco
-    window.coachSend = false; const key = String(extra[3]), text = TEXTS[extra[1]]; let sent = null; try { sent = sessionStorage.coachMsg; sessionStorage.coachMsg = key; } catch (e) { return 'no'; }
+    window.coachSend = false; const key = String(extra[3]), two = x => String(x).padStart(2, '0'), day = new Date((extra[7] || 0) * 1000), text = (TEXTS[extra[1]] || '').replace('{at}', extra.slice(4, 7).map(x => x || 0).join(':')).replace('{h}', [day.getHours(), day.getMinutes(), day.getSeconds()].map(two).join(':')); let sent = null; try { sent = sessionStorage.coachMsg; sessionStorage.coachMsg = key; } catch (e) { return 'no'; }
     if (!text || !(extra[2] > 0) || sent === key) { why('messaggio non valido o già mandato'); return 'no'; }
     const token = window.ajaxChatToken || [...document.scripts].map(x => x.textContent.match(/ajaxChatToken\s*=\s*["'](\w+)["']/)?.[1]).find(Boolean); if (!token) { why('chat non trovata nella pagina'); return 'no'; }
     fetch(`${location.pathname}?page=ajaxChat`, { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }, body: new URLSearchParams({ playerId: extra[2], text, mode: 1, ajax: 1, token }) })
@@ -172,13 +172,16 @@
     const body = Object.fromEntries(new FormData(form)); body.unionUsers = [...new Set([...String(inp.value).split(';'), ...[...p.querySelectorAll('#participantselect li')].map(x => x.getAttribute('ref')), ...add])].filter(Boolean).slice(0, 5).join(';');
     const x = JSON.parse(await web('page=unionchange&ajax=1', body)); if (x.errorbox?.failed) throw new Error(String(x.errorbox.text || 'gruppo non accettato')); res.union = Number(x.unionID) || 1; res.who = add;
   }
+  // Ora del server, letta dall'intestazione della pagina: serve per richiami al secondo.
+  const serverNow = () => { const ts = Number(document.querySelector('meta[name="ogame-timestamp"]')?.content) * 1000, nav = performance.getEntriesByType?.('navigation')[0]; return ts > 0 ? ts + 500 + Date.now() - (performance.timeOrigin + (nav?.responseStart || 0)) : Date.now(); };
   if (window.coachDo) { // autopilota acceso dal giocatore: avvia una voce sola, e solo se la pagina conferma che si può
     const { t, n, l } = window.coachDo; window.coachDo = null;
     if (t === 0 && n === -9) { try { localStorage.coachPace = Math.min(30, Math.max(0, l)); } catch (e) { /* senza memoria: nessuna pausa */ } return 'ok'; } // pausa scelta dal giocatore per seguire le azioni
     rest();
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
       const f = document.getElementById('fleet' + t), a = f && !/^(1|true)$/.test(f.dataset.returnFlight || '') && f.querySelector('.reversal a'); if (args.get('component') !== 'movement' || !a) { why('volo non trovato o non richiamabile'); return 'no'; }
-      a.click(); return 'via';
+      const w = l > 0 ? l * 1000 - serverNow() : 0; if (w > 15000 || (l > 0 && w < -1500)) { why(w > 0 ? 'troppo presto per il richiamo' : 'secondo del richiamo passato'); return 'no'; } // imboscata: il secondo esatto decide quando la flotta torna a terra
+      if (w > 300) setTimeout(() => a.click(), w - 300); else a.click(); return 'via';
     }
     if (n === -1 && (t === 36 || t === 34)) { dockWork(t, l); return 'via'; }
     if (n === -2) { prizes().catch(() => why('Direttive: il gioco non ha risposto')); return 'via'; }
@@ -203,7 +206,10 @@
     u.hash = ''; location.replace(u.href);
     return true;
   };
+  // Unirsi a un gruppo: il pacchetto installato non conosce questa missione, quindi la pagina si riapre con quella giusta e l'invio prosegue da sola.
+  if (extra[0] === 5 && extra[7] === 2 && args.get('mission') === '1' && window.coachSend) { window.coachSend = false; try { sessionStorage.coachJoin = String(extra[6]); } catch (e) { return 'no'; } location.replace(location.href.replace('&mission=1', '&mission=2')); return 'via'; }
   if (extra[0] === 5) loadFleet(extra);
+  if (window.coachPilot && args.get('mission') === '2' && extra[0] === 5) { let k = ''; try { k = sessionStorage.coachJoin || ''; } catch (e) { /* senza memoria non si parte */ } if (k && k === String(extra[6])) { try { sessionStorage.coachJoin = ''; } catch (e) { return 'no'; } window.coachJoining = Date.now(); sendFleet(); } if (window.coachJoining && Date.now() - window.coachJoining < 17000) return 'wait'; }
   if (window.coachSend) { window.coachSend = false; sendFleet(); }
   const goal = location.hash.match(/^#coach=(\d+)\.(\d+)\.(\d+)$/);
   if (goal && +goal[1]) showTech(...goal.slice(1).map(Number));
@@ -272,8 +278,8 @@
   if (window.coachPilot && !window.coachSend) { try { if (Date.now() < Number(sessionStorage.coachRest)) return 'wait'; sessionStorage.removeItem('coachRest'); } catch (e) { /* senza memoria: nessuna pausa */ } }
   if (window.coachPilot && (comp === 'messages' || comp === 'galaxy') && (window.coachWait = (window.coachWait || 0) + 1) < 9) {
     if (comp === 'messages') {
-      const t = document.querySelector('.innerTabItem[data-subtab-id="20"]'); // Spionaggio
-      if (t && !t.classList.contains('active')) { if (!window.coachTab && typeof ogame !== 'undefined') { window.coachTab = true; ogame.messages.loadSubTab(20); } return 'wait'; }
+      const tab = goal && Number(goal[2]) === 21 ? 21 : 20, t = document.querySelector(`.innerTabItem[data-subtab-id="${tab}"]`); // 20 Spionaggio, 21 Battaglie
+      if (t && !t.classList.contains('active')) { if (!window.coachTab && typeof ogame !== 'undefined') { window.coachTab = true; ogame.messages.loadSubTab(tab); } return 'wait'; }
       if (!document.querySelector('.rawMessageData') && window.coachWait < 4) return 'wait';
     } else if (Number(document.getElementById('system_input')?.value) !== Number(args.get('system')) || ![...document.querySelectorAll('[id^="galaxyRow"] .cellPlanet')].some(r => r.childElementCount)) return 'wait';
   }
@@ -297,7 +303,20 @@
       cls: { miner: 'collector', warrior: 'general', explorer: 'explorer' }[icon] || 'none', vac: /vacation/.test(st), idle: /inactive/.test(st) };
   });
 
+  // rapporti di battaglia: navi prima e perse di ogni parte, ricerche, bottino, detriti e luna. Le quantità vengono dai round, gli altri campi non le riportano giuste.
+  const total = o => Object.values(o).reduce((a, b) => a + b, 0);
+  out.fights = [...document.querySelectorAll('.rawMessageData[data-raw-combatrounds]')].slice(0, 15).map(e => {
+    const g = k => e.getAttribute('data-raw-' + k), res = parse(g('result')), fl = parse(g('fleets')), rounds = parse(g('combatrounds')), place = parse(g('defenderspaceobject')), me = Number(meta('player-id')), at = g('coords') || ''; if (!g('hashcode') || !Array.isArray(fl) || !/^\d+:\d+:\d+$/.test(at)) return null;
+    const last = (Array.isArray(rounds) && rounds.at(-1)?.fleets) || [], side = s => { const F = fl.filter(x => x.side === s), had = {}, lost = {}, t = F[0]?.combatResearchPercentage || [], lv = id => Math.round((Number(t.find(x => x.id === id)?.percentage) || 0) / 10);
+      for (const x of last.filter(x => x.side === s)) for (const y of x.technologies || []) { const id = IDS[y.technologyId], d = Number(y.destroyedTotal) || 0, n = d + (Number(y.remaining) || 0); if (!id || !n) continue; had[id] = (had[id] || 0) + n; if (d) lost[id] = (lost[id] || 0) + d; }
+      if (!total(had)) for (const x of F) for (const y of x.combatTechnologies || []) { const id = IDS[y.technologyId]; if (id && y.amount > 0) had[id] = (had[id] || 0) + Number(y.amount); } // nessun combattimento: il bersaglio era vuoto
+      return { had, lost, w: lv(109), s: lv(110), a: lv(111), n: F.length, mine: F.some(x => Number(x.player?.id) === me), who: F.map(x => [Number(x.player?.id) || 0, x.player?.name || ''])[0] || [0, ''], val: Number((res.totalValueOfUnitsLost || []).find(x => x.side === s)?.value) || 0 }; };
+    const amount = (l, k) => ['metal', 'crystal', 'deuterium'].map(n => Number((l || []).find(x => x.resource === n)?.[k]) || 0), A = side('attacker'), D = side('defender'); if (!A.mine && !D.mine) return null;
+    return { id: g('hashcode'), at, moon: place.type === 'moon', time: Number(g('timestamp')) * 1000, win: res.winner === 'attacker' ? 1 : res.winner === 'defender' ? -1 : 0, pct: Number(res.loot?.percentage) || 0, loot: amount(res.loot?.resources, 'amount'), deb: amount(res.debris?.resources, 'total'), A, D, rounds: rounds.length || 0, rep: Object.fromEntries((res.repairedTechnologies || []).filter(x => IDS[x.technologyId]).map(x => [IDS[x.technologyId], Number(x.amount) || 0])), luna: res.moonCreation || null };
+  }).filter(Boolean);
+
   // eventi: attacchi in arrivo e flotte proprie. Esistono solo se l'elenco Eventi è caricato nella pagina.
+  out.skew = Math.round(serverNow() - Date.now());
   if (document.getElementById('eventListWrap')) out.events = [...document.querySelectorAll('#eventListWrap tr.eventFleet, #eventListWrap tr.allianceAttack')].map(r => {
     const xy = c => r.querySelector(c)?.textContent.match(/\d+:\d+:\d+/)?.[0] || '', ships = {}; let n = parseInt((r.querySelector('.detailsFleet')?.textContent || '').replace(/\D/g, ''), 10) || 0;
     const tip = [...(r.querySelector('.icon_movement span, .icon_movement_reserve span')?.attributes || [])].map(a => a.value).find(v => v.includes('fleetinfo'));
@@ -305,7 +324,7 @@
     return { id: r.id, m: Number(r.dataset.missionType), back: r.dataset.returnFlight === 'true', at: Number(r.dataset.arrivalTime) * 1000, foe: r.dataset.returnFlight !== 'true' && !!r.querySelector('.countDown.hostile, .countDown .hostile'), from: xy('.coordsOrigin'), to: xy('.destCoords'), n, ships };
   }).filter(x => x.at > 0);
   if (comp === 'fleetdispatch') out.groups = acs();
-  if (comp === 'movement') out.fleets = [...document.querySelectorAll('.fleetDetails[id^="fleet"]')].map(f => ({ id: Number(f.id.slice(5)), m: Number(f.dataset.missionType), back: /^(1|true)$/.test(f.dataset.returnFlight || ''), at: Number(f.dataset.arrivalTime) * 1000, to: f.querySelector('.destinationCoords')?.textContent.match(/\d+:\d+:\d+/)?.[0] || '', rec: !!f.querySelector('.reversal a') })).filter(f => f.id > 0);
+  if (comp === 'movement') out.fleets = [...document.querySelectorAll('.fleetDetails[id^="fleet"]')].map(f => ({ id: Number(f.id.slice(5)), m: Number(f.dataset.missionType), back: /^(1|true)$/.test(f.dataset.returnFlight || ''), at: Number(f.dataset.arrivalTime) * 1000, to: f.querySelector('.destinationCoords')?.textContent.match(/\d+:\d+:\d+/)?.[0] || '', rec: !!f.querySelector('.reversal a'), ret: (x => x ? x[1] * 60 + +x[2] : null)([...(f.querySelector('.reversal a')?.attributes || []), ...(f.querySelector('.reversal')?.attributes || [])].map(a => a.value.match(/\d{1,2}:(\d\d):(\d\d)/)).find(Boolean)), t0: Number(meta('timestamp')) * 1000 || 0 })).filter(f => f.id > 0);
   const count = k => { const m = scripts.map(t => t.match(new RegExp(`var ${k} = (\\d+)`))).find(Boolean); return m ? Number(m[1]) : null; };
   if (count('maxFleetCount') !== null) out.slots = { used: count('fleetCount'), max: count('maxFleetCount'), exp: count('expeditionCount'), maxExp: count('maxExpeditionCount') };
   // sistema aperto in Galassia: detriti e posti occupati
@@ -408,16 +427,17 @@
   // Autopilota: preme Avanti e Invia come farebbe il giocatore, solo se la pagina mostra proprio il volo chiesto. Agli avvisi del gioco (bersaglio forte, troppi attacchi) non risponde: il volo resta fermo.
   function sendFleet() {
     const want = { m: Number(args.get('mission')), at: ['galaxy', 'system', 'position'].map(k => Number(args.get(k))).join(':') }; let step = 0; const start = Date.now();
-    if (![1, 3, 4, 6, 7, 8, 15].includes(want.m)) return;
+    if (![1, 2, 3, 4, 6, 7, 8, 15].includes(want.m)) return;
     const type = Number(args.getAll('type').at(-1));
     const t = setInterval(() => {
       try {
         const f = typeof fleetDispatcher === 'undefined' ? null : fleetDispatcher, b = id => document.getElementById(id);
         if (!args.toString().includes('am2')) { clearInterval(t); const ok = f && b('continueToFleet2') && b('sendFleet'); if (!ok) try { sessionStorage.coachOutline = outline(); } catch (e) { /* resta senza pagina */ } return why(ok ? 'PROVA ok' : `PROVA ${f ? 'pulsanti' : 'modulo'} assenti`); } // controllo generale: nessuna nave, nessun invio
-        if (Date.now() - start > 15000) { clearInterval(t); return why(!f ? 'modulo Flotta non riconosciuto' : `invio fermo: passo ${f.currentPage}, navi ${f.shipsToSend.length}, missione ${f.mission} invece di ${want.m}, bersaglio ${[f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':')}`); }
+        if (Date.now() - start > 15000) { clearInterval(t); return why(!f ? 'modulo Flotta non riconosciuto' : want.m === 2 && !(Number(f.union) > 0) ? 'il gruppo non è tra quelli a cui puoi unirti' : `invio fermo: passo ${f.currentPage}, navi ${f.shipsToSend.length}, missione ${f.mission} invece di ${want.m}, bersaglio ${[f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':')}`); }
         if (!f || !f.shipsToSend.length || f.fetchTargetPlayerDataTimeout || (extra[0] === 5 && !window.coachLoaded)) return;
         const at = [f.targetPlanet.galaxy, f.targetPlanet.system, f.targetPlanet.position].join(':');
         if (step === 0 && f.currentPage === 'fleet1' && !b('continueToFleet2').classList.contains('off')) { step = 1; b('continueToFleet2').click(); return; }
+        if (want.m === 2 && !(Number(f.union) > 0)) return; // senza il gruppo scelto non si parte: diventerebbe un attacco da soli
         if (step !== 1 || f.currentPage !== 'fleet2' || Number(f.mission) !== want.m || at !== want.at || (want.m !== 15 && Number(f.targetPlanet.type) !== type) || b('sendFleet').classList.contains('off')) return;
         if (f.targetIsStrong && !f.targetIsOutlaw && !f.playerIsOutlaw && f.fleetHelper.isAggressiveMission(want.m)) { /* il gioco avvisa solo se gli avvisi sono accesi nelle impostazioni */ clearInterval(t); return why('bersaglio troppo forte: attaccarlo o spiarlo toglie la protezione per 7 giorni'); }
         clearInterval(t); answer(); rest(); b('sendFleet').click();
@@ -428,13 +448,13 @@
   // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Una lettura ogni 12 ore con un pianeta, ogni 6 con due o tre, ogni 3 da quattro in su: la classifica pubblica cambia una volta all'ora.
   function scan() {
     try {
-      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|4', me = Number(meta('player-id'));
+      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|5', me = Number(meta('player-id'));
       if (!own.length || !me || !/^s\d+-[a-z]+\.ogame\.gameforge\.com$/.test(location.host)) return;
       const old = JSON.parse(localStorage.getItem('coachScan') || 'null');
       if (old && old.key === key && Date.now() - old.at < (own.length > 3 ? 3 : own.length > 1 ? 6 : 12) * 3600000) { if (!window.coachScanSent) { window.coachScanSent = true; out.scan = old; } return; }
       if (window.coachScanAsked) return;
       window.coachScanAsked = true;
-      const get = (f, tag) => fetch('/api/' + f).then(r => { if (!r.ok) throw f; return r.text(); }).then(t => [...new DOMParser().parseFromString(t, 'text/xml').querySelectorAll(tag)].map(e => k => e.getAttribute(k)));
+      const get = (f, tag) => fetch('/api/' + f).then(r => { if (!r.ok) throw f; return r.text(); }).then(t => [...new DOMParser().parseFromString(t, 'text/xml').querySelectorAll(tag)].map(e => k => k === '+moon' ? (e.querySelector('moon') ? 1 : 0) : e.getAttribute(k)));
       const hs = n => get(`highscore.xml?category=1&type=${n}`, 'player');
       Promise.all([get('players.xml', 'player'), get('universe.xml', 'planet'), hs(0), hs(1), hs(3), get('alliances.xml', 'alliance'), get('highscore.xml?category=2&type=0', 'alliance')]).then(([players, planets, tot, eco, mil, allis, allRank]) => {
         const by = l => new Map(l.map(x => [Number(x('id')), x])), P = by(players), T = by(tot), E = by(eco), M = by(mil), cnt = {}, idx = {}, pl = [], ps = [];
@@ -444,7 +464,7 @@
           const [g, s, p] = x('coords').split(':').map(Number), id = Number(x('player'));
           if (!homes.some(h => h[0] === g && Math.min(Math.abs(h[1] - s), size - Math.abs(h[1] - s)) <= 110)) continue;
           if (idx[id] === undefined) idx[id] = pl.push([id, P.get(id)?.('name') || '', P.get(id)?.('status') || '', n(T, id, 'position'), n(T, id, 'score'), n(E, id, 'score'), n(M, id, 'score'), n(M, id, 'ships'), cnt[id], n(P, id, 'alliance')]) - 1;
-          ps.push([g, s, p, idx[id]]);
+          ps.push([g, s, p, idx[id], x('+moon')]);
         }
         // galassie confinanti in forma ridotta, solo per scegliere il posto del bunker: [galassia, sistema, posizione, attivo, punti militari]
         const G = out.server?.galaxies || 9, wrap = out.server?.donutGalaxy !== 0, sides = new Set(homes.flatMap(h => [h[0] - 1, h[0] + 1]).map(g => wrap ? (g - 1 + G) % G + 1 : g)), far = [];
