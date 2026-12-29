@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 65; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 66; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -283,12 +283,12 @@ function phasesFor(s) {
 }
 // Spionaggio come investimento: 4 mostra i tipi di nave in arrivo, 8 anche le quantità; oltre serve solo se i rapporti restano nascosti. Un livello alla volta, quando costa meno di mezza giornata.
 function scoutTech(s) {
-  const n = lvl(s, 'spy') + 1; if (!(s.spyAim >= n) || missing(s, I.spy.p).length || msu(cost('spy', n)) > AFFORD * msu(production(s))) return null;
+  const n = lvl(s, 'spy') + 1; if (!(s.spyAim >= n) || missing(s, I.spy.p).length || msu(cost('spy', n)) > AFFORD / (s.nPlanets < 2 && !s.threat ? s.speed || 1 : 1) * msu(production(s))) return null; // prima della prima colonia solo se costa poco: un pianeta nuovo rende di più
   return { n: 'Vedere chi attacca', why: s.spyAim > 8 ? 'Alcuni rapporti nascondono flotta o difese: serve più Spionaggio.' : 'Con Spionaggio 4 vedi i tipi di nave in arrivo, con 8 anche quante sono: il coach può simulare la battaglia prima che arrivi.', h: AFFORD * s.speed, t: { spy: n } };
 }
 // Più bersagli che posti in volo: ogni livello di Tecnologia informatica è un raid in più, sempre in volo.
 function slotTech(s) {
-  const n = lvl(s, 'computer') + 1; if (!(s.need?.slots > n) || n > 10 || missing(s, I.computer.p).length || msu(cost('computer', n)) > AFFORD * 2 * msu(production(s))) return null;
+  const n = lvl(s, 'computer') + 1; if (!(s.need?.slots > n) || n > 10 || missing(s, I.computer.p).length || msu(cost('computer', n)) > AFFORD * 2 / (s.speed || 1) * msu(production(s))) return null; // oltre, un posto in più rende meno di una colonia: in simulazione a velocità 10 i pianeti arrivano prima e il bottino non cala
   return { n: 'Più flotte in volo', why: `Ci sono più bersagli da raccogliere che posti in volo: ne servono ${s.need.slots}. Ogni livello ne aggiunge uno.`, h: AFFORD * 2 * s.speed, t: { computer: n } };
 }
 // Quante navi da guerra ripagano se stesse contando TUTTI i bersagli che aprono, non uno solo. L = [{ at, need: [{ id, n, gain, lost }] }], trips = attacchi al giorno possibili.
@@ -564,7 +564,7 @@ function startable(s, steps, busy = {}, fill = false, can = null) {
     if (ok || q !== 's' || pay) res = res.map((r, i) => Math.max(0, r - x.cost[i])); else if (!total(ships)) ships = x.cost;
   }
   if (can?.({ id: 'rocket' }) && !out.s && !(busy.s > 0) && !busy.site && !['shipyard', 'nanite'].includes(out.b?.id) && s.p.l.shipyard > 0 && s.goal !== 'eco') {
-    const lot = defence(s).list.map(x => { const c = cost(x.id, 1), n = Math.min(x.n - x.have, ...c.map((v, i) => v ? Math.floor((res[i] - ships[i]) / v) : Infinity)); return { id: x.id, n, cost: cost(x.id, Math.max(0, n)), start: 0, why: 'Risorse che avanzano al piano: protette in difese invece che ferme a terra' }; })
+    const lot = defence(s).list.map(x => { const c = cost(x.id, 1), n = Math.min(x.n - x.have, ...c.map((v, i) => v ? Math.floor((res[i] - ships[i]) / v) : Infinity)); return { id: x.id, n, cost: cost(x.id, Math.max(0, n)), start: 0, spare: true, why: 'Risorse che avanzano al piano: protette in difese invece che ferme a terra' }; })
       .filter(x => x.n > 0 && msu(x.cost) >= .25 * msu(production(s)) && !s.skip?.has(x.id)).sort((a, b) => msu(b.cost) - msu(a.cost))[0];
     if (lot) { out.s = { ...lot, dur: duration(s, lot.id, lot.n) }; res = res.map((x, i) => x - lot.cost[i]); }
   }

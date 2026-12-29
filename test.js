@@ -193,6 +193,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert(E.I[lot.id].d && lot.cost.every((x, i) => x <= rich.p.res[i]) && lot.cost[1] === 0, 'il cristallo messo da parte non si tocca'); assert.deepEqual(E.startable(rich, far), {});
   assert(!E.startable(rich, far, { s: 1 }, false, any).s && !E.startable(rich, far, { site: 1 }, false, any).s && !E.startable(rich, far, {}, false, x => x.id !== 'rocket').s);
   assert(!E.startable(rich, [{ id: 'battleship', n: 50, cost: [2.25e6, 7.5e5, 0], start: 5 }], {}, false, any).s, 'il metallo aspetta le navi'); }
+{ // le tecnologie che servono ai raid non rubano la precedenza alla prima colonia: il limite segue la velocità
+  const s = (k, n = 1, x = {}) => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: n, spyAim: 8, need: { t: {}, why: [], now: [], one: 60000, slots: 11 }, tech: { energy: 1, combustion: 3, spy: 5, computer: k }, p: { main: true, temp: 40, l: { metal: 14, crystal: 12, deut: 10, solar: 16, mStore: 4, cStore: 3, dStore: 3, robot: 3, shipyard: 3, lab: 3, smallCargo: 40 }, res: [9e4, 5e4, 5e4] }, ...x });
+  assert.deepEqual(E.currentGoal(s(2)).t, { computer: 3 }); assert(!E.currentGoal(s(8)).t.computer && !E.currentGoal(s(8)).t.spy);
+}
 { // simboli della Galassia: onorevole anche alla pari e al 75%, debole e forte mai, fuorilegge senza protezione; la ritirata toglie i detriti
   const me = [1, 'Io', '', 9, 1000, 900, 100], scan = { me: { id: 1, pts: 1000, eco: 900, mil: 100 }, al: [], pl: [me], ps: [] }, u = { newbieProtectionLimit: 5e5, newbieProtectionHigh: 5e4, systems: 499 }, x = (f, mil = 90, pts = 1000) => [2, 'X', f, 9, pts, 900, mil, 5, 1, 0], ok = (f, mil, pts, w) => E.prey(scan, x(f, mil, pts), u, w);
   assert(ok('h') && !ok('') && ok('', 40) && !ok('h', 120) && !ok('h', 90, 1000, { str: .25 })); assert(!ok('n', 40) && !ok('s', 40) && !ok('hs', 40)); assert(ok('o', 40, 9000) && !ok('', 40, 9000));

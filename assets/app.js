@@ -484,7 +484,9 @@ function pilotFly(urgent) {
     const hit = /&mission=1(&|$)/.test(q) && (k === 'pvp' || k === 'raid' || k === 'back' || k === 'acs') && ['galaxy', 'system', 'position'].map(z => q.match(`&${z}=(\\d+)`)?.[1]).join(':'), seen = hit && (st.reports || []).find(r => r.at === hit && !r.moon), risky = hit && !/^Ondata/.test(x.t) && (k !== 'raid' || (!seen && !bare(hit)) || (seen && foeW(seen) > 0 && slotsMax !== 1)), pend = (st.ops || []).filter(o => must(o) && legsOf(o).some(x => !o.s[x.j]));
     if (risky && !(seat(mainFleet()).p.l.probe > 0)) continue; // senza sonde non si può fare la spiata finale: non si parte
     const last = (pend.some(o => o.kind === 'raid') ? 1 : 0) + (risky ? 1 : 0), spare = does('save') && slotsMax >= 2 && staying(q) ? 1 : 0; // la sonda finale vola pochi minuti: contro un inattivo può usare il posto di emergenza
-    const keep = pend.filter(o => o.kind !== 'raid').length + (k === 'raid' || k === 'spy' ? Math.max(spare, last) : spare + last);
+    // un pianeta nuovo o un carico per una colonia valgono più di un raid: con uno di questi pronto, raid e spiate gli lasciano il posto
+    const first = (k === 'raid' || k === 'spy') && decide().some(y => ['col', 'trans'].includes(kindOf(y)) && does(kindOf(y)) && !held('f.' + y.t));
+    const keep = pend.filter(o => o.kind !== 'raid').length + (first ? spare + last + 1 : k === 'raid' || k === 'spy' ? Math.max(spare, last) : spare + last);
     if (k === 'spy') { const go = decide().some(y => /^Attacca /.test(y.t) && kindOf(y) === 'raid' && does('raid') && !held('f.' + y.t)), no = (st.reports || []).filter(r => r.idle && Date.now() - r.time < 2 * H && verdict(r, mainFleet()).v !== 'go').length; if ((go && slotsFree - keep <= 1) || (no >= 6 && held('spy.slow'))) continue; if (no >= 6) hold('spy.slow', 30); } // prima si attacca chi è già stato spiato
     if (k !== 'save' && slotsFree <= keep) continue; // posti che servono per salvare la flotta e per ricontrollare i bersagli
     if (/&mission=6(&|$)/.test(q) && tour?.spied?.[k] >= (k === 'spy' ? 4 : 3)) continue;
@@ -996,7 +998,7 @@ function pilotTurn(first, done) {
     } else if (done) {
       const i = st.planets.findIndex(p => p.pid === x.pid), q = I[x.id].q; tour.made++;
       if (i >= 0) st.jobs.push({ k: q + i, id: x.id, n: x.n, q, pi: i, cost: [0, 0, 0], end: Date.now() + Math.max(x.dur || 0, 1 / 60) * H }); // finché la pagina non lo conferma, evita un secondo ordine
-      pilotNote(`${label(x)}, ${x.name}: avviato.`); hold(`${x.pid}.${x.id}`, 3); again(x.pid);
+      pilotNote(`${label(x)}${x.spare ? ' con ciò che avanza al piano' : ''}, ${x.name}: avviato.`); hold(`${x.pid}.${x.id}`, 3); again(x.pid);
     } else { pilotNote(`${label(x)}, ${x.name}: il gioco non l'ha accettato. Riprovo tra un'ora.`); hold(`${x.pid}.${x.id}`, 60); }
     best = null;
   }
@@ -1085,9 +1087,15 @@ function pilotNow() {
 // Le code che il gioco fa andare insieme: una costruzione e un cantiere per pianeta, una ricerca per tutto l'impero, un volo per posto flotta.
 function lanes() {
   const now = Date.now(), J = st.jobs.filter(j => j.end > now), n = st.planets.length, of = q => J.filter(j => I[j.id].q === q), site = new Set(J.filter(j => ['shipyard', 'nanite'].includes(j.id)).map(j => j.pi)).size === n, lab = J.some(j => j.id === 'lab');
-  const row = (t, max, l, stop) => `<div class="row"><div>${t}<div class="mut">${l.length ? l.map(j => `${label(j)}${n > 1 && I[j.id].q !== 'r' ? ` su ${esc(st.planets[j.pi].name)}` : ''}`).join(', ') : stop || 'libera: parte appena ci sono le risorse'}</div></div><b>${l.length} su ${max}</b></div>`;
-  return !n ? '' : `<h2>Al lavoro insieme</h2><section class="card">${row('Costruzioni', n, of('b'))}${row('Ricerca', 1, of('r'), lab && 'ferma finché il laboratorio si amplia: è una regola del gioco')}${row('Navi e difese', n, of('s'), site && 'ferma finché cantiere o naniti si ampliano: è una regola del gioco')}${slotsMax ? `<div class="row"><div>Flotte in volo<div class="mut">${slotsFree > 0 ? 'partono quando c\'è un bersaglio o un carico che conviene' : 'tutti i posti sono occupati'}</div></div><b>${slotsMax - slotsFree} su ${slotsMax}</b></div>` : ''}</section>`;
+  // perché una coda è ferma: la prossima voce del piano, cosa le manca e quando parte
+  const waits = q => { const blind = st.planets.find((p, i) => unread(i).length); if (blind) return `libera: prima devo leggere le pagine di ${esc(blind.name)}`; for (let i = 0; i < n; i++) { const p = st.planets[i]; if ((q === 'r' && i !== home()) || of(q).some(j => j.pi === i)) continue; const P = planFor(i, 20), x = P.find(y => I[y.id]?.q === q); if (!x) continue;
+    const miss = x.cost.map((c, k) => [c - p.res[k], ['metallo', 'cristallo', 'deuterio'][k]]).filter(y => y[0] > 0), f = P.find(y => I[y.id] && I[y.id].q !== q), who = part(x.id), off = autoOn() && !does(who);
+    return `libera${n > 1 && q !== 'r' ? ` su ${esc(p.name)}` : ''}. Prossima: <b>${label(x)}</b>, ${off ? `ma ${JOBS[who][0]} adesso è su Manuale o fuori fascia` : miss.length ? `mancano ${miss.map(y => `${num(y[0])} ${y[1]}`).join(' e ')}, verso le ${clock(now + x.start * H).slice(0, 5)}` : x.start > .1 && f ? `le risorse sono tenute per ${label(f)}, che viene prima` : 'parte al prossimo giro'}`; } return of(q).length < (q === 'r' ? 1 : n) ? 'libera: per ora il piano non ne ha bisogno' : ''; };
+  const row = (t, max, l, stop) => `<div class="row"><div>${t}<div class="mut">${l.length ? l.map(j => `${label(j)}${n > 1 && I[j.id].q !== 'r' ? ` su ${esc(st.planets[j.pi].name)}` : ''}`).join(', ') : stop || ''}</div></div><b>${l.length} su ${max}</b></div>`;
+  return !n ? '' : `<h2>Al lavoro insieme</h2><section class="card">${row('Costruzioni', n, of('b'), waits('b'))}${row('Ricerca', 1, of('r'), lab ? 'ferma finché il laboratorio si amplia: è una regola del gioco' : waits('r'))}${row('Navi e difese', n, of('s'), site ? 'ferma finché cantiere o naniti si ampliano: è una regola del gioco' : waits('s'))}${slotsMax ? `<div class="row"><div>Flotte in volo<div class="mut">${slotsFree > 0 ? 'partono quando c\'è un bersaglio o un carico che conviene' : 'tutti i posti sono occupati'}</div></div><b>${slotsMax - slotsFree} su ${slotsMax}</b></div>` : ''}</section>`;
 }
+let laneMemo = ['', 0, '']; // la Diretta si riscrive ogni secondo, il piano no
+function laneCard() { const k = JSON.stringify([st.jobs.map(j => j.end), st.planets.map(p => p.l), slotsFree, st.pilot]); if (k !== laneMemo[0] || Date.now() - laneMemo[1] > 20000) laneMemo = [k, Date.now(), lanes()]; return laneMemo[2]; }
 // Diretta: cosa fa in questo momento e cosa sta per finire, riscritta ogni secondo.
 const down = t => { const s = Math.max(0, Math.round((t - Date.now()) / 1000)), h = Math.floor(s / 3600), two = n => String(n).padStart(2, '0'); return s ? h > 23 ? `${Math.floor(h / 24)} g ${h % 24} h` : `${h ? `${h}:` : ''}${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : 'adesso'; };
 function liveHtml() {
@@ -1098,7 +1106,7 @@ function liveHtml() {
   return `<section class="card" aria-live="off"><b class="t"><i class="dot ${dot}" style="display:inline-block;margin-right:6px"></i>${head}</b>
     ${foe ? `<p><b style="color:#ff9b9b">${{ 10: 'Missili contro', 9: 'Attaccano la luna di' }[foe.m] || 'Ti attaccano su'} ${esc(spot(foe.to))} tra ${down(foe.at)}.</b> ${does('save') ? rescue(foe) : 'La protezione è spenta: tocca a te.'}</p>` : ''}
     ${run && L.at(-1)?.p && L.at(-1).at + L.at(-1).p * 1000 > now ? `<p>Pausa per farti seguire: continua tra <b>${down(L.at(-1).at + L.at(-1).p * 1000)}</b>.</p>` : ''}${run ? L.map((x, i) => `<div class="row"><div>${i === L.length - 1 ? `<b class="ok">${esc(x.t)}</b>` : esc(x.t)}</div><div class="mut">${clock(x.at)}</div></div>`).join('') || '<p>Sto aprendo il gioco.</p>' : on ? `<p>${resting() ? `Riparte alle ${wakeAt()}.` : (st.due || 0) > now ? `Prossimo giro tra <b>${down(st.due)}</b>. Prima, se si libera qualcosa.` : 'Il prossimo giro parte a momenti.'}</p>${r ? `<p class="mut">Ultimo giro alle ${clock(r.at).slice(0, 5)}: ${r.pages} pagine guardate, ${r.made ? `${r.made} ${r.made > 1 ? 'cose avviate' : 'cosa avviata'}` : 'niente da avviare'}.${L.length ? ` Ultimo passo: ${esc(L.filter(x => x.t !== 'giro finito').at(-1)?.t || 'nessuno')}.` : ''}</p>` : ''}` : `<p>${a ? `Tocca a te: <b>${esc(a.t)}</b>.` : 'L\'automatico è spento: accendilo in Auto.'}</p>`}</section>
-    ${lanes()}<h2>In corso</h2><section class="card">${[...ev, ...jobs].sort((x, y) => x[2] - y[2]).map(([t, d, at]) => `<div class="row"><div>${t}<div class="mut">${d}</div></div><b style="font-variant-numeric:tabular-nums">${down(at)}</b></div>`).join('') || '<p>Nessuna costruzione e nessun volo all\'ultima lettura del gioco.</p>'}</section>`;
+    ${laneCard()}<h2>In corso</h2><section class="card">${[...ev, ...jobs].sort((x, y) => x[2] - y[2]).map(([t, d, at]) => `<div class="row"><div>${t}<div class="mut">${d}</div></div><b style="font-variant-numeric:tabular-nums">${down(at)}</b></div>`).join('') || '<p>Nessuna costruzione e nessun volo all\'ultima lettura del gioco.</p>'}</section>`;
 }
 // Che cosa sta aspettando, pianeta per pianeta: senza questo un giro a vuoto sembra un guasto.
 function waitCard() {
