@@ -193,11 +193,12 @@ const JOBS = {
   fix: ['Riparazioni e rifornimenti', 'Ripara le navi dal campo relitti e le rimette in servizio. Se ti attaccano, dà deuterio agli alleati che ti difendono perché restino fino all\'impatto.'],
   rew: ['Premi', 'Ritira i premi delle Direttive appena li completi.'],
   mer: ['Mercante e oggetti', 'Ogni giorno compra il contenitore se costa al massimo un\'ora di produzione. All\'asta punta solo sui potenziamenti delle miniere, negli ultimi minuti. Poi usa gli oggetti dove rendono di più. Mai Materia Oscura.'],
+  back: ['Contrattacco', 'Se ti attaccano, spia il pianeta da cui sono partiti e lo colpisce mentre la loro flotta è ancora via. Solo se batte le difese, ci guadagna e arriva prima del rientro. Altrimenti richiama.'],
   ipm: ['Missili interplanetari', 'Li costruisce e li lancia solo se, tolte le difese, il bottino ripaga missili e attacco. Serve la Base missilistica 4.'],
   look: ['Falange', 'Se un giocatore ti attacca ed è nel raggio della tua luna, guarda quando rientra la sua flotta e ti dice a che ora colpirlo.'],
   lf: ['Forme di vita', 'Edifici e ricerche, quando rendono quanto una miniera.'], moon: ['Luna', 'Edifici della luna, se ne hai una.'],
 };
-const GROUPS = [['Protezione', ['save', 'msg', 'fix', 'look']], ['Crescita', ['b', 'r', 's', 'd', 'lf', 'moon']], ['Flotta', ['exp', 'trans', 'deb', 'col']], ['Attacchi', ['spy', 'raid', 'pvp', 'ipm']], ['Premi e scambi', ['rew', 'mer']]];
+const GROUPS = [['Protezione', ['save', 'msg', 'fix', 'look']], ['Crescita', ['b', 'r', 's', 'd', 'lf', 'moon']], ['Flotta', ['exp', 'trans', 'deb', 'col']], ['Attacchi', ['spy', 'raid', 'pvp', 'back', 'ipm']], ['Premi e scambi', ['rew', 'mer']]];
 const part = id => I[id]?.q === 's' ? (I[id].d ? 'd' : 's') : I[id]?.q, minutes = (x, d) => { const [h, m] = (x || d).split(':'); return +h * 60 + +m; };
 const nowIn = (a, z, t = Date.now()) => { const d = new Date(t), n = d.getHours() * 60 + d.getMinutes(), x = minutes(a, '23:00'), y = minutes(z, '07:30'); return x < y ? n >= x && n < y : n >= x || n < y; };
 // Fermo di notte: una sola scelta che scrive la fascia di tutte le attività accese. Protezione, messaggio e riparazioni restano attive, a meno che si chieda il fermo totale.
@@ -215,7 +216,7 @@ function bandText(c) {
   const h = ((minutes(c.z) - minutes(c.a) + 1440) % 1440 || 1440) / 60;
   return `Lavora dalle ${spoken(c.a)} alle ${spoken(c.z)}, ${+h.toFixed(1)} ore al giorno. Adesso ${nowIn(c.a, c.z) ? '<span class="ok">lavora</span>' : '<b>è fermo</b>'}.`;
 }
-const RAID = { spy: 1, raid: 1, pvp: 1 }, canRaid = () => !!native?.pilotRaids; // spiate, attacchi e Galassia: dal pacchetto 3.10
+const RAID = { spy: 1, raid: 1, pvp: 1, back: 1 }, canRaid = () => !!native?.pilotRaids; // spiate, attacchi e Galassia: dal pacchetto 3.10
 const does = (k, t) => { const c = st.pilot?.[k]; return !st.pilotPause && !!c && (!RAID[k] || canRaid()) && (c.m === 1 || (c.m === 2 && nowIn(c.a, c.z, t))); };
 // Se ne occupa l'autopilota, ora o alla ripresa dopo il riposo notturno
 const handled = (k, t) => autoOn() && !!st.pilot?.[k]?.m && (!!st.rest || does(k, t));
@@ -267,13 +268,38 @@ function habitText(at) {
   return `${on ? `Visto collegato ${when(on[0])}.` : 'Mai visto collegato finora.'} ${s.length < 6 ? 'Sto ancora imparando i suoi orari.' : runs.length ? `Di solito è offline ${runs.map(([a, b]) => `dalle ${a} alle ${b % 24}`).join(' e ')}.` : 'Non ha un orario fisso.'}${t > Date.now() + 10 * MINUTE ? ` <b>Adesso no: conviene riprovare ${when(t)}.</b>` : ''}`;
 }
 // Attacchi partiti dal coach: si seguono fino all'impatto.
+// ---- contrattacco: chi ti attacca lascia il suo pianeta senza flotta finché non rientra ----
+// La sua flotta impiega a tornare almeno il tempo per cui l'ho vista arrivare. Con la falange l'ora è quella vera.
+function outside(now = Date.now()) {
+  const m = new Map(); for (const f of st.foes || []) {
+    if (![1, 2, 9].includes(f.m) || f.gone || !f.from || !f.seen || mineAt(f.from)) continue;
+    const L = st.look?.at === f.from && st.look.t > f.at ? landing(st.look)[0]?.at : 0, back = L || 2 * f.at - f.seen; if (back <= now) continue;
+    if (!(m.get(f.from)?.back <= back)) m.set(f.from, { at: f.from, foe: f.id, hit: f.at, back }); // con più flotte conta la prima che rientra
+  }
+  return [...m.values()];
+}
+const EARLY = 60000; // si colpisce almeno un minuto prima del rientro
+// Prossimo passo contro chi è fuori casa: aspettare, spiare, attaccare. Se si può si parte dopo il suo impatto, quando non può più richiamare la flotta.
+function chase(c, now = Date.now()) {
+  const u = st.server || {}, fi = mainFleet(), s = seat(fi), x = ownerAt(c.at), a = coord(s.p.coord), b = coord(c.at); if (!x || !a || !b || /[vba]/i.test(x[2]) || (st.scan.me.al && x[9] === st.scan.me.al) || tooStrong(st.scan, c.at, u)) return null;
+  if (!(s.p.l.probe > 0) || (st.events || []).some(e => !e.foe && !e.back && e.to === c.at && e.m === 1 && e.at > now) || (st.hits || []).some(h => h.to === c.at && h.at > c.hit - 6 * H && h.at < now)) return null; // una volta per attacco ricevuto
+  const d = distance(a, b, u), spy = flight(s, { probe: 1 }, d, 100, true, u).sec * 1000, ids = [...CARGO, ...FIGHT].filter(id => s.p.l[id] > 0); if (!ids.length) return null;
+  const quickest = Math.min(...ids.map(id => flight(s, { [id]: 1 }, d, 100, true, u).sec)) * 1000, lag = turn() * 3000, T = threats().filter(t => assault(t) && t.to === s.p.coord), stays = !does('save') || T.every(t => holds(t));
+  const start = stays && c.hit + lag + quickest < c.back - EARLY ? c.hit : 0; if (Math.max(now, start) + lag + quickest > c.back - EARLY) return null;
+  const r = (st.reports || []).find(r => r.at === c.at && !r.moon), fresh = r && now - r.time < 10 * MINUTE && !(start && now >= start && r.time < start - 3 * MINUTE);
+  if (!fresh) { const at = start ? start - spy - 30000 : 0; return at > now ? { go: 'wait', t: at } : { go: 'spy' }; }
+  if (r.hidFleet || r.hidDef) return now - r.time > 60000 && (st.pn?.[c.at] || 0) < Math.min(20, s.p.l.probe) ? { go: 'spy', more: true } : null;
+  if (start > now) return { go: 'wait', t: start + 2000 };
+  const v = weigh(s, r, { ...u, within: (c.back - EARLY - now - lag) / 1000 }), last = Math.max(0, ...T.map(t => t.at)); if (v.v !== 'go' || v.fuel > s.p.res[2] || (!stays && now + 2000 * v.sec < last + EARLY)) return null; // non deve rientrare proprio sotto l'attacco
+  return { go: 'attack', v, r };
+}
 function syncOps(ev, now) {
   for (const o of st.ops || []) if (o.wave && !o.back && ev.length && o.first > now + 5000 && !ev.some(e => e.id === o.wave && !e.back)) o.back = 'la prima ondata è tornata indietro';
   st.ops = (st.ops || []).filter(o => o.hit > now - MINUTE && (!ev.length || ev.some(e => e.id === o.id && !e.back)));
-  for (const e of ev) if (!e.foe && !e.back && e.m === 1 && e.at > now && st.did?.[`Attacca ${e.to}`] && !st.ops.some(o => o.id === e.id)) {
-    const f = Object.entries(e.ships).map(([n, q]) => [NAMES[n.toLowerCase()], q]).filter(x => x[0]), r = (st.reports || []).find(r => r.at === e.to && !r.moon);
+  for (const e of ev) if (!e.foe && !e.back && e.m === 1 && e.at > now && (st.did?.[`Attacca ${e.to}`] || st.did?.[`Contrattacca ${e.to}`]) && !st.ops.some(o => o.id === e.id)) {
+    const f = Object.entries(e.ships).map(([n, q]) => [NAMES[n.toLowerCase()], q]).filter(x => x[0]), r = (st.reports || []).find(r => r.at === e.to && !r.moon), c = (st.did[`Contrattacca ${e.to}`] || 0) > (st.did[`Attacca ${e.to}`] || 0) && outside(now).find(c => c.at === e.to);
     const L = st.ops.filter(o => o.to === e.to && !o.wave && Math.abs(e.at - o.hit) < 20 * MINUTE)[0]; // un'altra ondata sullo stesso bersaglio: vale il controllo della prima
-    st.ops.push({ ...(L ? { wave: L.id, first: L.hit } : {}), id: e.id, to: e.to, from: e.from, hit: e.at, go: now, kind: idleAt(e.to) ? 'raid' : 'pvp', fleet: f.length && f.every(x => x[1] > 0) ? Object.fromEntries(f) : null, was: r ? foeW(r) : 0 });
+    st.ops.push({ ...(L ? { wave: L.id, first: L.hit } : {}), id: e.id, to: e.to, from: e.from, hit: e.at, go: now, ...(c ? { foe: c.foe } : {}), kind: c ? 'back' : idleAt(e.to) ? 'raid' : 'pvp', fleet: f.length && f.every(x => x[1] > 0) ? Object.fromEntries(f) : null, was: r ? foeW(r) : 0 });
   }
 }
 // Secondi per aprire una pagina del gioco su questo telefono: quasi il peggiore degli ultimi otto. Senza misure vale 9, prudente.
@@ -282,9 +308,9 @@ const turn = () => { const l = [...(st.lag || [])].sort((a, b) => a - b); return
 const LAST = () => Math.round(Math.min(75, Math.max(25, turn() * 4 + 12)));
 const LEGS = () => native?.pilotState ? [150, LAST()] : [240]; // prima del pacchetto 3.11 gli orari non sono precisi
 // Se il bersaglio può difendersi, senza l'ultima spiata la flotta torna indietro. Un inattivo visto senza navi né difese non può farle niente.
-const must = o => o.kind === 'pvp' || o.was > 0;
+const must = o => o.kind !== 'raid' || o.was > 0;
 const checks = o => !st.pilotPause && !!st.pilot?.[o.kind]?.m && canRaid();
-const legsOf = o => { o.s ||= []; o.r ||= []; return checks(o) && !o.wave ? LEGS().map((lead, j) => ({ lead, j })).filter(x => !(o.s[x.j] < 0) && !o.r[x.j] && (x.j || LEGS().length < 2 || o.kind === 'pvp' || o.hit - o.go > 20 * MINUTE)) : []; };
+const legsOf = o => { o.s ||= []; o.r ||= []; return checks(o) && !o.wave ? LEGS().map((lead, j) => ({ lead, j })).filter(x => !(o.s[x.j] < 0) && !o.r[x.j] && (x.j || LEGS().length < 2 || o.kind !== 'raid' || o.hit - o.go > 20 * MINUTE)) : []; };
 function probeTime(o, lead) {
   const i = st.planets.findIndex(p => p.coord === o.from), f = i >= 0 && flight(seat(i), { probe: 1 }, distance(coord(o.from), coord(o.to), st.server || {}), 100, true, st.server || {}); if (!f) return null;
   return { i, fly: f.sec * 1000, from: o.hit - (f.sec + lead + Math.max(15, Math.min(30, turn() * 3))) * 1000, last: o.hit - (f.sec + (lead < 100 ? lead - 8 : lead * .6)) * 1000 }; // il tempo per aprire le pagine e inviare
@@ -297,8 +323,8 @@ function wave2(r, ops) {
 }
 // Ondata successiva: solo se quello che resta vale il viaggio, e regolando la velocità perché arrivi dopo la precedente.
 function nextWave(at, fi, now) {
-  const l = (st.ops || []).filter(o => o.to === at).sort((a, b) => a.hit - b.hit), a = l[0], z = l.at(-1), u = st.server || {}; if (!a || l.length > 3 || l.some(o => o.back) || a.hit < now + 20000 || !checks(a)) return null;
-  const r = (st.reports || []).find(r => r.at === at && !r.moon), s = seat(fi), R = r && now - r.time < 90 * MINUTE && wave2(r, l), v = R && raid(s, R, u); if (!v || v.v !== 'go') return null;
+  const l = (st.ops || []).filter(o => o.to === at).sort((a, b) => a.hit - b.hit), a = l[0], z = l.at(-1), u = st.server || {}; if (!a || l.length > 3 || l.some(o => o.back || o.kind === 'back') || a.hit < now + 20000 || !checks(a)) return null;
+  const r = (st.reports || []).find(r => r.at === at && !r.moon), s = seat(fi), R = r && now - r.time < 90 * MINUTE && wave2(r, l), v = R && weigh(s, R, u); if (!v || v.v !== 'go') return null;
   if (v.gain < Math.max(2000, msu(production(sim(fi))) * .5)) return null;
   const gap = (must(a) ? 8 + turn() * 2 : 8) * 1000, late = (a.kind === 'pvp' ? 2 : 15) * MINUTE, d = distance(coord(s.p.coord), coord(at), u); // il tempo per richiamarle tutte e due
   const f = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10].map(pct => ({ pct, ...flight(s, v.fleet, d, pct, true, u) })).filter(x => { const t = now + x.sec * 1000 - z.hit; return t >= gap && t <= late && x.fuel <= s.p.res[2]; }).sort((p, q) => p.sec - q.sec)[0];
@@ -306,10 +332,10 @@ function nextWave(at, fi, now) {
 }
 function judge(o, r) { // perché tornare indietro, o niente
   if (r.vac) return 'è in vacanza';
-  if (r.hidFleet || r.hidDef) return o.kind === 'pvp' ? 'il rapporto non mostra più tutto' : '';
+  if (r.hidFleet || r.hidDef) return o.kind !== 'raid' ? 'il rapporto non mostra più tutto' : '';
   if (!o.fleet) return foeW(r) > o.was * 1.05 ? 'sono arrivate navi o difese' : '';
   const i = Math.max(0, st.planets.findIndex(p => p.coord === o.from)), t = tryFleet(seat(i), r, o.fleet, st.server || {}, 5);
-  return t.win < .99 ? 'sono arrivate navi o difese' : msu(t.take) <= msu(t.lost) ? 'il bottino non c\'è più' : '';
+  return t.win < .99 ? 'sono arrivate navi o difese' : msu(t.take) + msu([...t.harvest, 0]) <= msu(t.lost) ? 'il bottino non c\'è più' : '';
 }
 let moves = null; // flotte lette nella pagina Movimenti
 const cpOf = at => { const i = Math.max(0, st.planets.findIndex(p => p.coord === at)), p = st.planets[i]; return +(onMoon(i) ? p.moon.id : p.pid); };
@@ -334,6 +360,7 @@ function watch() {
   const now = Date.now();
   if (does('save')) { const x = trapped(now), s = x && callBack(x, 'al ritorno avrebbe trovato un attacco'); if (s) return s; }
   for (const o of st.ops || []) {
+    if (o.foe && !o.back) { const f = (st.foes || []).find(f => f.id === o.foe), c = f && !f.gone && outside(now).find(c => c.at === o.to); if (f?.gone) o.back = 'ha richiamato la sua flotta e la troveremmo a casa'; else if (c && c.back < o.hit + 15000) o.back = 'la sua flotta rientra prima di noi'; }
     for (const { lead, j } of o.back ? [] : legsOf(o)) {
       const t = probeTime(o, lead), end = j > 0, only = end || LEGS().length < 2; if (!t) { o.s[j] = -1; if (only && must(o)) o.back = 'non posso ricontrollare il bersaglio'; continue; }
       const p = st.planets[t.i], n = Math.min(st.pn?.[o.to] || 3, seat(t.i).p.l.probe || 0);
@@ -357,6 +384,7 @@ function watch() {
 }
 function deadline(now) { // prossimo controllo che non può aspettare il giro normale
   const l = (st.ops || []).flatMap(o => o.back ? [] : legsOf(o).map(({ lead, j }) => { const t = probeTime(o, lead); return !t ? 0 : o.s[j] ? Math.max(o.s[j], now + (lead < 100 ? 3000 : 15000)) : t.last > now ? Math.max(t.from, now + 3000) : 0; }));
+  if (does('back')) { if (st.chaseTo > now) l.push(st.chaseTo - 60000, st.chaseTo); for (const c of outside(now)) { const x = chase(c, now); if (x?.go === 'wait') l.push(x.t); } }
   if (does('save')) for (const F of threats().filter(x => assault(x) && waits(x, now) && !holds(x))) l.push(F.at - MARGIN); // se non si ritira, la flotta parte allora
   if (does('save')) for (const F of threats().filter(x => x.m !== 6 && x.m !== 10)) for (const b of (st.events || []).filter(x => !x.foe && x.back && x.from === F.to && x.at > now && x.at < F.at)) l.push(b.at + 6000); // appena atterra, la flotta riparte
   return Math.min(...l.filter(x => x > now));
@@ -371,6 +399,7 @@ function kindOf(x) {
   if (/&type=7&type=8&/.test(q)) return canRaid() ? 'deb' : undefined;
   if (/^(Salva la flotta|Flotta al sicuro)/.test(x.t)) return 'save';
   if (/^(Svuota|Riunisci) /.test(x.t)) return 'trans';
+  if (/^Contrattacca |, contrattacco$/.test(x.t)) return 'back';
   if (m === 1 || m === 6) { const at = ['galaxy', 'system', 'position'].map(k => q.match(`&${k}=(\\d+)`)?.[1]).join(':'); return idleAt(at) ? m === 1 ? 'raid' : 'spy' : activeAt(at) && (m === 6 || sleepy(at)) ? 'pvp' : undefined; }
   return { 3: 'trans', 7: 'col', 8: 'deb', 15: 'exp' }[m];
 }
@@ -422,12 +451,13 @@ function pilotPick(i) {
 // Volo da far partire: le stesse mosse che il coach propone. urgent = solo il salvataggio da un attacco.
 function pilotFly(urgent) {
   for (const x of decide()) {
-    const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent && !x.t.startsWith('Salva'))) continue;
+    const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent && k !== 'back' && !x.t.startsWith('Salva'))) continue;
     let q = queryOf(x); if (!/&mission=/.test(q)) continue;
+    if (k === 'save' && x.at && does('back') && st.chaseTo > Date.now() && threats().every(t => !assault(t) || t.to !== x.at || t.at - Date.now() > 8 * MINUTE)) continue; // manca il rapporto per il contrattacco: la flotta ha ancora tempo
     if (k === 'save' && x.at && patient(x.at)) { if (threats().some(t => t.to === x.at && holds(t)) && !held('h' + x.at)) { hold('h' + x.at, 60); pilotNote(`Attacco a ${x.at}: in simulazione le difese lo respingono, la flotta resta.`); } continue; }
-    const hit = /&mission=1(&|$)/.test(q) && (k === 'pvp' || k === 'raid') && ['galaxy', 'system', 'position'].map(z => q.match(`&${z}=(\\d+)`)?.[1]).join(':'), seen = hit && (st.reports || []).find(r => r.at === hit && !r.moon), risky = hit && !/^Ondata/.test(x.t) && (k === 'pvp' || !seen || foeW(seen) > 0), pend = (st.ops || []).filter(o => must(o) && legsOf(o).some(x => !o.s[x.j]));
+    const hit = /&mission=1(&|$)/.test(q) && (k === 'pvp' || k === 'raid' || k === 'back') && ['galaxy', 'system', 'position'].map(z => q.match(`&${z}=(\\d+)`)?.[1]).join(':'), seen = hit && (st.reports || []).find(r => r.at === hit && !r.moon), risky = hit && !/^Ondata/.test(x.t) && (k !== 'raid' || !seen || foeW(seen) > 0), pend = (st.ops || []).filter(o => must(o) && legsOf(o).some(x => !o.s[x.j]));
     if (risky && !(seat(mainFleet()).p.l.probe > 0)) continue; // senza sonde non si può fare la spiata finale: non si parte
-    const keep = (does('save') && slotsMax >= 2 ? 1 : 0) + pend.filter(o => o.kind === 'pvp').length + (pend.some(o => o.kind !== 'pvp') ? 1 : 0) + (risky ? 1 : 0);
+    const keep = (does('save') && slotsMax >= 2 ? 1 : 0) + pend.filter(o => o.kind !== 'raid').length + (pend.some(o => o.kind === 'raid') ? 1 : 0) + (risky ? 1 : 0);
     if (k !== 'save' && slotsFree <= keep) continue; // posti che servono per salvare la flotta e per ricontrollare i bersagli
     if (/&mission=6(&|$)/.test(q) && tour?.spied?.[k] >= (k === 'spy' ? 4 : 3)) continue;
     if (k === 'save' && urgent) q = q.replace('&mission=4', '&mission=3'); // un trasporto torna da solo, uno schieramento andrebbe richiamato
@@ -651,7 +681,7 @@ function pilotTurn(first, done) {
     } else if (x.op) {
       const o = (st.ops || []).find(o => o.id === x.op); if (o && !done) o.s[x.j] = -1; pilotNote(`${x.t}: ${done ? 'sonde partite' : 'sonde non partite'}.`);
     } else if (x.fly) {
-      if (done) { tour.made++; shipped(x.q); pilotNote(`${x.t}: partito.`); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(y => Date.now() - y[1] < 24 * H)), [x.t]: Date.now() }; again(x.pid); if (x.spy) (tour.spied ||= {})[x.k] = (tour.spied[x.k] || 0) + 1; if (x.spy) st.pn = Object.fromEntries([...Object.entries(st.pn || {}).filter(y => y[0] !== x.spy[0]).slice(-40), x.spy]); if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 360); }
+      if (done) { tour.made++; shipped(x.q); if (/, contrattacco$/.test(x.t)) { const i = mainFleet(), f = flight(seat(i), { probe: 1 }, distance(coord(st.planets[i].coord), coord(x.spy[0]), st.server || {}), 100, true, st.server || {}); st.chaseTo = Date.now() + (f?.sec || 60) * 1000 + 75000; } pilotNote(`${x.t}: partito.`); st.did = { ...Object.fromEntries(Object.entries(st.did || {}).filter(y => Date.now() - y[1] < 24 * H)), [x.t]: Date.now() }; again(x.pid); if (x.spy) (tour.spied ||= {})[x.k] = (tour.spied[x.k] || 0) + 1; if (x.spy) st.pn = Object.fromEntries([...Object.entries(st.pn || {}).filter(y => y[0] !== x.spy[0]).slice(-40), x.spy]); if (x.t.startsWith('Spia meglio')) hold('f.' + x.t, 360); }
       else { pilotNote(`${x.t}: il gioco non l'ha accettato.`); hold('f.' + x.t, x.k === 'save' ? 5 : 30); if (x.k === 'col') { const at = x.t.match(/\d+:\d+:\d+/)[0], z = coord(at)[2]; (st.busy ||= []).push(at); if (z < 4 || z > 12) { const n = (st.noPosN ||= {})[z] = (st.noPosN[z] || 0) + 1; if (n % 2 === 0) { (st.noPos ||= {})[z] = st.tech.astro || 0; pilotNote(`La posizione ${z} chiede più Astrofisica: riprovo dal livello ${(st.tech.astro || 0) + 1}.`); } } } }
     } else if (x.sp) {
       ordered(x, done); again(st.planets[home()].pid);
@@ -690,7 +720,7 @@ function pilotTurn(first, done) {
       return { t: TID[x.id], n: ship ? x.n : 1, l: ship ? 0 : x.n };
     }
     const S = !brief && side(); if (S) return S;
-    if (!brief && ['spy', 'raid', 'pvp'].some(k => does(k))) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
+    if ((!brief || st.chaseTo > Date.now()) && ['spy', 'raid', 'pvp', 'back'].some(k => does(k))) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
     if (!brief && does('deb') && canRaid() && (tour.looks || 0) < 4) {
       const x = decide().find(x => /&type=7&type=8&/.test(queryOf(x)) && !tour.seen[x.t]);
       if (x) { const q = queryOf(x), n = k => +q.match(`&${k}=(\\d+)`)[1]; tour.seen[x.t] = 1; tour.looks = (tour.looks || 0) + 1; tour.here = ''; return { go: 'galaxy', cp: n('cp'), g: n('galaxy'), s: n('system') }; }
@@ -703,8 +733,8 @@ function pilotTurn(first, done) {
   }
   // si torna quando si può avviare qualcosa, rientra una flotta o si avvicina l'ora di dormire: al massimo tra un'ora
   const now = Date.now(), sleep = ((minutes(st.sleep, '23:00') - new Date().getHours() * 60 - new Date().getMinutes() + 1440) % 1440) / 60;
-  const next = Math.min(Object.keys(JOBS).some(k => !GUARDS.includes(k) && does(k)) ? 1 : 2, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i, 60, 2)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.at > now && (x.back || (x.m === 1 && (st.ops || []).some(o => o.id === x.id && o.was > 0)))).map(x => (x.at - now) / H) : []), ...(st.events || []).filter(x => !x.foe && !x.back && x.m === 7 && x.at > now).map(x => (x.at - now) / H + .005), ...(does('save') && !watched() && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
-  const probes = does('raid') || does('pvp') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
+  const next = Math.min(Object.keys(JOBS).some(k => !GUARDS.includes(k) && does(k)) ? 1 : 2, ...st.planets.map((_, i) => unread(i).length ? 1 : soonest(i, 60, 2)), ...(['exp', 'save', 'raid', 'spy', 'pvp', 'back', 'deb'].some(k => does(k)) ? (st.events || []).filter(x => !x.foe && x.at > now && (x.back || (x.m === 1 && (st.ops || []).some(o => o.id === x.id && o.was > 0)))).map(x => (x.at - now) / H) : []), ...(st.events || []).filter(x => !x.foe && !x.back && x.m === 7 && x.at > now).map(x => (x.at - now) / H + .005), ...(does('save') && !watched() && sleep > .7 ? [sleep - .6] : []), ...Object.keys(JOBS).filter(k => banded(k) && !does(k)).map(k => (minutesTo(st.pilot[k].a) + 1) / 60)); // all'inizio della fascia si riparte subito
+  const probes = does('raid') || does('pvp') || does('back') ? (st.events || []).filter(x => !x.foe && !x.back && x.m === 6 && x.at > now).map(x => (x.at - now) / 60000) : []; // un rapporto vale mezz'ora: si torna a leggerlo anche se il ritmo è più lento
   if (does('pvp')) for (const r of st.reports || []) { const t = verdict(r, mainFleet()).v === 'go' ? recheck(r) : 0; if (t) probes.push(Math.max(1, (t - now) / 60000)); }
   const quick = tour.quick, plain = tour.pages >= 99 ? 2 : probes.length ? Math.max(2, Math.ceil(Math.min(...probes)) + 1) : Math.max(st.pace || 5, Math.ceil(next * 60) + 1), at = deadline(now);
   if (!quick || !(st.full > now)) st.full = now + plain * 60000; // un controllo veloce non sposta il giro normale
@@ -772,7 +802,7 @@ function waitCard() {
     }
     return [p.name, out.join(' ') || 'niente da costruire con le attività accese.'];
   });
-  const ships = st.planets.some((_, i) => total(flyable(seat(i)))) || st.planets.some(p => p.l.probe > 0), fly = ['exp', 'trans', 'deb', 'col', 'spy', 'raid', 'pvp'].filter(does);
+  const ships = st.planets.some((_, i) => total(flyable(seat(i)))) || st.planets.some(p => p.l.probe > 0), fly = ['exp', 'trans', 'deb', 'col', 'spy', 'raid', 'pvp', 'back'].filter(does);
   if (fly.length) l.push(['Voli', !ships ? 'non hai ancora navi: spedizioni, spiate e attacchi partono quando ci sono.' : slotsMax && slotsFree <= 0 ? 'tutti i posti flotta sono occupati.' : 'partono quando c\'è un bersaglio o un carico che conviene.']);
   if (does('pvp')) { const w = (st.reports || []).filter(r => !r.idle && !r.moon && now - r.time < 24 * H && !quiet(r.at) && activeAt(r.at)).slice(0, 3); if (w.length) l.push(['Chi è sveglio', `${w.map(r => `${esc(r.name || r.at)} (${esc(r.at)}), riprovo ${when(quietAt(r.at))}`).join('; ')}. Attaccarlo adesso darebbe poco: salverebbe le risorse.`]); }
   return `<section class="card"><b>Cosa sta aspettando</b><ul>${l.map(([n, t]) => `<li><b>${esc(n)}</b>: ${t}</li>`).join('')}</ul></section>`;
@@ -851,7 +881,7 @@ function fromGame(json) {
   if (d.scan) { st.scan = d.scan; const m = d.scan.me, l = (st.log ||= []); if (m.rank && l.at(-1)?.at !== d.scan.at) { l.push({ at: d.scan.at, pts: m.pts, rank: m.rank }); st.log = l.slice(-250); }
     const hs = (st.hist || []).filter(x => x.k === d.scan.key); if (!hs.length || d.scan.at - hs.at(-1).at > 20 * H) hs.push({ k: d.scan.key, at: d.scan.at, d: d.scan.dist }); st.hist = hs.slice(-20); }
   for (const x of d.events || []) if (!x.foe && !x.back && x.m === 1 && !(st.hits ||= []).some(h => h.id === x.id)) st.hits.push({ id: x.id, to: x.to, at: x.at });
-  for (const x of d.events || []) if (x.foe && HOSTILE[x.m] && !(st.foes ||= []).some(f => f.id === x.id)) { st.foes.push({ id: x.id, m: x.m, to: x.to, from: x.from, at: x.at }); note('x', `${{ 6: 'Ti stanno spiando', 10: 'Ti lanciano missili', 9: 'Attaccano la tua luna' }[x.m] || 'Ti stanno attaccando'}: ${whose(x.from)} verso ${spot(x.to)}, impatto alle ${clock(x.at).slice(0, 5)}`); tuned = 0; const k = meet(x.from); if (k) x.m === 6 ? k.y++ : k.a++; }
+  for (const x of d.events || []) if (x.foe && HOSTILE[x.m] && !(st.foes ||= []).some(f => f.id === x.id)) { st.foes.push({ id: x.id, m: x.m, to: x.to, from: x.from, at: x.at, seen: now }); note('x', `${{ 6: 'Ti stanno spiando', 10: 'Ti lanciano missili', 9: 'Attaccano la tua luna' }[x.m] || 'Ti stanno attaccando'}: ${whose(x.from)} verso ${spot(x.to)}, impatto alle ${clock(x.at).slice(0, 5)}`); tuned = 0; const k = meet(x.from); if (k) x.m === 6 ? k.y++ : k.a++; }
   for (const x of d.events || []) if (x.foe && assault(x) && shipsOf(x)) meet(x.from, shipsOf(x));
   // ritirato: manca in due letture diverse e il gioco non segnala più attacchi
   if (d.events) for (const f of (st.foes || []).filter(f => f.m !== 6 && !f.gone && f.at > now + 60000)) {
@@ -860,6 +890,7 @@ function fromGame(json) {
   }
   if (!st.diaryOld) { st.diaryOld = 1; for (const x of st.foes || []) if (x.at < now && !x.gone) flown({ ...x, foe: true }); for (const x of st.hits || []) if (x.at < now) flown({ m: 1, to: x.to, at: x.at }); } // attacchi e spiate dei giorni prima che il Diario esistesse
   st.foes = (st.foes || []).filter(x => now - x.at < 72 * H);
+  if (st.pilot?.pvp?.m && !st.pilot.back) st.pilot.back = st.rest ? { ...dayBand(), m: 2 } : { m: 1 }; // chi affronta già gli attivi ha anche il contrattacco
   const post = (d.chat || []).filter(x => !(st.inbox ||= []).some(y => y.id === x.id)); if (post.length) { for (const x of post) note('m', x.who ? `${x.who}: ${x.t}` : 'Nuovi messaggi nella chat del gioco'); st.inbox = [...post.map(x => ({ ...x, at: now + 3000 })), ...st.inbox].slice(0, 30); lastSig = ''; } // lastSig: salva subito, così parte la notifica
   if (d.fleets) moves = d.fleets;
   if (d.special && tour) tour.res = d.special;
@@ -1017,6 +1048,11 @@ function visit(text, pid, page, tech = 0, n = 0, tip = '', at = '') {
   return `<button data-do="go" data-q="${esc(q)}" data-tip="${esc(tip)}">${text}</button>`;
 }
 const memo = new Map();
+const thought = new Map();
+function weigh(s, r, u) { // come raid, senza rifare gli stessi conti a ogni lettura
+  const k = JSON.stringify([r.id, r.res, s.p.coord, s.p.l, s.tech, u.within === undefined ? '' : Math.floor(u.within / 60)]); if (!thought.has(k)) { if (thought.size > 40) thought.clear(); thought.set(k, raid(s, r, u)); }
+  const v = thought.get(k); return u.within !== undefined && v.sec > u.within ? { ...v, v: 'no' } : v;
+}
 function verdict(r, at = pi) { // la simulazione si rifà solo se cambiano rapporto, flotta o ricerche
   const s = seat(at), k = JSON.stringify([r.id, s.p.coord, s.p.l, s.tech, s.cls, Math.floor((Date.now() - r.time) / 600000)]);
   if (!memo.has(k)) { if (memo.size > 60) memo.clear(); memo.set(k, raid(s, r, st.server || {})); }
@@ -1212,9 +1248,15 @@ function decide() {
       if (send && gain > 3000) add(780, `Raccogli i detriti a ${x.at}`, `${num(sum)} risorse${mineAt(x.at) ? ' sopra il tuo pianeta' : ''}: ${num(send)} Riciclatrici, volo ${dur(f.sec / 3600)}.`, prep('Prepara le Riciclatrici', fi, x.at, 2, 8, { recycler: send }, 'Controlla Riciclaggio|Poi premi Invia tu'));
       else if (!l.recycler && sum > 20000 && !missing(s, I.recycler.p).length) add(560, 'Costruisci Riciclatrici', `Ci sono ${num(sum)} risorse in detriti a ${x.at} e non hai come raccoglierle.`, visit('Apri il Cantiere', st.planets[fi].pid, 4, 209, Math.min(n, 5), 'Quantità già scritta|Controlla e premi Costruisci'), 'Apri il Cantiere');
     }
+    // contrattacco: prima di tutto il resto, perché la finestra è breve
+    if (st.pilot?.back?.m) for (const c of outside(now)) {
+      const x = chase(c, now), n = Math.min(l.probe || 0, x?.more ? 3 * (st.pn?.[c.at] || 5) : 5), w = Math.round((c.back - now) / MINUTE);
+      if (x?.go === 'spy' && !to(c.at, 6)) add(1003, `Spia ${c.at}, contrattacco`, `La flotta che ti attacca è partita da lì e non rientra prima di ${w} minuti: guardo cosa ha lasciato.`, prep('Prepara la spiata', fi, c.at, 1, 6, { probe: n }, 'Controlla Spionaggio|Poi premi Invia tu e apri il rapporto nei Messaggi'));
+      else if (x?.go === 'attack' && hit(c.at) < u6) add(1002, `Contrattacca ${c.at}`, `La sua flotta è fuori: vittoria ${Math.round(x.v.win * 100)}%, bottino ${num(x.v.take.reduce((a, b) => a + b, 0) + x.v.harvest[0] + x.v.harvest[1])}, volo ${dur(x.v.sec / 3600)}. Rientra non prima delle ${clock(c.back).slice(0, 5)}.`, prep('Prepara il contrattacco', fi, c.at, 1, 1, x.v.fleet, 'Controlla Attacco e le navi|Poi premi Invia tu'));
+    }
     // 7. attacchi già verificati dalla simulazione
     const good = (st.reports || []).filter(r => !r.moon && now - r.time < 30 * 60000 && hit(r.at) < u6 && !to(r.at, 1) && !(st.hits || []).some(x => x.to === r.at && x.at > r.time)).map(r => [r, verdict(r, fi)]).filter(x => x[1].v === 'go' && x[1].fuel <= s.p.res[2] && (x[0].idle || quiet(x[0].at))).sort((a, b) => (b[1].perHour || 0) - (a[1].perHour || 0));
-    for (const [r, v] of good.slice(0, 3)) add(760, `Attacca ${r.at}`, `Vittoria ${Math.round(v.win * 100)}%, bottino ${num(v.take.reduce((a, b) => a + b, 0))}, volo ${dur(v.sec / 3600)}.`, prep('Prepara questo attacco', fi, r.at, 1, 1, v.fleet, 'Controlla Attacco e le navi|Poi premi Invia tu'));
+    for (const [r, v] of good.slice(0, 3)) add(760, `Attacca ${r.at}`, `Vittoria ${Math.round(v.win * 100)}%, bottino ${num(v.take.reduce((a, b) => a + b, 0))}${v.harvest[0] + v.harvest[1] > 1000 ? `, detriti da raccogliere circa ${num(v.harvest[0] + v.harvest[1])}` : ''}, volo ${dur(v.sec / 3600)}.`, prep('Prepara questo attacco', fi, r.at, 1, 1, v.fleet, 'Controlla Attacco e le navi|Poi premi Invia tu'));
     for (const at of new Set((st.ops || []).map(o => o.to))) {
       if (hit(at) >= u6 || !(idleAt(at) || sleepy(at))) continue; const w = nextWave(at, fi, now);
       if (w) add(758, `Ondata ${w.n} su ${at}`, `Resta ancora bottino: ${num(w.take.reduce((a, b) => a + b, 0))}. Arriva circa ${w.after < 100 ? `${w.after} secondi` : `${Math.round(w.after / 60)} minuti`} dopo la precedente, al ${w.pct}%.`, prep('Prepara questa ondata', fi, at, 1, 1, w.fleet, 'Controlla Attacco, velocità e navi|Poi premi Invia tu', { speed: w.pct / 10 }));
@@ -1422,7 +1464,7 @@ const V = {
     ${GROUPS.map(([g, ks]) => `<h2>${g}</h2><section class="card">${ks.map(k => [k, JOBS[k]]).map(([k, [t, d]]) => `<div class="auto"><label class="job"><b>${t}</b><select data-ch="pilot" data-k="${k}" ${RAID[k] && !canRaid() ? 'disabled' : ''}>${['Manuale', 'Sempre', 'A orari'].map((x, m) => `<option value="${m}" ${c(k).m === m ? 'selected' : ''}>${x}</option>`).join('')}</select><span>${d}${RAID[k] && !canRaid() ? ' <b>Serve il pacchetto 3.10.</b>' : ''}</span></label>
       ${c(k).m === 2 ? `<div class="two"><label>Dalle${pickTime(`data-ch="pilottime" data-k="${k}" data-e="a"`, c(k).a || '23:00')}</label><label>Alle${pickTime(`data-ch="pilottime" data-k="${k}" data-e="z"`, c(k).z || '07:30')}</label></div><p class="mut">${bandText({ a: c(k).a || '23:00', z: c(k).z || '07:30' })}</p>` : ''}${k === 'save' && c(k).m ? `<label>Ricerca di attacchi<select data-ch="fast"><option value="">Ogni 5 minuti, ogni 2 dopo una spiata</option><option value="1" ${st.fast ? 'selected' : ''}>Sempre ogni 2 minuti: più sicura, più batteria e più accessi</option></select></label>` : ''}${k === 'pvp' && canRaid() ? `<label>Chi attaccare<select data-ch="prey" data-k="ally">${[['none', 'Solo chi non ha un\'alleanza'], ['small', 'Anche alleanze fino a 5 membri'], ['any', 'Tutti, tranne i miei alleati']].map(([v, t]) => `<option value="${v}" ${(st.prey?.ally || 'none') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Quanto deboli<select data-ch="prey" data-k="str">${[[.25, 'Molto: fino a un quarto della mia forza militare'], [.5, 'Fino a metà della mia'], [1, 'Fino alla mia']].map(([v, t]) => `<option value="${v}" ${(st.prey?.str || .5) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : ''}</div>`).join('')}</section>`).join('')}
-    <details class="card"><summary>Come attacca e come si protegge</summary><ul><li><b>Prima di partire:</b> spia e simula la battaglia. Un giocatore attivo lo spia due volte, ad almeno 17 minuti: se risulta collegato, ha speso le risorse o ha aggiunto difese, lascia perdere.</li><li><b>Gli orari:</b> guarda la Galassia e i rapporti per capire quando ogni giocatore attivo è collegato. Chi è sveglio lo lascia stare e ci torna nelle ore in cui di solito è offline.</li><li><b>In volo:</b> rispia ${LEGS().length > 1 ? `due volte, 2 minuti e mezzo e circa ${LAST()} secondi` : 'circa 4 minuti'} prima dell'impatto (gli inattivi vicini una volta sola). È obbligatorio: se contro chi può difendersi l'ultima spiata non riesce, la flotta torna indietro.${LEGS().length > 1 ? ' I secondi li calcola su quanto è veloce il tuo telefono: meno di così non resterebbe il tempo di richiamare.' : ''}</li><li><b>Se qualcosa è cambiato o si è appena collegato:</b> richiama la flotta. Il carburante è perso, le navi no.</li><li><b>A casa:</b> se un attacco arriverebbe subito dopo il rientro della flotta, la richiama prima. Se la flotta fa in tempo a rientrare, la fa ripartire.</li><li><b>Se ti spiano:</b> per 20 minuti guarda ogni 2 minuti se parte un attacco.</li><li><b>Posti flotta:</b> ne tiene liberi per i ricontrolli e per il salvataggio.</li></ul><p class="mut">Restano scoperti ${LEGS().length > 1 ? `circa gli ultimi ${LAST()} secondi` : 'alcuni minuti'}: navi che arrivano sul bersaglio dopo il ricontrollo non si possono vedere.</p></details>
+    <details class="card"><summary>Come attacca e come si protegge</summary><ul><li><b>Prima di partire:</b> spia e simula la battaglia. Un giocatore attivo lo spia due volte, ad almeno 17 minuti: se risulta collegato, ha speso le risorse o ha aggiunto difese, lascia perdere.</li><li><b>Gli orari:</b> guarda la Galassia e i rapporti per capire quando ogni giocatore attivo è collegato. Chi è sveglio lo lascia stare e ci torna nelle ore in cui di solito è offline.</li><li><b>Contrattacco:</b> chi ti attacca lascia il suo pianeta senza quella flotta. Il coach lo spia, simula contro quello che è rimasto e parte solo se arriva almeno un minuto prima del rientro. Se richiama la flotta, torna indietro anche la tua.</li><li><b>In volo:</b> rispia ${LEGS().length > 1 ? `due volte, 2 minuti e mezzo e circa ${LAST()} secondi` : 'circa 4 minuti'} prima dell'impatto (gli inattivi vicini una volta sola). È obbligatorio: se contro chi può difendersi l'ultima spiata non riesce, la flotta torna indietro.${LEGS().length > 1 ? ' I secondi li calcola su quanto è veloce il tuo telefono: meno di così non resterebbe il tempo di richiamare.' : ''}</li><li><b>Se qualcosa è cambiato o si è appena collegato:</b> richiama la flotta. Il carburante è perso, le navi no.</li><li><b>A casa:</b> se un attacco arriverebbe subito dopo il rientro della flotta, la richiama prima. Se la flotta fa in tempo a rientrare, la fa ripartire.</li><li><b>Se ti spiano:</b> per 20 minuti guarda ogni 2 minuti se parte un attacco.</li><li><b>Posti flotta:</b> ne tiene liberi per i ricontrolli e per il salvataggio.</li></ul><p class="mut">Restano scoperti ${LEGS().length > 1 ? `circa gli ultimi ${LAST()} secondi` : 'alcuni minuti'}: navi che arrivano sul bersaglio dopo il ricontrollo non si possono vedere.</p></details>
     ${st.ops?.length ? `<h2>Attacchi in volo</h2><section class="card">${st.ops.map(o => { const w = legsOf(o), t = w[0] && !o.s[w[0].j] && probeTime(o, w[0].lead); return `<div class="row"><div><b>${esc(o.to)}</b><div class="mut">${o.back ? `Da richiamare: ${esc(o.back)}` : o.wave ? 'Ondata successiva: torna indietro se torna la prima' : o.r?.some(x => x) && !w.length ? 'Ricontrollato' : w.some(x => o.s[x.j] > 0) ? 'Aspetto il rapporto di controllo' : t && t.last > Date.now() ? `Ricontrollo alle ${clock(t.from)}` : 'Senza ricontrollo'}</div></div><div>${clock(o.hit)}</div></div>`; }).join('')}</section>` : ''}
     ${canRaid() ? `<section class="card"><b>Funziona sul tuo telefono?</b><p class="mut">Apre le pagine del gioco una per una e dice cosa riesce a leggere. Non costruisce e non invia nulla.</p><button data-do="check" ${st.check?.on && Date.now() - st.check.from < 300000 ? 'disabled' : ''}>${st.check?.on && Date.now() - st.check.from < 300000 ? `Controllo in corso, ${Math.min(st.check.i, TESTS.length + PEEK.length)} di ${TESTS.length + PEEK.length}` : 'Fai il controllo generale'}</button>${st.check?.at ? `<ul>${st.check.r.map(([n, v, why]) => `<li>${v === 1 ? '<span class="ok">Sì</span>' : v ? '<b style="color:var(--ac)">Non ancora</b>' : '<b style="color:#ff9b9b">No</b>'} ${n}${why ? `: ${esc(why)}` : ''}</li>`).join('')}</ul><p class="mut">${when(st.check.at)}. ${st.check.r.every(x => x[1]) ? 'Quello che si può provare adesso funziona.' : 'Per ogni No manda lo screenshot e le pagine.'}</p>` : ''}</section>` : ''}
     ${Object.keys(st.pages || {}).length ? `<section class="card"><b>Pagine raccolte: ${Object.keys(st.pages).length}</b><p class="mut">Servono per insegnare al coach le parti che non conosce. I tuoi nomi, le coordinate e i codici sono tolti.</p><button data-do="pages">Manda le pagine</button><button data-do="copy">Copia il testo</button></section>` : ''}

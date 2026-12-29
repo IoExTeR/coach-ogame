@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 56; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 57; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -866,8 +866,10 @@ function tryFleet(s, r, fleet, u = {}, runs = 5) {
   const hold = Object.entries(fleet).reduce((x, [id, n]) => x + (n - (sim.lostA[id] || 0)) * room(s, id), 0) - fl.fuel;
   const loot = r.res.map(x => x * r.pct / 100), k = sim.win * Math.min(1, Math.max(0, hold) / Math.max(1, loot[0] + loot[1] + loot[2])), take = loot.map(x => x * k);
   const deb = [0, 0]; for (const o of [sim.lostA, sim.lostD]) for (const [id, n] of Object.entries(o)) { const c = I[id]?.c || [5e6, 4e6], q = I[id]?.d ? (u.debrisFactorDef || 0) : (u.debrisFactor ?? .3); deb[0] += c[0] * n * q; deb[1] += c[1] * n * q; }
-  const lost = worth(sim.lostA), gain = msu(take) - msu(lost) - (fl.fuel * 3);
-  return { fleet, ...sim, take, lost, debris: deb, recyclers: Math.ceil((deb[0] + deb[1]) / room(s, 'recycler')), sec: fl.sec, fuel: fl.fuel, gain, perHour: gain / Math.max(1 / 60, fl.sec / 1800) };
+  // i detriti sono il guadagno vero contro le flotte: contano quelli che le mie Riciclatrici possono caricare, al 60% perché li può prendere anche un altro
+  const sum = deb[0] + deb[1], bring = sum ? Math.min(1, (s.p.l.recycler || 0) * room(s, 'recycler') / sum) * .6 : 0, harvest = deb.map(x => x * bring);
+  const lost = worth(sim.lostA), gain = msu(take) + msu([...harvest, 0]) - msu(lost) - (fl.fuel * 3);
+  return { fleet, ...sim, take, lost, harvest, debris: deb, recyclers: Math.ceil((deb[0] + deb[1]) / room(s, 'recycler')), sec: fl.sec, fuel: fl.fuel, gain, perHour: gain / Math.max(1 / 60, fl.sec / 1800) };
 }
 // Il bersaglio dopo un'ondata: le navi non tornano, le difese quasi tutte sì. Si contano tutte in piedi.
 const aftermath = (r, take) => ({ ...r, fleet: {}, res: r.res.map((x, k) => Math.max(0, x - take[k])) });
@@ -879,17 +881,23 @@ function raid(s, r, u = {}, now = Date.now()) {
   if (r.vac) return { v: 'no', t: 'È in modalità vacanza: non si può attaccare.', warn };
   if (r.hidFleet || r.hidDef) return { v: 'spy', t: `Non vedi ${r.hidFleet && r.hidDef ? 'flotta e difese' : r.hidFleet ? 'la flotta' : 'le difese'}. Rimanda più sonde, circa il triplo: attaccare alla cieca è il modo più comune di perdere le navi.`, warn };
   const own = Object.fromEntries(FIGHT.filter(id => s.p.l[id] > 0).map(id => [id, s.p.l[id]])), tries = [];
+  const attack = (f, more = 1) => { const c = takeCargo(s, loot * 1.05, f); for (const id of CARGO) if (more > 1 && s.p.l[id] > 0 && (c.ships[id] || id === 'largeCargo')) c.ships[id] = Math.min(s.p.l[id], Math.ceil(Math.max(c.ships[id] || 0, loot / room(s, id) * .3) * more)); const fleet = { ...f, ...c.ships }; if (!total(fleet)) return null; const t = tryFleet(s, r, fleet, u, 5); t.short = c.short; t.war = f; tries.push(t); return t; };
   // la nave più lenta decide il passo di tutti: si prova anche senza le navi da guerra più lente dei cargo
   const pace = Math.min(...CARGO.filter(id => s.p.l[id] > 0).map(id => speedOf(s, id))), quick = Object.fromEntries(Object.entries(own).filter(([id]) => speedOf(s, id) >= pace)), packs = Number.isFinite(pace) && total(quick) && total(quick) < total(own) ? [own, quick] : [own];
   for (const pack of packs) for (const k of total(foe) ? [0, .05, .1, .2, .35, .6, 1] : [0]) {
     if (k && !total(pack)) break; if (!k && pack !== own) continue;
-    const f = Object.fromEntries(Object.entries(pack).map(([id, n]) => [id, Math.ceil(n * k)]).filter(x => x[1])), c = takeCargo(s, loot * 1.05, f), fleet = { ...f, ...c.ships };
-    if (!total(fleet)) continue;
-    const t = tryFleet(s, r, fleet, u, 5); t.short = c.short; tries.push(t);
+    const f = Object.fromEntries(Object.entries(pack).map(([id, n]) => [id, Math.ceil(n * k)]).filter(x => x[1]));
+    attack(f);
   }
-  const safe = tries.filter(t => t.win >= .99).sort((a, b) => b.gain - a.gain), rate = t => t.gain / (t.sec + 300);
+  // Ogni nave ha il suo scopo: contro queste difese e questa flotta un tipo può servire tutto e un altro restare a casa.
+  // Un colpo solo con i ruoli giusti perde molto meno di ondate separate per ruolo: ognuna prenderebbe il fuoco di tutti, e tra una e l'altra le difese si riparano.
+  const top = () => tries.filter(t => t.win >= .99 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain)[0];
+  if (total(foe) && Object.keys(own).length > 1) { const seed = top()?.war || own; for (const id of Object.keys(own)) for (const n of [0, own[id]]) { const b = top()?.war || seed; if ((b[id] || 0) !== n) attack(Object.fromEntries(Object.entries({ ...b, [id]: n }).filter(x => x[1]))); } }
+  if (total(foe) && loot) for (const k of [1.5, 2.5]) { const b = top()?.war; if (b) attack(b, k); } // cargo in più: alcuni cadono, e con meno stiva il bottino resterebbe lì
+  const safe = tries.filter(t => t.win >= .99 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain), rate = t => t.gain / (t.sec + 300);
   const good = safe[0]?.gain > 0 ? safe.filter(t => t.gain >= safe[0].gain * .75).sort((a, b) => rate(b) - rate(a))[0] : safe[0]; // a guadagno simile vince chi torna prima
   if (good && good.gain > 0) return { v: 'go', t: 'Attacco conveniente.', warn, ...good, foe };
+  if (u.within !== undefined) return { v: 'no', t: 'Non conviene o non si fa in tempo.', warn, foe };
   if (good) return { v: 'no', t: msu(good.lost) ? 'Vinceresti, ma perderesti più di quello che guadagni.' : 'Bottino troppo piccolo rispetto al carburante.', warn, ...good, foe };
   if (!total(foe)) return { v: 'build', t: 'Bersaglio senza flotta né difese. Ti mancano i cargo.', warn, foe, need: [{ id: 'largeCargo', n: Math.ceil(loot * 1.05 / room(s, 'largeCargo')) }, { id: 'smallCargo', n: Math.ceil(loot * 1.05 / room(s, 'smallCargo')) }] };
   const need = [];
