@@ -155,7 +155,14 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const no = E.fleetNeed(b(), {}), raid = E.fleetNeed(b(), { raids: [3e6, 3e6, 3e6] }), war = E.fleetNeed(b(), { war: { id: 'cruiser', n: 12, t: 'x' } });
   assert(raid.t.largeCargo > no.t.largeCargo && no.t.largeCargo >= 5 && no.t.recycler >= 1 && no.t.recycler <= 30 && no.t.recycler * val(E.cost('recycler', 1)) <= Math.max(val(E.cost('recycler', 1)), .08 * 24 * 2.2 * val(E.production(b()))) && E.fleetNeed(b({ l: { metal: 10, crystal: 8, deut: 5 } }), {}).t.recycler === 1 && !no.t.cruiser); assert(E.fleetNeed(b(), { raids: [1e12] }).t.largeCargo < 5000, 'tetto di spesa');
   assert(!E.phasesFor(b({ need: no })).some(f => f.t.cruiser || f.t.battleship || f.t.destroyer) && E.phasesFor(b({ need: war })).some(f => f.t.cruiser === 12)); assert.equal(E.phasesFor(b()), E.PHASES);
-  assert.equal(E.currentGoal(b({ need: raid, l: { rocket: 1e5, lightLaser: 1e5, heavyLaser: 1e5, gauss: 1e4, ionCannon: 1, smallDome: 1, largeDome: 1 } })).n, 'Flotta in proporzione');
+  assert.equal(E.currentGoal(b({ need: raid, l: { rocket: 1e5, lightLaser: 1e5, heavyLaser: 1e5, gauss: 1e4, ionCannon: 1, smallDome: 1, largeDome: 1 } })).n, 'Tecnologie da 4 pianeti');
+  { // navi e tecnologie collegate crescono insieme ai pianeti, senza rallentare le colonie
+    const grown = P => { let x = S({ speed: 10, rspeed: 20, spyAim: 8 }), h = 0; while (x.nPlanets < P && h < 1500) { x.emp = 1 + .4 * (x.nPlanets - 1); x.p.k = [x.emp, x.emp, x.emp]; x.need = E.fleetNeed(x, { slots: 5, army: true, raids: [6e4, 5e4] }); const [y] = E.plan(x, 1), pr = E.production(x), r = x.p.res; h += y.start; x = E.apply(x, y); x.p = { ...x.p, res: r.map((v, i) => Math.max(0, v + pr[i] * y.start - y.cost[i])) }; } return { h, x }; };
+    const A = grown(4), B = grown(6), C = grown(8), army = o => (o.x.p.l.lightFighter || 0) * 4 + (o.x.p.l.cruiser || 0) * 29 + (o.x.p.l.battleship || 0) * 60;
+    assert(A.x.nPlanets === 4 && C.x.nPlanets === 8 && C.h < 24 * 24, 'colonie in tempo');
+    for (const id of ['weapon', 'armour', 'combustion', 'impulse']) assert((A.x.tech[id] || 0) <= B.x.tech[id] && B.x.tech[id] < C.x.tech[id] && C.x.tech[id] >= 7, id);
+    assert(army(A) < army(B) && army(B) < army(C), 'flotta che cresce'); }
+  assert(E.currentGoal(b({ need: { ...raid, slots: 0 }, l: { largeCargo: 0 } })).t.largeCargo > 0, 'senza bisogno di posti i cargo vengono comunque prima');
   assert(E.plan(b({ need: raid }), 40).some(x => x.id === 'largeCargo') && !E.plan(b({ need: no }), 60).some(x => ['cruiser', 'battleship'].includes(x.id)));
   const k = (mil, p, u) => E.guardLevel(b(), mil ? [{ name: 'a', mil, p }] : [], u); assert.equal(k(0).k, .5); const mid = [300, 1000, 3000, 1e4].map(m => k(m, .5)); console.log('misura difese per forza del vicino', mid.map(x => x.k), k(1e7, .5));
   assert(mid.some(x => x.k > .5 && !x.foes.length), 'contro chi si può scoraggiare conviene difendersi'); const huge = k(1e7, .5); assert(huge.k === .5 && huge.foes.length === 1, 'contro chi vince comunque non si spreca'); }
