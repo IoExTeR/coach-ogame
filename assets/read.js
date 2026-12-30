@@ -132,7 +132,12 @@
   function web(q, body) { return fetch(`${location.pathname}?${q}`, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(body ? { method: 'POST', body: new URLSearchParams(body) } : {}) }).then(x => x.text()); }
   function dom(t) { return new DOMParser().parseFromString(t, 'text/html'); }
   function digits(e) { return Number(String(e?.textContent ?? e ?? '').replace(/\D/g, '')) || 0; }
-  function strange(d, tag) { try { sessionStorage.coachOutline = outline(d.body, tag); } catch (e) { /* resta senza pagina */ } throw new Error('finestra del gioco diversa dal previsto: non ho mandato niente'); }
+  // t: testo intero della pagina. Dagli script si tengono solo i nomi delle variabili e gli indirizzi, senza codici né numeri: servono a capire cosa è cambiato.
+  function strange(d, tag, step, t) {
+    const vars = t ? [...t.matchAll(/\b(?:var|let|const)\s+(\w+)\s*=\s*([^;\n]{0,300})/g)].slice(0, 60).map(x => /url/i.test(x[1]) ? `${x[1]}=${x[2].replace(/\\\//g, '/').replace(/https?:\/\/[^/"']+/g, '').replace(/[0-9a-f]{16,}/gi, 'X').replace(/\d{3,}/g, '0')}` : x[1]).join(' | ') : '';
+    try { sessionStorage.coachOutline = outline(d.body, tag) + (vars ? `\nVARIABILI ${vars.slice(0, 4000)}` : ''); } catch (e) { /* resta senza pagina */ } throw new Error(`finestra del gioco diversa dal previsto${step ? ` (${step})` : ''}${/^esito/.test(tag) ? '' : ': non ho mandato niente'}`);
+  }
+  function plain(q) { return fetch(`${location.pathname}?${q}`, { credentials: 'same-origin' }).then(x => x.text()); } // come aprire la pagina a mano
   // Paga con metà delle scorte al massimo, prima il cristallo che di solito avanza. Mai Onore, mai Materia Oscura.
   function payment(price, planets, mult) {
     const body = { 'bid[honor]': 0 }; let left = price;
@@ -151,9 +156,11 @@
     const RUSH = { '40f6c78e11be01ad3389b7dccd6ab8efa9347f3c': [3, 30], '4a58d4978bbe24e3efb3b0248e21b3b4b1bfbd8a': [3, 120], '929d5e15709cc51a4500de4499e19763c879f7f7': [3, 360], da4a2a1bb9afd410be07bc9736d87f1c8059e66d: [4, 30], d26f4dab76fdc5296e3ebec11a1e1d2558c713ea: [4, 120], '8a4f9e8309e1078f7f5ced47d558d30ae15b4a1b': [4, 360] };
     const pick = (t, n) => t.match(new RegExp(`\\b${n}\\s*=\\s*("[^"]*"|\\{[^;\\n]*\\}|[^;\\n]+);`))?.[1], json = (t, n) => { try { return JSON.parse(pick(t, n) || 'null'); } catch (e) { return null; } };
     if (what & 1) {
-      const t = await web('page=ajax&component=traderimportexport', { show: 'importexport', ajax: 1 }), d = dom(t), price = digits(d.querySelector('.js_import_price')), planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), took = d.querySelector('.bargain_overlay'), open = took && !/display:\s*none/.test(took.getAttribute('style') || '');
+      // l'indirizzo lo dà la pagina del Mercante, come fa il gioco: quello fisso resta di riserva
+      const shop = await web('page=ingame&component=traderOverview').catch(() => ''), where = shop.match(/traderUrls\s*=\s*\{[^}]*?["']?importexport["']?\s*:\s*("[^"]+"|'[^']+')/i)?.[1], at0 = where && new URL(where.slice(1, -1).replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href);
+      const t = await web(at0 && at0.origin === location.origin && at0.pathname === location.pathname ? at0.search.slice(1) : 'page=ajax&component=traderimportexport', { show: 'importexport', ajax: 1 }), d = dom(t), price = digits(d.querySelector('.js_import_price')), planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), took = d.querySelector('.bargain_overlay'), open = took && !/display:\s*none/.test(took.getAttribute('style') || '');
       let token = json(t, 'token'); const act = async (a, b) => { const x = JSON.parse(await web(`page=ajax&component=traderimportexport&ajax=1&action=${a}&asJson=1`, { ...b, action: a, token, ajax: 1 })); token = x.newAjaxToken || x.newToken || token; if (x.error) throw new Error(String(x.message || 'offerta non accettata')); return x; };
-      if (!token) { if (d.querySelector('#div_traderImportExport')) strange(d, 'mercante'); res.no = `contenitore: ${d.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) || 'pagina vuota'}`; }
+      if (!token) { if (d.querySelector('#div_traderImportExport')) strange(d, 'mercante'); res.no = `contenitore: ${d.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) || 'pagina vuota'}`; try { strange(dom(shop), 'mercante', '', shop); } catch (e) { /* si conserva solo la struttura */ } }
       else if (open && took.querySelector('.take')) { await act('takeItem', {}); res.imp = 1; } // già pagato, mai ritirato
       else if (price && planets && mult) {
         res.price = price; const body = price <= hour ? payment(price, planets, mult) : null;
@@ -200,8 +207,8 @@
   // Simulatore di combattimento del gioco: prepara una battaglia finta, la avvia, legge l'esito e la cancella. Nessuna nave si muove.
   // argomenti: simulazione già salvata (0 = nuova), ricerche mie e sue, quante mie navi, poi coppie codice e quantità
   async function arena([old, w, s, a, dw, ds, da, n, ...l], res, over) {
-    const Q = 'page=standalone&component=combatsim', t = await web(Q), back = link(t, 'simBackendUrl'); let token = ticket(t), id = old, d = dom(t); if (!back || !token) strange(d, 'simulatore');
-    const go = d.querySelector('#simulateCombatPlanning'); if (!go || paid((go.closest('gradient-button') || go).outerHTML)) strange(d, 'simulatore');
+    const Q = 'page=standalone&component=combatsim'; let get0 = plain, t = await plain(Q); if (!/simBackendUrl/.test(t)) { get0 = web; t = await web(Q); } const back = link(t, 'simBackendUrl'); let token = ticket(t), id = old, d = dom(t); if (!back || !token) strange(d, 'simulatore', !/simBackendUrl/.test(t) ? 'pagina senza simulatore' : !back ? 'indirizzo' : 'chiave', t);
+    const go = d.querySelector('#simulateCombatPlanning'); if (paid(go ? (go.closest('gradient-button') || go).outerHTML : d.body.innerHTML)) strange(d, 'simulatore', 'nomina la Materia Oscura', t);
     const act = async (k, body) => { const j = JSON.parse(await web(`${back}&action=${k}`, { token, ...body })); token = j.newAjaxToken || token; if (j.status === 'failure') throw new Error(String(j.errors?.[0]?.message || 'simulazione non accettata')); return j; };
     const row = x => x.querySelector(`single-simulation[data-simulation-id="${id}"]`); let one = row(d);
     if (old && !one) throw new Error('la simulazione non è più nel tuo elenco');
@@ -210,13 +217,15 @@
       const j = await act('saveSim', { simId: 0, participants: JSON.stringify({ attacker: { 0: army(0, 0, w, s, a) }, defender: { 0: { ...army(n * 2, 1, dw, ds, da), engineerActive: false, lootFood: false, lootModifier: .5 } } }) }); id = Number(j.simData?.simId); if (!id) throw new Error('il gioco non ha salvato la simulazione');
       res.id = id; one = row(dom(j.simData.singleSimTemplate || '')); await act('startSim', { simId: id });
     }
-    let done = false; for (let i = 0; i < 5 && !done && !over(); i++) { await new Promise(r => setTimeout(r, 1500)); d = dom(await web(Q)); one = row(d) || one; done = !!row(d)?.querySelector('.status.done'); } if (over()) return;
-    token = ticket(d.documentElement.innerHTML) || token; res.id = id; if (!done) { res.wait = 1; return; }
-    const u = one?.querySelector('sim-actions [data-target], button.overlay[data-target]')?.dataset.target, x = u && new URL(u, location.href); if (!x || x.origin !== location.origin || x.pathname !== location.pathname) strange(d, 'simulatore');
+    let gone = false; const drop = async () => { if (gone) return; gone = true; await act('deleteSim', { simId: id }).catch(() => { res.kept = 1; }); res.id = 0; }; // la prova non deve riempire il tuo elenco
+    try {
+    let done = false; for (let i = 0; i < 5 && !done && !over(); i++) { await new Promise(r => setTimeout(r, 1500)); t = await get0(Q); d = dom(t); one = row(d) || one; done = !!row(d)?.querySelector('.status.done'); } if (over()) return;
+    token = ticket(t) || token; res.id = id; if (!done) { res.wait = 1; return; }
+    const u = one?.querySelector('sim-actions [data-target], button.overlay[data-target]')?.dataset.target, x = u && new URL(u, location.href); if (!x || x.origin !== location.origin || x.pathname !== location.pathname) strange(d, 'esitosimulatore', 'indirizzo dell\'esito', t);
     const page = dom(await web(x.search.slice(1))), raw = page.querySelector('[data-raw-combatrounds]'), get = k => { try { return JSON.parse(raw?.getAttribute(`data-raw-${k}`) || 'null'); } catch (e) { return null; } }, last = get('combatrounds')?.at?.(-1)?.fleets;
-    await act('deleteSim', { simId: id }).catch(() => { res.kept = 1; }); res.id = 0; // la prova non deve riempire il tuo elenco
-    if (!Array.isArray(last)) strange(page, 'esitosimulatore');
+    await drop(); if (!Array.isArray(last)) strange(page, 'esitosimulatore', 'esito');
     const lost = side => last.filter(f => f.side === side).flatMap(f => f.technologies || []).map(y => [Number(y.technologyId), Number(y.destroyedTotal) || 0]); res.A = lost('attacker'); res.D = lost('defender'); res.win = get('result')?.winner || '';
+    } catch (e) { await drop(); throw e; }
   }
   // Ricerca per un posto libero: quella voluta se i manufatti bastano, altrimenti quella della specie del pianeta. Mai a caso.
   async function slotPick([pid, slot, want], res) {
