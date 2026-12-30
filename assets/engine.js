@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 86; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 87; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -411,7 +411,7 @@ function beyond(s) {
 const HITS = 3; // attacchi al giorno attesi su un pianeta che conviene derubare, a velocità 1: con flotte più veloci crescono
 const TRIP = 2; // ore tra andata, ritorno e attesa del raid medio
 const WEIGH = { stage: 30, tech: 25, road: 40, army: 240, info: 25 }; // quanto pesa ogni reparto; "stage" confrontato con 15, 60 e 120 fino a 60 giorni
-const hoursOf = (s, t) => missing(s, t).reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / Math.max(1, msu(s.pool?.prod || production(s).map(x => Math.max(0, x) * (s.emp || 1 + .4 * (s.nPlanets - 1)))));
+const hoursOf = (s, t) => missing(s, t).reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / Math.max(1, (s.p.main && s.loot ? msu(s.loot) : 0) + msu(s.pool?.prod || production(s).map(x => Math.max(0, x) * (s.emp || 1 + .4 * (s.nPlanets - 1)))));
 function offers(s) {
   const out = [], main = s.p.main, off = id => s.skip?.has(I[id].q) || s.skip?.has(id), prod = msu(production(s));
   const add = (pay, g) => { if (g && Object.keys(g.t).length && missing(s, g.t).length) out.push({ ...g, pay }); };
@@ -486,15 +486,15 @@ const NET = 3; // ricerche guardate in avanti per la Rete: a 180 giorni rende l'
 function quicker(s, st) {
   const prod = msu(production(s)), skip = s.skip, q = I[st.id].q;
   // ciò che è già a terra e il bottino all'ora contano come la produzione: chi ha materiale fermo aspetta la coda, non le miniere
-  const income = prod + (s.raid || 0);
-  const hours = (x, jobs, stock) => jobs.reduce((a, [id, n]) => { const c = msu(cost(id, n)), have = Math.min(stock, c); stock -= have; return a + Math.max(duration(x, id, n), (c - have) / income); }, 0);
+  const inflow = msu(income(s));
+  const hours = (x, jobs, stock) => jobs.reduce((a, [id, n]) => { const c = msu(cost(id, n)), have = Math.min(stock, c); stock -= have; return a + Math.max(duration(x, id, n), (c - have) / inflow); }, 0);
   const next = q === 'r' ? Array.from({ length: AHEAD }, (_, k) => [st.id, st.n + (k >> 2)]) : q === 's' ? Array.from({ length: AHEAD }, () => [st.id, Math.max(1, Math.min(st.n, 4 * prod / msu(cost(st.id, 1))))]) : Array.from({ length: AHEAD }, (_, k) => [MINES[k % 3], lvl(s, MINES[k % 3]) + 1 + (k / 3 | 0)]);
   const sum = next.reduce((a, [id, n]) => a.map((v, i) => v + cost(id, n)[i]), [0, 0, 0]), stock = msu(sum.map((v, i) => Math.min(v, s.p.res[i] || 0)));
   const base = hours(s, next, stock); let best = null;
   for (const id of q === 'r' ? ['lab', 'network'] : q === 's' ? ['shipyard', 'nanite'] : ['robot', 'nanite']) {
     if (id === 'network' && !(s.p.main && s.labs?.filter(Boolean).length > lvl(s, 'network'))) continue;
     const chain = missing(s, { [id]: lvl(s, id) + 1 }); let x = s, b = 0, r = 0, left = stock; if (!s.p.main && chain.some(y => I[y.id].q === 'r')) continue; // le ricerche le decide il pianeta principale
-    for (const y of chain) { const c = msu(cost(y.id, y.n)), h = Math.max(duration(x, y.id, y.n), c / income); left = Math.max(0, left - c); if (I[y.id].q === 'r') r += h; else b += h; x = withLevel(x, y.id, y.n); }
+    for (const y of chain) { const c = msu(cost(y.id, y.n)), h = Math.max(duration(x, y.id, y.n), c / inflow); left = Math.max(0, left - c); if (I[y.id].q === 'r') r += h; else b += h; x = withLevel(x, y.id, y.n); }
     const few = id === 'network' ? next.slice(0, NET) : next, cut = id === 'network' ? hours(s, next.slice(NET), 0) : 0; // la Rete costa molto: deve rendere presto
     const all = WORTH * Math.max(b, r) + hours(x, few, left) + cut, first = chain.find(y => !(skip && (skip.has(I[y.id].q) || skip.has(y.id))) && !missing(s, I[y.id].p || {}).length);
     if (first && all < (best ? best.all : base)) best = { all, first, id };
@@ -531,13 +531,16 @@ function makeRoom(s, st) {
 // Provati in simulazione a code vere: a 15 giorni +10% di punti a velocità 8-10, +23% a velocità 4, uguale a velocità 1.
 const MIX = 6; // ore: una miniera che si ripaga prima si alterna ai cargo
 const MEANTIME = 3; // una miniera passa davanti se si ripaga entro tre volte l'attesa del passo in programma
+// Entrate vere all'ora: miniere più il bottino che arriva su questo pianeta. Con queste si contano i tempi; per scegliere tra una miniera adesso e un risparmio valgono solo le miniere, perché il bottino di domani non è certo.
+const income = s => s.loot ? production(s).map((x, i) => x + s.loot[i]) : production(s);
 function nextStep(s) {
-  const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s), miss = todo(s, goal);
-  let st = miss.length && (goal.pay <= mine.payback || miss[0].id === 'colonize') ? { ...miss[0], why: `Serve per: ${goal.n}` }
+  const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s), miss = todo(s, goal), forGoal = miss.length && (goal.pay <= mine.payback || miss[0].id === 'colonize');
+  let pay = forGoal ? goal.pay : mine.payback; // ore in cui si ripaga: il metro unico con cui si confrontano i passi di tutti i pianeti
+  let st = forGoal ? { ...miss[0], why: `Serve per: ${goal.n}` }
     : { id: mine.id, n: mine.n, why: mine.why ? `${mine.why} si ripaga in ${days(mine.payback)}` : `Si ripaga in ${days(mine.payback)}` };
-  if (st.id === 'colonize') return st;
+  if (st.id === 'colonize') return { ...st, pay };
   // Se il passo deve aspettare le sue risorse, intanto una miniera che si ripaga in tempi simili: metterne da parte per ore e lasciare ferme le altre code costa più della miniera.
-  if (!goal.urgent && !skip && mine.id !== 'colonize' && st.id !== mine.id && I[st.id]) { const c = cost(st.id, I[st.id].q === 's' ? 1 : st.n), wait = Math.max(0, ...c.map((x, i) => x > s.p.res[i] ? (x - s.p.res[i]) / Math.max(prod[i], 1e-9) : 0)); if (mine.payback < wait * MEANTIME) st = { id: mine.id, n: mine.n, why: `Si ripaga in ${days(mine.payback)}, intanto che arrivano le risorse per: ${I[st.id].n}` }; }
+  if (!goal.urgent && !skip && mine.id !== 'colonize' && st.id !== mine.id && I[st.id]) { const c = cost(st.id, I[st.id].q === 's' ? 1 : st.n), wait = Math.max(0, ...c.map((x, i) => x > s.p.res[i] ? (x - s.p.res[i]) / Math.max(prod[i], 1e-9) : 0)); if (mine.payback < wait * MEANTIME) pay = mine.payback, st = { id: mine.id, n: mine.n, why: `Si ripaga in ${days(mine.payback)}, intanto che arrivano le risorse per: ${I[st.id].n}` }; }
   if (!goal.urgent && !skip && !MINES.includes(st.id) && !CARGO.includes(st.id)) st = scarce(s, prod) || st; // i cargo che riempiono i raid rendono ancora prima
   if (!goal.urgent) st = quicker(s, st) || st;
   st = makeRoom(s, st);
@@ -564,7 +567,7 @@ function nextStep(s) {
     c = cost(st.id, st.n);
   }
   if (c[2] > (s.p.res[2] || 0) && prod[2] <= 0) st = { id: 'deut', n: lvl(s, 'deut') + 1, why: 'Ti serve produzione di deuterio' };
-  return sooner(s, st, prod);
+  return { ...sooner(s, st, prod), pay };
 }
 // Verso il prossimo pianeta manca quasi sempre una risorsa sola: se la sua miniera la restituisce prima che la strada finisca, alzarla subito non ritarda niente e dopo rende per sempre.
 const SLACK = 1.6; // con 1,6 produzione pari o più alta che con 0 e 1,1 in tre partite simulate
@@ -594,7 +597,7 @@ function plan(s, count) {
   const free = { b: 0, r: 0, s: 0, ...s.free }, done = { ...s.done }, out = []; let merged = 0;
   const when = (st, t, res) => { // quando può partire, e quanto dipende solo dalle risorse
     if (st.id === 'colonize') return { c: [0, 0, 0], start: Math.max(t, done.colony || 0, done.astro || 0), money: t };
-    const q = I[st.id].q, c = cost(st.id, st.n), prod = production(s);
+    const q = I[st.id].q, c = cost(st.id, st.n), prod = income(s);
     let start = Math.max(t, free[q]), money = t;
     for (const p of Object.keys(I[st.id].p || {})) start = Math.max(start, done[p] || 0);
     if (st.id === 'lab') start = Math.max(start, free.r);
@@ -615,7 +618,7 @@ function plan(s, count) {
       out.push({ ...st, start: w.start, dur: 0, cost: [0, 0, 0] });
       s = apply(s, st); continue;
     }
-    const q = I[st.id].q, c = w.c, start = w.start, prod = production(s), cap = caps(s);
+    const q = I[st.id].q, c = w.c, start = w.start, prod = income(s), cap = caps(s);
     const dur = duration(s, st.id, st.n);
     res = res.map((x, i) => Math.max(0, (x >= cap[i] ? x : Math.min(cap[i], x + prod[i] * (start - t))) - c[i]));
     // cargo comprati uno alla volta: il primo parte appena si può, i seguenti sono una voce sola, altrimenti riempiono il piano e tutte le altre code restano ferme
@@ -631,7 +634,7 @@ function allQueues(s, steps) {
   const out = [...steps];
   for (const q of s.p.main ? ['b', 'r'] : ['b']) if (!s.skip && !out.some(x => I[x.id]?.q === q)) {
     const x = nextStep({ ...s, skip: new Set(['b', 'r', 's', 'colonize'].filter(y => y !== q)) }); if (I[x.id]?.q !== q || x.n !== lvl(s, x.id) + 1) continue;
-    const c = cost(x.id, x.n), pr = production(s); out.push({ ...x, cost: c, dur: duration(s, x.id, x.n), start: Math.max(s.free?.[q] || 0, ...c.map((v, i) => v > s.p.res[i] ? (v - s.p.res[i]) / Math.max(pr[i], 1e-9) : 0)) });
+    const c = cost(x.id, x.n), pr = income(s); out.push({ ...x, cost: c, dur: duration(s, x.id, x.n), start: Math.max(s.free?.[q] || 0, ...c.map((v, i) => v > s.p.res[i] ? (v - s.p.res[i]) / Math.max(pr[i], 1e-9) : 0)) });
   }
   return out;
 }
@@ -1178,4 +1181,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

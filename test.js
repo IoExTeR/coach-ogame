@@ -276,7 +276,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
     assert(E.offers(z).sort((a, b) => a.pay - b.pay)[0].t.planets && !E.currentGoal(z).t.planets && Object.keys(E.currentGoal(z).t).length, 'la tappa ferma lascia il posto alle altre');
     { // la coda delle costruzioni e' il freno quando a terra c'e' materiale o arriva bottino: prima la Fabbrica dei robot; a mani vuote no
       const q = o => { const y = s({ metal: 14, crystal: 17, deut: 9, solar: 17, robot: 2, mStore: 6, cStore: 5, dStore: 3 }, { goal: 'guided', nPlanets: 3, tech: { energy: 4, computer: 8, astro: 4 }, ...o }); y.p.main = true; y.p.res = o.res; return E.quicker(y, { id: 'metal', n: 15 }); };
-      assert(q({ res: [2e5, 1e5, 1e5] })?.id === 'robot' && q({ res: [0, 0, 0], raid: 4e5 })?.id === 'robot' && !q({ res: [0, 0, 0] }));
+      assert(q({ res: [2e5, 1e5, 1e5] })?.id === 'robot' && q({ res: [0, 0, 0], loot: [2e5, 6e4, 3e4] })?.id === 'robot' && !q({ res: [0, 0, 0] }));
     }
     for (const n of [2, 3, 5, 9]) assert(Math.abs(E.fleetShare({ nPlanets: n }) - Math.min(1, (n - 1) / 6)) < 1e-9);
   }
