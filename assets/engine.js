@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 89; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 90; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -920,6 +920,19 @@ function rivalsIn(scan, hist, d) {
   const was = Object.fromEntries(old.d), go = f => { let top = Infinity; return { n: scan.n, dist: scan.dist.map(([r, p]) => [r, top = Math.min(top, was[r] > 0 && was[r] < p ? f(p, was[r]) : p)]) }; };
   return [go((p, q) => p + (p - q) / days * d), go((p, q) => (Math.sqrt(p) + (Math.sqrt(p) - Math.sqrt(q)) / days * d) ** 2)];
 }
+// Una foto al giorno dei punti miei e degli attivi più vicini in classifica. Si tiene l'ultimo mese.
+const chasers = scan => { const L = scan.pl.filter(x => x[0] !== scan.me.id && x[4] > 0 && !/[ivba]/i.test(x[2])).sort((a, b) => a[4] - b[4]), k = L.findIndex(x => x[4] >= scan.me.pts), c = k < 0 ? L.length : k; return [L.slice(Math.max(0, c - 25), c), L.slice(c, c + 25)]; }; // [dietro, davanti], in ordine di punti
+function raceLog(log, scan) {
+  const L = (log || []).filter(x => x.k === scan.key), { rank, pts, eco, mil } = scan.me; if (!rank || scan.at - (L.at(-1)?.at ?? -Infinity) < 20 * 36e5) return L;
+  return [...L, { k: scan.key, at: scan.at, rank, pts, eco, mil, p: Object.fromEntries(chasers(scan).flat().map(x => [x[0], x[4]])) }].slice(-30);
+}
+// Crescita al giorno, mia e dei vicini, dalla foto più vecchia dell'ultima settimana. mid = quella di mezzo tra i vicini
+function race(log, scan) {
+  const old = (log || []).find(x => x.k === scan.key && scan.at - x.at < 7.5 * 864e5), days = old ? (scan.at - old.at) / 864e5 : 0; if (days < .8) return null;
+  const mine = (scan.me.pts - old.pts) / days, all = chasers(scan).map(l => l.filter(x => old.p[x[0]] !== undefined).map(x => { const day = (x[4] - old.p[x[0]]) / days, gap = x[4] - scan.me.pts, t = gap / (mine - day); return { name: x[1], rank: x[3], pts: x[4], day, meet: gap && t > 0 && t < 60 ? t : 0 }; }));
+  const d = all.flat().map(x => x.day).sort((a, b) => a - b); if (!d.length) return null;
+  return { days, mine, mid: d[d.length >> 1], faster: d.filter(x => x > mine).length, of: d.length, up: old.rank - scan.me.rank, near: [...all[1].slice(0, 3).reverse(), ...all[0].slice(-3).reverse()] };
+}
 const rankAt = (scan, pts) => { let r = scan.n; for (const [k, p] of scan.dist) if (pts >= p) { r = k; break; } return r; };
 
 // Dove colonizzare: posizione 8 per campi e metallo, poi le vicine; le fredde rendono di più in deuterio.
@@ -1191,4 +1204,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

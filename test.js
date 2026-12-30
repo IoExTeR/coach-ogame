@@ -130,6 +130,11 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
     assert(b.length === 2 && b[0].pts < a[0].pts * .9 && b[1].pts < a[1].pts * .9 && b[1].pts > 0 && n[1].pts > b[1].pts);
     const D = 864e5, now = { key: 'u', at: 40 * D, n: 900, dist: [[1, 10000], [100, 1000], [900, 0]] }, h = [{ k: 'altro', at: 30 * D, d: now.dist }, { k: 'u', at: 30 * D, d: [[1, 9000], [100, 900], [890, 0]] }], [x, y] = E.rivalsIn(now, h, 30);
     assert(x.dist[0][1] === 13000 && x.dist[1][1] === 1300 && y.dist[1][1] > 1300 && y.dist[1][1] < 1400 && x.dist[2][1] === 0);
+    // confronto coi vicini: una foto al giorno, inattivi fuori, nessun numero prima di un giorno
+    const sc = (d, me, a, b) => ({ key: 'u', at: d * D, me: { id: 1, rank: 9 - d, pts: me, eco: me, mil: 0 }, pl: [[1, 'io', '', 5, me], [2, 'su', '', 4, a], [3, 'giu', '', 6, b], [4, 'fermo', 'i', 7, 90]] }), L1 = E.raceLog([], sc(1, 100, 200, 80)), L2 = E.raceLog(L1, sc(1.5, 150, 210, 81)), R = E.race(L2, sc(3, 180, 220, 160));
+    assert(L1.length === 1 && L2.length === 1 && !L1[0].p[4] && E.race(L1, sc(1.5, 150, 210, 81)) === null && E.race(undefined, sc(3, 1, 2, 3)) === null);
+    assert(R.mine === 40 && R.of === 2 && R.faster === 0 && R.up === 2 && R.near[0].name === 'su' && R.near[0].day === 10 && Math.abs(R.near[0].meet - 40 / 30) < 1e-9 && !R.near[1].meet, JSON.stringify(R));
+    assert(E.raceLog(L2, sc(2, 1, 2, 3)).length === 2 && E.raceLog(L2, { ...sc(2, 1, 2, 3), key: 'altro' }).length === 1);
     assert(E.rankAt(now, 1200) === 100 && E.rankAt(x, 1200) === 900 && E.rivalsIn(now, [{ k: 'u', at: 39.5 * D, d: now.dist }], 30) === null && E.rivalsIn(now, undefined, 7) === null);
   }
   const f = E.forecast(S(), 0, [7, 30]); assert(f.length === 2 && f[1].pts > f[0].pts && f[0].pts > 0);
