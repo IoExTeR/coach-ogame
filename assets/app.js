@@ -73,8 +73,31 @@ function tuneLabs() {
   const cs = st.planets.map((_, i) => i).filter(i => i !== h && st.planets[i].seen?.metal).sort((a, b) => (st.planets[b].l.lab || 0) - (st.planets[a].l.lab || 0) || mine(b) - mine(a));
   for (const i of cs) { const n = linkLab(s, { ...sim(i), at: others(h).findIndex(p => p.pid === st.planets[i].pid) }); if (n > (st.planets[i].l.lab || 0)) { links[st.planets[i].pid] = n; return; } }
 }
+// ---- bilancio dell'impero: un solo conto per tutti i pianeti. Miniere, stiva e difese di ognuno, misurate su ciò che serve al suo livello ----
+let crews = {}, waiting = []; // waiting = colonie da sistemare prima di aprirne un'altra
+const canBuild = i => { const y = st.planets[i].l.shipyard || 0, c = st.tech.combustion || 0; return (c >= 6 ? y >= 4 : c >= 2 && y >= 2) && does('s'); };
+function ledger() {
+  const h = home(), M = st.planets[h]?.l || {};
+  return st.planets.map((p, i) => {
+    if (!p.seen?.metal || p.drop || doomed(i)) return { i, skip: true };
+    const s = sim(i), w = wall(s), want = i === h ? 0 : crewWant(i), lack = i === h ? 0 : crewLack(i), up = i === h || grownUp(s, M), L = [];
+    if (!up) L.push('miniere'); if (lack > .3 * want) L.push('Cargo'); if (i !== h && w.part < .6) L.push('difese');
+    return { i, want, lack, extra: i === h ? 0 : crewExtra(i), wall: w, up, L };
+  });
+}
+// La flotta da guerra di tutto l'impero contro quella che la produzione di oggi e i bersagli visti giustificano, in valore: qui contano solo le navi già sbloccate.
+function army() {
+  const s = { ...sim(home()), need: null }, val = f => msu(worth(Object.fromEntries(FIGHT.map(id => [id, f(id)])))), want = val(id => missing(s, I[id].p || {}).length ? 0 : need?.t[id] || 0), have = val(id => st.planets.reduce((a, p) => a + (p.l[id] || 0) + (p.moon?.l?.[id] || 0), 0));
+  return { want, have, part: want ? Math.min(1, have / want) : 1 };
+}
+function balance() {
+  const h = home(); if (!st.planets[h]?.seen?.metal) return; const next = {};
+  const B = ledger(); for (const x of B) if (!x.skip && x.i !== h) next[st.planets[x.i].pid] = { want: x.want, lack: x.lack }; crews = next;
+  waiting = B.filter(x => x.i !== h && (x.skip ? !st.planets[x.i].drop && !doomed(x.i) : x.L.length)).map(x => ({ n: st.planets[x.i].name, l: x.skip ? ['da leggere'] : x.L }));
+  if (st.planets.length > 2 && army().part < .4) waiting.push({ n: st.planets[h].name, l: ['flotta'] }); // con tre pianeti la flotta deve tenere il passo
+}
 function tune(force) {
-  if (!st.scan || !st.planets.length || (!force && Date.now() - tuned < 600000)) return; tuned = Date.now(); tuneLabs();
+  if (!st.scan || !st.planets.length || (!force && Date.now() - tuned < 600000)) return; tuned = Date.now(); tuneLabs(); balance();
   const u = st.server || {}, fi = mainFleet(), s = seat(fi), idle = (st.pilot?.pvp?.m && canRaid()) || 0;
   guards = {}; need = null; let near = 0; const force4 = at => { const k = profile(at), units = freshShips(k); return units ? { units, m: techOf(at) } : {}; };
   st.planets.forEach((p, i) => {
@@ -102,7 +125,8 @@ function tune(force) {
   // conta quello che aprono tutti insieme; adesso servono risorse, quindi si accetta anche chi si ripaga in due giorni
   const w = warPack(packs, 3 * slots); if (w && w.pay < Math.max(mine * 1.5, 48)) war = { id: w.id, n: (s.p.l[w.id] || 0) + w.n, pay: w.pay, t: `per ${w.open.length === 1 ? w.open[0] : `${w.open.length} bersagli con difese`}, si ripagano in ${days(w.pay)}` };
   const crowd = wants('raid') ? targets(s, st.scan, u, new Set(), 12).filter(x => x.risk === 0 && x.sec < 3 * 3600).length : 0;
-  need = fleetNeed(s, { slots: crowd ? Math.min(11, crowd + ex + 2) : 0, army: true, raids, exp: ex, each: expedition(s, u).find, debris, war, guard: st.planets.reduce((a, _, i) => a + crewLack(i), 0) });
+  need = fleetNeed(s, { slots: crowd ? Math.min(11, crowd + ex + 2) : 0, army: true, raids, exp: ex, each: expedition(s, u).find, debris, war, guard: st.planets.reduce((a, _, i) => a + (canBuild(i) ? 0 : crewLack(i)), 0) }); // chi ha il Cantiere i Cargo se li fa da solo
+  balance(); // adesso si conoscono anche i vicini pericolosi
 }
 const wealth = () => ({ prod: st.planets.map(p => production({ speed: st.speed, cls: st.cls, tech: st.tech, p })).reduce((a, b) => a.map((x, k) => x + b[k]), [0, 0, 0]), res: st.planets.reduce((a, p) => a.map((x, k) => x + p.res[k]), [0, 0, 0]) }); // tutto l'impero
 // 2 = hai già ricevuto missili nell'ultima settimana, 1 = vicino a questo pianeta c'è qualcuno molto più forte delle tue difese
@@ -119,7 +143,7 @@ function enough(i) {
   return need.loads.length && hold >= need.loads.slice(0, Math.max(1, (st.free ?? 1) - 1)).reduce((a, b) => a + b, 0) ? { ...need, now: need.now.filter(id => !CARGO.includes(id)), t: Object.fromEntries(Object.entries(need.t).map(([id, n]) => [id, CARGO.includes(id) ? Math.min(n, s.p.l[id] || 0) : n])) } : need;
 }
 const settling = () => (st.events || []).some(x => !x.foe && !x.back && x.m === 7 && x.at > Date.now()) ? 1 : 0; // la Colonizzatrice in volo è già un pianeta: non se ne costruisce né se ne manda un'altra
-const sim = (i, extra) => ({ step: autoOn() && !st.pilot?.b?.m ? 12 : 0, ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? wanted() : null, spyAim: i === home() ? spyAim : 0, blind: i === home() ? blind : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length + settling(), tech: st.tech, p: { ...st.planets[i], main: i === home(), ...(settling() && st.planets[i].l.colony ? { l: { ...st.planets[i].l, colony: st.planets[i].l.colony - 1 } } : {}) }, ...extra });
+const sim = (i, extra) => ({ crew: crews[st.planets[i].pid], hold: i === home() && waiting.length ? waiting : null, step: autoOn() && !st.pilot?.b?.m ? 12 : 0, ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? wanted() : null, spyAim: i === home() ? spyAim : 0, blind: i === home() ? blind : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length + settling(), tech: st.tech, p: { ...st.planets[i], main: i === home(), ...(settling() && st.planets[i].l.colony ? { l: { ...st.planets[i].l, colony: st.planets[i].l.colony - 1 } } : {}) }, ...extra });
 function accrue(i) { // aggiorna le risorse stimate con la produzione
   const p = st.planets[i], now = Date.now(), h = Math.max(0, now - p.at) / H, pr = production(sim(i)), cap = STORES.map(x => capacity(p.l[x]));
   p.res = p.res.map((x, k) => Math.max(0, x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * h))); p.at = now;
@@ -896,6 +920,12 @@ function moonPlan() {
     ${T ? `<p class="ok"><b>L'attacco in arrivo può darti la luna:</b> l'imboscata lascerebbe detriti per il ${T[1].moon}%.</p>` : ''}
     <ol><li><b>Con un attacco nemico, gratis:</b> la battaglia sul tuo pianeta può creare la luna a te, chiunque perda le navi. È quello che cerca l'Imboscata: ${num(per * 5)} detriti danno il 5%.</li><li><b>Con un compagno più forte, più sicura:</b> servono circa ${num(Math.ceil(per * 20 / (4000 * df)))} Caccia leggeri fermi lì, che lui distrugge. Accordatevi prima su chi ricicla: concordare attacchi ha regole diverse in ogni universo, leggile.</li><li><b>Mai a colpi piccoli:</b> dieci tentativi al 2% costano come uno al 20% e riescono quasi uguale, ma una luna nata con pochi detriti è più piccola.</li></ol><p class="mut">${st.moonPer ? `Misurato qui: 1% ogni ${num(per)} detriti.` : 'Uso 1% ogni 100.000 detriti. Le fonti non concordano: appena leggo una battaglia con la percentuale correggo.'} ${L[1] ? `Seconda scelta: ${esc(L[1].p.name)}.` : ''}</p></section>`;
 }
+function balanceCard() {
+  if (!st.auto || st.planets.length < 2) return ''; const h = home(), B = ledger(), pc = (a, b) => b > 0 ? `${Math.min(100, Math.round(a / b * 100))}%` : '-', cell = (ok, t) => `<td class="${ok ? 'ok' : ''}">${t}</td>`;
+  return `<h2>Bilancio dell'impero</h2><section class="card"><p>Quanto ha ogni pianeta di quello che gli serve <b>al suo livello</b>. I Cargo devono portare via tutto quello che si accumula, contando la crescita di domani. Le difese seguono miniere e vicini pericolosi. La flotta da guerra sta sul pianeta madre e serve a tutti: apre i bersagli difesi, protegge e distrugge altre flotte.</p>
+    <div style="overflow-x:auto"><table class="fl"><tr><th></th><th>Miniere</th><th>Cargo</th><th>Difese</th></tr>${B.map(x => { const p = st.planets[x.i]; return x.skip ? `<tr><td>${esc(p.name)}</td><td colspan="3">da leggere</td></tr>` : `<tr><td>${esc(p.name)}</td>${cell(x.up, `${p.l.metal || 0}-${p.l.crystal || 0}-${p.l.deut || 0}`)}${x.i === h ? cell(army().part >= .4, `flotta ${pc(army().have, army().want)}`) : cell(x.lack <= .3 * x.want, x.extra ? `100%, ${x.extra} in più` : pc(x.want - x.lack, x.want))}${cell(x.wall.part >= .6, pc(x.wall.have, x.wall.need))}</tr>`; }).join('')}</table></div>
+    <p>${waiting.length ? `<b>Prossimo pianeta: aspetta.</b> Prima si sistemano ${waiting.map(x => `${esc(x.n)} (${x.l.join(', ')})`).join('; ')}.` : '<span class="ok">Tutti a posto: si può puntare a un altro pianeta.</span>'}</p></section>`;
+}
 function fleetCard() {
   if (!st.auto || !st.planets.length) return ''; const fi = mainFleet(), n = st.planets.length, w = k => { const l = st.planets[k].l, m = st.planets[k].moon?.l || {}; return FIGHT.reduce((a, id) => a + ((l[id] || 0) + (m[id] || 0)) * msu(cost(id, 1)), 0); }, d = k => msu(worth(Object.fromEntries(Object.keys(I).filter(id => I[id].d).map(id => [id, st.planets[k].l[id] || 0])))), all = st.planets.reduce((a, _, k) => a + w(k), 0), prod = st.planets.reduce((a, _, k) => a + msu(production(sim(k))), 0) * 24, goal = Object.entries(need?.t || {}).filter(([id]) => WARSHIP.test(id));
   return `<h2>Flotte e difese</h2><section class="card"><b class="t">Una flotta madre, difese ovunque</b><p>Base: <b>${esc(st.planets[fi].name)}</b>. Unita vince più scontri e perde meno. Le colonie tengono difese contro i ladri e i cargo per mettere in salvo le risorse.</p>
@@ -1661,7 +1691,7 @@ function crewExtra(i) {
 function crewLack(i) {
   const p = st.planets[i]; if (i === home() || i === mainFleet() || !does('save') || !p?.seen?.metal || p.drop || doomed(i)) return 0;
   const s = seat(i), want = crewWant(i), way = (st.events || []).filter(e => !e.foe && ((!e.back && e.m === 4 && e.to === p.coord) || (e.back && e.from === p.coord))); // anche i suoi, che stanno rientrando
-  const have = CARGO.reduce((a, id) => a + room(s, id) * ((s.p.l[id] || 0) + way.reduce((n, e) => n + (Object.entries(e.ships || {}).find(x => NAMES[x[0].toLowerCase()] === id)?.[1] || 0), 0)), 0); return have >= want * .7 ? 0 : want - have;
+  const have = CARGO.reduce((a, id) => a + room(s, id) * ((s.p.l[id] || 0) + way.reduce((n, e) => n + (Object.entries(e.ships || {}).find(x => NAMES[x[0].toLowerCase()] === id)?.[1] || 0), 0)), 0); const made = st.jobs.filter(j => j.pi === i && CARGO.includes(j.id) && j.end > Date.now()).reduce((a, j) => a + j.n * room(s, j.id), 0); return have + made >= want * .7 ? 0 : want - have - made;
 }
 function crewOf(lack) { // quali e quanti dal pianeta madre: al massimo un quarto dei suoi, contando quelli che stanno rientrando. Il tipo che copre di più con quelli a terra adesso
   const S = seat(home()), all = x => (S.p.l[x] || 0) + (st.events || []).filter(e => !e.foe && e.back && e.from === S.p.coord).reduce((n, e) => n + (Object.entries(e.ships || {}).find(y => NAMES[y[0].toLowerCase()] === x)?.[1] || 0), 0);
@@ -1812,21 +1842,26 @@ function decide() {
     // 11. i pianeti lavorano insieme: il centro manda ciò che serve a costruire, le colonie portano al centro ciò che avanza
     const wants = (i, n) => planFor(i, 8).filter(x => I[x.id]?.q === 'b').slice(0, n).reduce((a, x) => a.map((v, k) => v + x.cost[k]), [0, 0, 0]), sent = i => ev.some(x => !x.back && x.m === 3 && x.from === st.planets[i].coord), quietly = toSleep >= 1 || watched();
     const near = planFor(h, 6).filter(x => I[x.id] && I[x.id].q !== 's').filter((x, k) => !k || (x.id === 'astro' && x.start < 2)), keep = near.reduce((a, x) => a.map((v, k) => v + x.cost[k]), [0, 0, 0]), given = {}; // risorse già promesse a un altro volo di questo elenco
-    const spare = j => st.planets[j].res.map((x, k) => x - (j === h ? keep : wants(j, 2))[k] - (given[j]?.[k] || 0));
+    // una colonia indietro cresce con poche migliaia di risorse, la madre con centinaia: per lei si tiene da parte solo la ricerca, le miniere della madre aspettano
+    const first = near.filter(x => I[x.id].q === 'r').reduce((a, x) => a.map((v, k) => v + x.cost[k]), [0, 0, 0]), behind = i => i >= 0 && i !== h && !grownUp(sim(i), st.planets[h].l);
+    const spare = (j, i = -1) => st.planets[j].res.map((x, k) => x - (j === h ? behind(i) ? first : keep : wants(j, 2))[k] - (given[j]?.[k] || 0));
+    const gone = {}; // chi ha già dato Cargo in questo elenco
     const from = i => [h, ...st.planets.map((_, j) => j).filter(j => j !== h && j !== i && !doomed(j) && (st.planets[j].l.metal || 0) >= 14 && seat(j).p.l.largeCargo > 0)].filter(j => j !== i);
     st.planets.forEach((p, i) => {
       if (doomed(i) || !p.seen?.metal || T.some(t => t.to === p.coord)) return; let gave = false;
       const young = (p.l.metal || 0) < 14, hour = production(sim(i)).reduce((a, b) => a + b, 0);
       if (i !== h && quietly && !to(p.coord, 3) && !to(p.coord, 4)) for (const j of from(i)) { // il centro per primo, poi una colonia a cui avanza
-        const S = seat(j), way = flight(S, { largeCargo: 1 }, distance(coord(st.planets[j].coord), coord(p.coord), u), 100, false, u), bag = spare(j).map(x => Math.max(0, x));
+        const S = seat(j), way = flight(S, { largeCargo: 1 }, distance(coord(st.planets[j].coord), coord(p.coord), u), 100, false, u), bag = spare(j, i).map(x => Math.max(0, x));
         const w = way && onArrival(i, way.sec / 3600, threatened(i) ? 1 : young ? 10 : 5).reverse().find(x => x.need.every((v, k) => v <= bag[k]) && x.sum > (young ? 2000 : hour) && haul(j, x.need)); if (!w) continue; // il carico più grande che si può pagare per intero: niente che resti lì a metà
         const c = haul(j, w.need), f = flight(S, c, distance(coord(st.planets[j].coord), coord(p.coord), u), 100, false, u); if (!f || f.fuel > S.p.res[2] - w.need[2] || w.sum <= 3 * f.fuel) continue;
         const lack = j === h ? crewLack(i) : 0, [id, n] = lack > 0 ? crewOf(lack) : ['smallCargo', 0], big = CARGO.reduce((a, x) => a + (c[x] || 0) * room(S, x), 0) > 1.5 * lack + 2 * room(S, 'smallCargo'), stay = n > 0 && !big; if (stay && CARGO.every(x => (c[x] || 0) <= (x === id ? n : 0))) c[id] = n; // i Cargo che portano le risorse restano lì: la colonia ha con cosa salvarsi e il posto flotta si libera prima
         given[j] = w.need.map((v, k) => v + (given[j]?.[k] || 0)); add(650, `Manda risorse a ${p.name}`, `${costText(w.need)}: all'arrivo, tra ${dur(f.sec / 3600)}, servono per ${w.l.slice(0, 3).map(label).join(', ')}${w.l.length > 3 ? ` e altre ${w.l.length - 3}` : ''}.${stay ? ' I Cargo restano lì: servono a mettere in salvo le sue risorse.' : ''}`, prep('Prepara il trasporto', j, p.coord, 1, stay ? 4 : 3, c, `Controlla ${stay ? 'Schieramento' : 'Trasporto'} e il carico|Poi premi Invia tu`, { res: w.need })); if (stay) return; gave = true; break;
       }
       { // niente da mandare, ma senza Cargo resterebbe indifesa: glieli do dal pianeta madre, al massimo un quarto dei suoi
-        const lack = i !== h && !to(p.coord, 4) ? crewLack(i) : 0, S = seat(h), [id, n] = crewOf(lack), f = n > 0 && flight(S, { [id]: n }, distance(coord(S.p.coord), coord(p.coord), u), 100, false, u);
-        if (f && f.fuel <= S.p.res[2]) { add(lack > 2 * hour ? 765 : 648, `Metti Cargo su ${p.name}`, `${shipText({ [id]: n })} restano di stanza: se la attaccano portano via le sue risorse, e può mandare da sola quello che le avanza.`, prep('Prepara lo schieramento', h, p.coord, 1, 4, { [id]: n }, 'Controlla Schieramento|Poi premi Invia tu', { res: [0, 0, 0] })); return; }
+        const lack = i !== h && !to(p.coord, 4) ? crewLack(i) : 0; // prima chi ne ha più del suo bisogno, il più vicino; poi la madre, se la colonia non può farseli o è quasi vuota
+        const rich = lack > 0 ? st.planets.map((_, j) => [j, j === i || gone[j] ? 0 : crewExtra(j)]).filter(x => x[1]).sort((a, b) => distance(coord(st.planets[a[0]].coord), coord(p.coord), u) - distance(coord(st.planets[b[0]].coord), coord(p.coord), u))[0] : null, from = rich ? rich[0] : h, S = seat(from);
+        const [id, n] = rich ? ['largeCargo', Math.min(rich[1], Math.ceil(lack / room(S, 'largeCargo')))] : canBuild(i) && lack < .8 * crewWant(i) ? ['smallCargo', 0] : crewOf(lack), f = n > 0 && flight(S, { [id]: n }, distance(coord(S.p.coord), coord(p.coord), u), 100, false, u);
+        if (f && f.fuel <= S.p.res[2]) { add(lack > 2 * hour ? 765 : 648, `Metti Cargo su ${p.name}`, `${shipText({ [id]: n })} restano di stanza: se la attaccano portano via le sue risorse, e può mandare da sola quello che le avanza.`, prep('Prepara lo schieramento', from, p.coord, 1, 4, { [id]: n }, 'Controlla Schieramento|Poi premi Invia tu', { res: [0, 0, 0] })); gone[from] = 1; return; }
       }
       const bk = bunkerAt(), hub = bk >= 0 && bk !== i && targeted(h).length && !targeted(bk).length ? bk : h; // centro sotto tiro: si raccoglie nel bunker
       if (i === h || young || gave || !quietly || sent(i)) return;
@@ -1841,7 +1876,7 @@ function decide() {
     const base = onMoon(fi) ? fi : h, hotBase = (st.foes || []).some(x => x.to === st.planets[base].coord && x.m !== 6 && !x.gone && now - x.at < 3 * H);
     if (quietly && !hotBase && !st.ops?.length) st.planets.forEach((p, i) => {
       if (i === base || p.drop || !p.seen?.metal || T.some(t => t.to === p.coord)) return;
-      const s2 = seat(i), more = i === fi || out.some(t => t.t.startsWith('Porta a') && t.t.endsWith(' di ' + p.name)) ? 0 : crewExtra(i), sh = Object.fromEntries(Object.entries(flyable(s2)).map(([id, n]) => [id, i === fi || !CARGO.includes(id) ? n : id === 'largeCargo' ? more : 0]).filter(x => x[1] > 0)), f = total(sh) && flight(s2, sh, distance(coord(p.coord), coord(st.planets[base].coord), u), 100, false, u); // i cargo di una colonia restano a lei, tranne quelli in più
+      const s2 = seat(i), more = i === fi || gone[i] || out.some(t => t.t.startsWith('Porta a') && t.t.endsWith(' di ' + p.name)) ? 0 : crewExtra(i), sh = Object.fromEntries(Object.entries(flyable(s2)).map(([id, n]) => [id, i === fi || !CARGO.includes(id) ? n : id === 'largeCargo' ? more : 0]).filter(x => x[1] > 0)), f = total(sh) && flight(s2, sh, distance(coord(p.coord), coord(st.planets[base].coord), u), 100, false, u); // i cargo di una colonia restano a lei, tranne quelli in più
       if (f && f.fuel <= s2.p.res[2] && msu(worth(sh)) > 20 * f.fuel) add(i === fi ? 755 : 640, `Riunisci la flotta: da ${p.name}`, `${shipText(sh)}. Tutte su ${st.planets[base].name} attaccano, trasportano e si salvano insieme.`, prep('Prepara lo schieramento', i, st.planets[base].coord, onMoon(base) ? 3 : 1, 4, sh, 'Controlla Schieramento|Poi premi Invia tu', { speed: 10, res: [0, 0, 0] }));
     });
   }
@@ -2067,7 +2102,7 @@ const V = {
     <h2>Prossimo pianeta</h2><section class="card">${n > 12 ? '<p>Hai già molti pianeti: cresci su quelli che hai.</p>' : `<p>Il ${n}° pianeta richiede <b>Astrofisica ${need}</b>${astro >= need ? ' (ce l\'hai)' : ` (ora ${astro})`} e una Colonizzatrice. ${astro >= need ? '' : 'Il Piano ci arriva da solo, al momento giusto.'}</p>
       ${spots.length ? `<p>Vai a <b>${spots[0].at}</b>.</p><p class="mut">${spotWhy(spots[0])}</p>${astro >= need ? colonyBtn(h, spots[0].at) || '<p>Ti manca la Colonizzatrice: è nel Piano.</p>' : ''}<p class="mut">Il posto si ricalcola se qualcuno lo occupa.</p>` : `<p>${colonyTip(n, st.planets[h].coord)}</p>`}
 `}</section>
-    ${fleetCard()}${moonCard()}
+    ${balanceCard()}${fleetCard()}${moonCard()}
     ${lfCard()}
     ${allyCard()}
     ${fleetRoad(h)}<h2>La strada</h2>${roadCard(h, g)}
@@ -2222,7 +2257,7 @@ const DO = {
     // perché ogni coda è libera o ferma, e i voli: numeri e tipi di missione, senza nomi né coordinate
     const now = Date.now(), min = t => Math.round((t - now) / 60000), piani = st.planets.map((_, i) => { if (unread(i).length) return { mancano: unread(i) }; const s = sim(i), P = planFor(i, 20), go = startable(s, P.filter(auto), busyOn(i), i === home(), auto), g = currentGoal(s); return { meta: [g.n, g.t], piano: P.map(x => [x.id, x.n, +x.start.toFixed(2), ...x.cost.map(Math.round)]), parte: Object.values(go).map(x => [x.id, x.n]), energia: energy(s), ripaga: bestMine(s) }; });
     const seen = [], tag = at => { const k = seen.indexOf(at); return k < 0 ? seen.push(at) - 1 : k; }; // stesso numero = stesso bersaglio
-    const extra = { ora: now, piani, code: $('#live') ? clean($('#live').innerText) : clean(lanes().replace(/<[^>]+>/g, ' ')), navi: need && { t: need.t, now: need.now, hunt: need.hunt, loads: need.loads, slots: need.slots }, posti: [slotsFree, slotsMax], nomi: [st.heroes === false ? 0 : 1, ...st.planets.map(p => p.named ? 'fatto' : held('nn' + p.pid) ? 'rifiutato' : 'da fare'), st.nameNo || ''], sessione: expired() ? 'scaduta' : 'ok', ispettore: (st.audit?.l || []).map(x => [clean(x.t), min(x.at)]), corretti: (st.cures || []).map(x => [clean(x.t), min(x.at)]), rifiuti: Object.entries(st.pilotSkip || {}).filter(x => x[1] > now).map(x => [x[0].replace(/^\d+\./, '').replace(/\d+:\d+:\d+/g, 'x:x:x'), min(x[1])]).filter(x => /^(f\.[A-Z][a-z]+ x:x:x|\w+)$/.test(x[0])),
+    const extra = { ora: now, esercito: Object.values(army()).map(x => Math.round(x * 100) / 100), aspetta: waiting.length, bilancio: ledger().map(x => x.skip ? 0 : [x.up ? 1 : 0, Math.round(x.want), Math.round(x.lack), x.extra, Math.round(x.wall.have), Math.round(x.wall.need), x.L]), piani, code: $('#live') ? clean($('#live').innerText) : clean(lanes().replace(/<[^>]+>/g, ' ')), navi: need && { t: need.t, now: need.now, hunt: need.hunt, loads: need.loads, slots: need.slots }, posti: [slotsFree, slotsMax], nomi: [st.heroes === false ? 0 : 1, ...st.planets.map(p => p.named ? 'fatto' : held('nn' + p.pid) ? 'rifiutato' : 'da fare'), st.nameNo || ''], sessione: expired() ? 'scaduta' : 'ok', ispettore: (st.audit?.l || []).map(x => [clean(x.t), min(x.at)]), corretti: (st.cures || []).map(x => [clean(x.t), min(x.at)]), rifiuti: Object.entries(st.pilotSkip || {}).filter(x => x[1] > now).map(x => [x[0].replace(/^\d+\./, '').replace(/\d+:\d+:\d+/g, 'x:x:x'), min(x[1])]).filter(x => /^(f\.[A-Z][a-z]+ x:x:x|\w+)$/.test(x[0])),
       voli: (st.events || []).map(x => [x.m, x.foe ? 1 : 0, x.back ? 1 : 0, min(x.at), x.ships]), spiate: (st.reports || []).slice(0, 40).map(r => [min(r.time), r.idle ? 1 : 0, r.pct, ...(r.res || []), total(known(r.fleet || {})), total(known(r.def || {})), r.hidFleet ? 1 : 0, r.hidDef ? 1 : 0, r.activity, r.time > 0 && r.res ? verdict(r, mainFleet()).v : '', tag(r.at)]), battaglie: (st.fights || []).slice(0, 40).map(x => [x.me, min(x.t), x.win, x.loot, x.hope || 0, x.lost, tag(x.at)]) };
     native.share(JSON.stringify({ versione: VERSION, ...extra, ...Object.fromEntries(keep.map(k => [k, st[k]])), pilotLog: (st.pilotLog || []).filter(x => !/^Messaggio a | di /.test(x.t.replace(/Miniera di|Deposito di|Sintetizzatore di|Serbatoio di|Laboratorio di|Rete di/g, ''))).map(x => ({ ...x, t: clean(x.t) })), planets: st.planets.map(({ l, res, prod, temp, fields, seen }) => ({ l, res, prod, temp, fields, seen })) }));
   },

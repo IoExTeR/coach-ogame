@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 82; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 83; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -85,6 +85,7 @@ const PHASES = [
   { n: 'Impero maturo', why: 'Miniere alte, dodici pianeti e motori veloci: rendono più punti della Morte Nera e servono comunque per pagarla.', t: { metal: 30, crystal: 27, deut: 26, planets: 12, plasma: 14, network: 4, hyperDrive: 10, impulse: 12, combustion: 14 } },
   { n: 'Morte Nera', why: 'La nave più potente. Serve la Tecnologia gravitonica: non costa risorse ma chiede 300.000 di energia, che si raggiunge con molti satelliti solari. Da sola è lenta e si perde: prima si completa la scorta, che vale oltre quattro volte la nave.', t: { lightFighter: 2000, cruiser: 500, battleship: 250, battlecruiser: 150, bomber: 80, destroyer: 100, recycler: 100, deathstar: 1 } },
 ];
+// ==== bilancio dell'impero: di cosa ha bisogno ogni pianeta al livello che ha adesso ====
 // Tappe di ogni colonia: senza robot e difese minime una colonia resta indietro e diventa un bersaglio facile.
 const COLONY = [
   { n: 'Avvio della colonia', why: 'Miniere ed energia, con risorse portate dal pianeta principale.', h: 48, t: { metal: 8, crystal: 6, deut: 3, robot: 3 } },
@@ -212,7 +213,7 @@ function bestMine(s) {
     // il costo comprende i prerequisiti che mancano, e si parte dal primo di questi
     const n = lvl(s, 'plasma') + 1, chain = missing(s, { plasma: n });
     out.push({ ...chain[0], payback: sum(chain) / (s.nPlanets * (v(production(withLevel(s, 'plasma', n), true)) - now)), why: 'La Tecnologia dei plasma' });
-    if (s.nPlanets < 15) {
+    if (s.nPlanets < 15 && !s.hold) {
       const grow = missing(s, { planets: s.nPlanets + 1 }); let c = sum(grow);
       // una colonia nuova va portata due livelli sotto il pianeta principale per rendere circa il 70%
       for (const id of [...MINES, 'solar']) for (let k = 1; k <= lvl(s, id) - 2; k++) c += v(cost(id, k));
@@ -237,6 +238,16 @@ function shield(s) {
 // foes = [{ name, mil, p }]: punteggio militare e attacchi attesi al giorno se gli conviene. Contro chi vince comunque più difese non servono: entrano solo come costo.
 // Se la sua flotta è già stata vista (units, m = ricerche) si usa quella.
 // shortcut: altrimenti flotta nemica stimata dal punteggio militare (30%, incrociatori e navi da battaglia) e ricerche pari alle mie, finché non lo si vede arrivare o lo si spia
+// (guardLevel più sotto) Le difese di un pianeta al suo livello: quota della misura piena che sale con le miniere, da un quinto a tutta con miniere al 20. La misura piena dipende da quanto c'è da rubare e da chi può arrivare.
+function wall(s) {
+  const L = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list, aim = Math.min(1, Math.max(.2, (Math.min(lvl(s, 'metal'), lvl(s, 'crystal') + 3) - 8) / 12)), k = aim * (s.guard?.k ?? 1) * vault(s);
+  const t = L.length ? Object.fromEntries(L.filter(x => !I[x.id].max || aim > .6).map(x => [x.id, I[x.id].max || step(x.n * k)])) : { rocket: 20 }, val = f => msu(worth(Object.fromEntries(Object.keys(t).map(id => [id, f(id)]))));
+  const all = Object.keys(I).filter(id => I[id].d && !['abm', 'ipm'].includes(id)).reduce((a, id) => a + lvl(s, id) * msu(cost(id, 1)), 0), need = val(id => t[id]); // conta il valore di tutte le difese, di qualunque tipo
+  return { t, have: all, need, part: need ? Math.min(1, all / need) : 1 };
+}
+// Miniere minime di una colonia prima di pensare a un altro pianeta: tre livelli sotto quello principale, mai oltre la tappa "Colonia stabile".
+const COLONYLAG = 3;
+const grownUp = (s, main) => ['metal', 'crystal'].every(id => lvl(s, id) >= Math.min(COLONY[1].t[id], (main[id] || 0) - COLONYLAG)) && lvl(s, 'robot') >= 3;
 function guardLevel(s, foes, u = {}) {
   const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), m = military(s.tech, s.cls), df = u.debrisFactor ?? .3, dd = u.debrisFactorDef || 0;
   if (!d.list.length || d.loot <= 0) return { k: 1, foes: [] };
@@ -339,7 +350,7 @@ function keepUp(s) {
     if ((n <= aim && c <= prod) || (army > 0 && c < army * (war ? .02 : .012) / (1 + .1 * n) && c <= prod)) if (!best || c < best.c) best = { id, n, c };
   }
   // Armi, scudi o navi previste ma ancora chiuse: si apre un requisito alla volta, il ramo che costa meno, quando tutto il ramo vale poche ore dell'impero. Senza questo resterebbero solo caccia leggeri
-  if (!best && p > 2) {
+  if (!best && p > 2 && prod >= 11000 * s.speed) { // con un'economia ancora piccola laboratorio e requisiti rallentano più di quanto servano
     let road = null; const cap = bestMine(s).payback < 12 ? .25 : 3; // con un pianeta o una miniera che si ripagano in mezza giornata si aprono solo i rami da pochi minuti
     for (const [id, n] of [['weapon', 1], ['shield', 1], ...['cruiser', 'battleship', 'bomber', 'battlecruiser', 'destroyer'].filter(x => s.need.t[x]).map(x => [x, 1])]) {
       if (lvl(s, id) >= n || able(id)) continue; const chain = missing(s, I[id].p), c = chain.reduce((a, x) => a + msu(cost(x.id, x.n)), 0), x = chain.find(x => !missing(s, I[x.id].p || {}).length && !off(x.id));
@@ -400,7 +411,12 @@ function currentGoal(s) {
     const at = phasesFor(s).findIndex(f => missing(s, f.t).length);
     if (missing(s, t).length) return { n: 'Difesa urgente', why: 'Ti hanno spiato o attaccato da poco: prima si rende il pianeta poco conveniente, poi si torna a crescere.', urgent: true, t, ...(s.p.main && at >= 0 ? { k: at } : {}) };
   }
-  if (!s.p.main && s.pool && s.goal === 'guided' && !missing(s, COLONY[1].t).length && s.tech.combustion >= 6) { const n = Math.min(400, Math.ceil(3 * production(s).reduce((a, b) => a + b, 0) / room(s, 'largeCargo'))); if (lvl(s, 'largeCargo') < n * .7) return { n: 'Cargo della colonia', why: 'Portano al pianeta centrale quello che qui avanza: così ogni pianeta può fare solo ciò che gli riesce meglio.', h: 24 * s.speed, t: { largeCargo: n } }; }
+  if (!s.p.main && s.pool && s.goal === 'guided' && !missing(s, COLONY[0].t).length) {
+    // la stiva che le manca, se può farsela da sola: un lotto da circa due ore alla volta
+    if (s.crew && s.crew.lack > .3 * s.crew.want && s.tech.combustion >= 2 && !s.skip?.has('s')) { const id = s.tech.combustion >= 6 ? 'largeCargo' : 'smallCargo', n = Math.max(1, Math.min(Math.ceil(s.crew.lack / room(s, id)), Math.floor(2 * msu(production(s)) / msu(cost(id, 1))))); return { n: 'Cargo della colonia', why: 'Le servono per mettere in salvo quello che produce e per portarlo dove manca.', h: 24 * s.speed, t: { [id]: lvl(s, id) + n } }; }
+    const w = wall(s); if (w.part < .7 && !s.skip?.has('s')) { const id = Object.keys(w.t).filter(id => w.t[id] > lvl(s, id)).sort((a, b) => lvl(s, a) / w.t[a] - lvl(s, b) / w.t[b])[0]; if (id) return { n: 'Difese del pianeta', why: `Al suo livello le servono difese per ${num0(w.need)}: ne ha per ${num0(w.have)}. Salgono insieme alle miniere e contano chi può attaccarla.`, h: 24 * s.speed, t: { [id]: Math.min(w.t[id], lvl(s, id) + Math.max(1, Math.floor(2 * msu(production(s)) / msu(cost(id, 1))))) } }; }
+  }
+  if (!s.crew && !s.p.main && s.pool && s.goal === 'guided' && !missing(s, COLONY[1].t).length && s.tech.combustion >= 6) { const n = Math.min(400, Math.ceil(3 * production(s).reduce((a, b) => a + b, 0) / room(s, 'largeCargo'))); if (lvl(s, 'largeCargo') < n * .7) return { n: 'Cargo della colonia', why: 'Portano al pianeta centrale quello che qui avanza: così ogni pianeta può fare solo ciò che gli riesce meglio.', h: 24 * s.speed, t: { largeCargo: n } }; }
   if (!s.p.main && s.goal === 'guided') { const f = COLONY.find(x => missing(s, x.t).length); if (s.link > lvl(s, 'lab') && f !== COLONY[0]) return { n: 'Laboratorio per la Rete', why: 'La Rete di ricerca intergalattica somma i laboratori dei pianeti: tutte le ricerche durano meno.', h: 48 * s.speed, t: { lab: s.link } }; const d = !f && (umbrella(s) || shield(s)); if (f || d) return { ...(f || d) }; }
   if (!s.p.main || s.goal === 'eco') return { n: s.p.main ? 'Crescita economica' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} };
   if (s.goal !== 'guided') return { n: s.goal.id === 'planets' ? `${s.goal.n} pianeti` : `${I[s.goal.id].n} ${s.goal.n}`, why: 'Obiettivo scelto da te.', t: { [s.goal.id]: s.goal.n } };
@@ -471,6 +487,7 @@ const MEANTIME = 3; // una miniera passa davanti se si ripaga entro tre volte l'
 function nextStep(s) {
   const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s);
   let miss = missing(s, goal.t);
+  if (s.hold && !(s.tech.astro >= 2 * s.nPlanets - 1)) miss = miss.filter(x => !['astro', 'colony', 'colonize'].includes(x.id)); // prima si finiscono i pianeti che ci sono; un posto già pagato con Astrofisica invece si usa
   if (!s.p.main && s.pool?.res && s.pool.prod && s.pool.res[2] > 24 * s.pool.prod[2]) miss = miss.filter(x => x.id !== 'deut' && x.id !== 'dStore'); // l'impero ha già deuterio per più di un giorno: la colonia pensa prima al resto
   // code occupate: intanto si fa ciò che si può avviare adesso
   if (skip) { const wait = miss.some(x => x.id === 'astro'); miss = miss.filter(x => x.id === 'colonize' ? !wait && !skip.has('colonize') : !skip.has(I[x.id].q) && !skip.has(x.id) && !missing(s, I[x.id].p || {}).length); }
@@ -1131,4 +1148,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
