@@ -88,7 +88,7 @@ function ledger() {
 }
 // La flotta da guerra di tutto l'impero contro quella che la produzione di oggi e i bersagli visti giustificano, in valore: qui contano solo le navi già sbloccate.
 function army() {
-  const s = { ...sim(home()), need: null }, val = f => msu(worth(Object.fromEntries(FIGHT.map(id => [id, f(id)])))), want = val(id => missing(s, I[id].p || {}).length ? 0 : need?.t[id] || 0), have = val(id => st.planets.reduce((a, p) => a + (p.l[id] || 0) + (p.moon?.l?.[id] || 0), 0));
+  const s = { ...sim(home()), need: null }, val = f => msu(worth(Object.fromEntries(FIGHT.map(id => [id, f(id)])))), want = val(id => missing(s, I[id].p || {}).length ? 0 : (need?.t[id] || 0) * fleetShare(s)), have = val(id => st.planets.reduce((a, p) => a + (p.l[id] || 0) + (p.moon?.l?.[id] || 0), 0));
   return { want, have, part: want ? Math.min(1, have / want) : 1 };
 }
 function balance() {
@@ -1128,7 +1128,8 @@ function pilotTurn(first, done) {
     } else if (x.fix) {
       if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'fatto' : 'non riuscito'}.`); hold(x.key, done ? 30 : 120); again(x.pid);
     } else if (x.hero) {
-      const p = st.planets.find(p => p.pid === x.pid); if (done && p) { tour.made++; p.named = 1; p.name = HEROES[p.hero][0]; st.oldNames = [...new Set([...(st.oldNames || []), x.old])]; pilotNote(`${x.t}: ${HEROES[p.hero][2]}.`); } else pilotNote(`${x.old}: nome non cambiato, riprovo più tardi.`); hold('nn' + x.pid, done ? 30 : 180); again(x.pid);
+      const p = st.planets.find(p => p.pid === x.pid); if (done && p) { tour.made++; p.named = 1; p.name = HEROES[p.hero][0]; st.oldNames = [...new Set([...(st.oldNames || []), x.old])]; pilotNote(`${x.t}: ${HEROES[p.hero][2]}.`); } else { tour.nameAsk = 1; st.nameNo = 'il gioco non ha risposto'; pilotNote(`${x.old}: nome non cambiato, riprovo più tardi.`); } if (done) st.nameNo = ''; // il motivo arriva con la pagina dopo
+      hold('nn' + x.pid, done ? 30 : 180); again(x.pid);
     } else if (x.prize) {
       st.prizeAt = Date.now(); hold('rew', done ? 20 : 180); if (tour.won) { tour.made++; again(x.pid); }
       if (tour.won || !done) pilotNote(`Premi delle Direttive: ${tour.won ? tour.won === 1 ? '1 ritirato' : `${tour.won} ritirati` : 'non riuscito'}.`);
@@ -1154,6 +1155,7 @@ function pilotTurn(first, done) {
       if (tour.made < 12 && decide().some(x => /^(Attacca|Ondata|Metti Cargo)/.test(x.t))) { const f = fly('raid'); if (f) return f; }
     }
     const brief = tour.quick && !threats().some(assault); // giro veloce per una spiata: solo i pianeti con risorse esposte
+    if (!brief && tour.seen[st.planets[home()].pid + 'overview']) { const N = nameWork(); if (N) return N; } // una volta sola per pianeta: prima delle costruzioni, altrimenti in un giro pieno non tocca mai a lui
     for (const [i, p] of st.planets.entries()) {
       if (brief && !exposed(i)) continue;
       const go = c => { tour.seen[p.pid + c] = 1; tour.here = p.pid + c; return { go: c, cp: +p.pid }; };
@@ -1166,7 +1168,6 @@ function pilotTurn(first, done) {
       tour.pend = { ...x, pid: p.pid, name: p.name };
       return { t: TID[x.id], n: ship ? x.n : 1, l: ship ? 0 : x.n };
     }
-    const N = !brief && nameWork(); if (N) return N; // una volta sola per pianeta, dopo le costruzioni
     const S = !brief && side(); if (S) return S;
     if ((!brief || st.chaseTo > Date.now()) && ['spy', 'raid', 'pvp', 'back'].some(k => does(k))) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
     if (!brief && unlearnt(Date.now()) && !held('fights') && !tour.seen.fights) { tour.seen.fights = 1; tour.here = ''; hold('fights', 45); return { fly: `&cp=${int(st.planets[home()].pid)}&type=7&type=12&type=0&type=21&type=${Date.now() % 1e9}&type=1&mission=3` }; } // com'è andata davvero: rapporti di battaglia
@@ -1367,7 +1368,9 @@ function fromGame(json) {
   }
   if (!st.diaryOld) { st.diaryOld = 1; for (const x of st.foes || []) if (x.at < now && !x.gone) flown({ ...x, foe: true }); for (const x of st.hits || []) if (x.at < now) flown({ m: 1, to: x.to, at: x.at }); } // attacchi e spiate dei giorni prima che il Diario esistesse
   st.foes = (st.foes || []).filter(x => now - x.at < 72 * H);
-  if (!(st.fixed >= 80)) { st.fixed = 80; for (const p of st.planets) p.seen = {}; } // gli schieramenti già arrivati non erano contati: si rileggono tutte le pagine una volta
+  if (!(st.fixed >= 85)) for (const k of Object.keys(st.pilotSkip || {})) if (k.startsWith('nn')) delete st.pilotSkip[k]; // modo nuovo di cambiare nome: si riprova subito
+  if (st.fixed >= 80 && st.fixed < 85) st.fixed = 85;
+  if (!(st.fixed >= 80)) { st.fixed = 85; for (const p of st.planets) p.seen = {}; } // gli schieramenti già arrivati non erano contati: si rileggono tutte le pagine una volta
   if (st.pilot?.pvp?.m && !st.pilot.back) st.pilot.back = st.rest ? { ...dayBand(), m: 2 } : { m: 1 }; // chi affronta già gli attivi ha anche il contrattacco
   if (st.pilot?.pvp?.m) for (const k of ['amb', 'acs']) st.pilot[k] ||= { ...st.pilot.pvp };
   const post = (d.chat || []).filter(x => !(st.inbox ||= []).some(y => y.id === x.id)); if (post.length) { for (const x of post) note('m', x.who ? `${x.who}: ${x.t}` : 'Nuovi messaggi nella chat del gioco'); for (const x of post) heard(x); st.inbox = [...post.map(x => ({ ...x, at: now + 3000 })), ...st.inbox].slice(0, 30); lastSig = ''; } // lastSig: salva subito, così parte la notifica
@@ -1375,7 +1378,7 @@ function fromGame(json) {
   if (d.special && tour) tour.res = d.special;
   if (d.groups?.length) st.groups = { at: now, l: d.groups, no: '' };
   for (const o of d.outline || []) { const k = o.match(/^\[(\w+)\]/)?.[1]; if (k && st.sent?.[k] !== d.v) (st.pages ||= {})[k] = o; } // una per tipo, finché non è stata mandata per questa versione del gioco
-  if (d.page) { seenPage = d; if (d.why?.startsWith('PROVA')) { if (st.check) st.check.fleet = d.why; } else if (/^PREMI \d+$/.test(d.why || '')) { if (tour) tour.won = +d.why.slice(6); } else if (/^RIPARA \d+$/.test(d.why || '')) { const y = st.planets.find(x => x.pid === tour?.fixed), sec = +d.why.slice(7); if (y) { if (sec) y.rep = now + sec * 1000 + 60000; else delete y.rep; } } else if (d.why && tour && (tour.why = 1)) (tour.pend?.hero && (st.nameNo = d.why)), pilotNote(`Motivo del rifiuto: ${d.why}.`); }
+  if (d.page) { seenPage = d; if (d.why?.startsWith('PROVA')) { if (st.check) st.check.fleet = d.why; } else if (/^PREMI \d+$/.test(d.why || '')) { if (tour) tour.won = +d.why.slice(6); } else if (/^RIPARA \d+$/.test(d.why || '')) { const y = st.planets.find(x => x.pid === tour?.fixed), sec = +d.why.slice(7); if (y) { if (sec) y.rep = now + sec * 1000 + 60000; else delete y.rep; } } else if (d.why && tour && (tour.why = 1)) ((tour.pend?.hero || tour.nameAsk) && (st.nameNo = d.why, tour.nameAsk = 0)), pilotNote(`Motivo del rifiuto: ${d.why}.`); }
   if (!tour && now - (st.last || 0) > 1800000) st.visits = [...(st.visits || []).filter(t => now - t < 7 * 24 * H), now]; // quante volte al giorno apri il gioco
   if (!tour) st.last = now;
   st.hits = (st.hits || []).filter(h => now - h.at < 86400000);
@@ -2102,7 +2105,7 @@ const V = {
       <button data-do="forecast">Dove arrivo con questo piano?</button><div id="fore" aria-live="polite">${foreHtml}</div></section>
     <h2>Pianeti</h2>${st.planets.map((p, i) => { const v = planetView(p, i === h, i === bunkerAt()), s = planFor(i, 1)[0], lag = i !== h && st.planets.length > 1 && mine(i) < best * .35, c = v.v === 'drop' ? '#ff9b9b' : v.v === 'keep' ? 'var(--ok)' : 'var(--ac)';
       return `<section class="card"><b class="t">${esc(p.name)} <span class="mut">${esc(p.coord || '')}</span></b>${HEROES[p.hero]?.[0] === p.name ? `<p class="mut">${esc(HEROES[p.hero][0])}, ${HEROES[p.hero][2]}.</p>` : ''}<p>${v.role}${p.fields ? `. Campi ${p.fields.used}/${p.fields.max}` : ''}.</p>${v.t ? `<p style="color:${c}">${v.t}</p>` : ''}${p.drop ? `<p><b>La stai lasciando:</b> ${leaving(i).t}. ${p.moon ? 'Con il pianeta si perde anche la sua luna. ' : ''}Abbandona solo quando qui leggi che è vuota.</p>` : v.v === 'drop' ? '<p>Prima vanno portate via risorse e navi: ci pensa l\'automatico con <b>Trasporti</b> acceso. Poi la abbandoni tu dalla Panoramica del gioco.</p>' : st.auto && !p.seen?.metal ? '<p>Aprilo una volta nel gioco: non ho ancora letto i suoi edifici.</p>' : `${lag ? '<p style="color:var(--ac)">È rimasto indietro: portaci risorse con i cargo e tieni la coda sempre piena.</p>' : ''}<p>Prossima mossa: <b>${label(s)}</b>${s.start < 1 / 60 ? ', adesso' : `, ${when(Date.now() + s.start * H)}`}.</p>`}<div class="btns"><button data-do="see1" data-i="${i}">Piano di questo pianeta</button><button data-do="world" data-i="${i}">Guardalo in 3D</button>${i === h || !st.auto ? '' : p.drop ? `<button data-do="keepplanet" data-i="${i}">Non lasciarla più</button>` : `<button data-do="dropplanet" data-i="${i}">Svuotala e lasciala</button>`}</div></section>`; }).join('')}
-    ${st.auto ? `<button data-do="heroes" aria-pressed="${st.heroes !== false}">Nomi di The Seven Deadly Sins: ${st.heroes === false ? 'spenti' : 'accesi'}</button>` : ''}
+    ${st.auto ? `<button data-do="heroes" aria-pressed="${st.heroes !== false}">Nomi di The Seven Deadly Sins: ${st.heroes === false ? 'spenti' : 'accesi'}</button>${st.heroes === false ? '' : `<p class="mut">${(heroes(), st.planets).filter(p => HEROES[p.hero] && !p.drop).map(p => p.name === HEROES[p.hero][0] ? `${esc(p.name)}: fatto` : `${esc(p.name)} diventa ${HEROES[p.hero][0]}: ${held('nn' + p.pid) ? `riprovo alle ${clock(st.pilotSkip['nn' + p.pid]).slice(0, 5)}${st.nameNo ? `, motivo: ${esc(st.nameNo)}` : ''}` : autoOn() ? 'al prossimo giro' : 'serve l\'automatico acceso'}`).join('<br>')}</p>`}` : ''}
     <h2>Prossimo pianeta</h2><section class="card">${n > 12 ? '<p>Hai già molti pianeti: cresci su quelli che hai.</p>' : `<p>Il ${n}° pianeta richiede <b>Astrofisica ${need}</b>${astro >= need ? ' (ce l\'hai)' : ` (ora ${astro})`} e una Colonizzatrice. ${astro >= need ? '' : 'Il Piano ci arriva da solo, al momento giusto.'}</p>
       ${spots.length ? `<p>Vai a <b>${spots[0].at}</b>.</p><p class="mut">${spotWhy(spots[0])}</p>${astro >= need ? colonyBtn(h, spots[0].at) || '<p>Ti manca la Colonizzatrice: è nel Piano.</p>' : ''}<p class="mut">Il posto si ricalcola se qualcuno lo occupa.</p>` : `<p>${colonyTip(n, st.planets[h].coord)}</p>`}
 `}</section>

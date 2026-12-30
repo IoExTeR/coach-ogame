@@ -271,6 +271,11 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   { const P = E.plan(s({ rocket: 40, lightLaser: 20 }, { crew: { want: 1e5, lack: 1e5, hold: 0 } }), 40).filter(x => x.id === 'largeCargo'), n = P.reduce((a, x) => a + x.n, 0); assert(n >= 2 && n <= 4, 'solo i Cargo che mancano ' + n); }
   assert(E.wall(s({ metal: 22, crystal: 19 })).need > E.wall(s({})).need && E.wall(s({})).need >= E.wall(s({ metal: 8, crystal: 6 })).need, 'le difese crescono con il pianeta');
   assert(E.urge(s({ metal: 9, crystal: 7 })) < E.urge(s({ metal: 22, crystal: 19, deut: 15, solar: 25, robot: 6, rocket: 400, lightLaser: 300 })), 'le risorse vanno prima al pianeta giovane');
+  { // il pianeta che aspetta non ferma il resto, e la flotta chiesta per ripartire è quella che il cervello costruisce davvero
+    const z = s({ metal: 18, crystal: 16, deut: 12, solar: 21, lab: 6, shipyard: 6, robot: 6, rocket: 20, lightLaser: 10, smallCargo: 5, largeCargo: 12, recycler: 4, probe: 8 }, { tech: { energy: 6, laser: 6, ion: 2, spy: 8, computer: 9, combustion: 7, impulse: 4, weapon: 3, shield: 3, armour: 4, astro: 4 }, pool: { prod: [9e6, 5e6, 2e6], res: [1e5, 1e5, 1e5] } }); z.p.main = true; z.need = E.fleetNeed(z, { army: true });
+    assert(E.offers(z).sort((a, b) => a.pay - b.pay)[0].t.planets && !E.currentGoal(z).t.planets && Object.keys(E.currentGoal(z).t).length, 'la tappa ferma lascia il posto alle altre');
+    for (const n of [2, 3, 5, 9]) assert(Math.abs(E.fleetShare({ nPlanets: n }) - Math.min(1, (n - 1) / 6)) < 1e-9);
+  }
   const m = o => { const z = s({ metal: 18, crystal: 16, deut: 12, solar: 21, lab: 5, rocket: 60, lightLaser: 40, smallCargo: 5, probe: 3 }, { tech: { energy: 3, combustion: 6, laser: 4, impulse: 3, armour: 4, spy: 5, computer: 6, astro: 4 }, ...o }); z.p.main = true; return E.plan(z, 40).some(x => ['astro', 'colonize'].includes(x.id)); };
   assert(!m({ hold: true }) && m({ hold: false }), 'nuovi pianeti solo quando gli altri sono a posto');
 }

@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 84; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 85; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -347,6 +347,7 @@ function growFleet(s, now) { // now = solo le navi che i raid di oggi ripagano s
 
 // Navi e tecnologie collegate salgono insieme ai pianeti: ogni pianeta alza il livello minimo di armi, motori e flotta. Un passo alla volta, solo se costa al massimo un'ora di produzione dell'impero.
 const paceTech = s => { const p = s.nPlanets; return { weapon: p, shield: p, armour: p, combustion: p + 3, impulse: p + 1, hyperDrive: p - 1, hyper: p - 1 }; };
+const fleetShare = s => Math.min(1, (s.nPlanets - 1) / 6); // con due pianeti un sesto della flotta prevista, con sette tutta
 function keepUp(s) { // tutte le proposte di flotta e tecnologie, ognuna con il suo "pay"
   if (!s.p.main || s.nPlanets < 2 || !s.need) return [];
   const p = s.nPlanets, prod = msu(s.pool?.prod || production(s).map(x => x * (s.emp || 1 + .4 * (p - 1)))), army = msu(worth(Object.fromEntries(FIGHT.map(id => [id, lvl(s, id)])))), able = id => !missing(s, I[id].p || {}).length, off = id => s.skip?.has(I[id].q) || s.skip?.has(id), out = [];
@@ -361,7 +362,7 @@ function keepUp(s) { // tutte le proposte di flotta e tecnologie, ognuna con il 
     if (lvl(s, id) >= n || able(id)) continue; const chain = missing(s, I[id].p), x = chain.find(x => !missing(s, I[x.id].p || {}).length && !off(x.id));
     if (x) out.push({ pay: chain.reduce((a, x) => a + msu(cost(x.id, x.n)), 0) / prod * WEIGH.road, n: `Verso ${I[id].n}`, why: `Serve per sbloccare ${I[id].n}: la flotta madre cresce con navi di ogni tipo, non solo caccia.`, t: { [x.id]: x.n } });
   }
-  const share = Math.min(1, (p - 1) / 6), freight = (s.need.hunt || 0) + Math.ceil((s.need.guard || 0) / room(s, 'largeCargo')); // con due pianeti un sesto della flotta prevista, con sette tutta
+  const share = fleetShare(s), freight = (s.need.hunt || 0) + Math.ceil((s.need.guard || 0) / room(s, 'largeCargo'));
   for (const [id, n] of Object.entries(s.need.t)) {
     if (off(id) || !able(id)) continue; const want = Math.ceil(n * (WARSHIP.test(id) ? share : 1)), have = lvl(s, id); if (have >= want) continue;
     const lack = 1 / Math.max(.02, 1 - have / want) ** 2, pay = id === 'largeCargo' && have < freight ? 3 * lack : WEIGH.army / s.speed * lack;
@@ -462,7 +463,7 @@ function currentGoal(s, list) {
   }
   if (s.goal === 'eco') return { pay: 1e9, n: s.p.main ? 'Crescita economica' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} };
   if (s.goal !== 'guided') { if (!s.p.main) return { pay: 1e9, n: 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima.', t: {} }; const t = { [s.goal.id]: s.goal.n }; return { pay: missing(s, t).reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / Math.max(1, msu(production(s))), n: s.goal.id === 'planets' ? `${s.goal.n} pianeti` : `${I[s.goal.id].n} ${s.goal.n}`, why: 'Obiettivo scelto da te.', t }; }
-  const at = s.p.main ? phasesFor(s).findIndex(f => missing(s, f.t).length) : -1, able = x => !s.skip || todo(s, x).length, best = (list || offers(s)).filter(able).sort((a, b) => a.pay - b.pay)[0];
+  const at = s.p.main ? phasesFor(s).findIndex(f => missing(s, f.t).length) : -1, able = x => todo(s, x).length, /* una proposta ferma, per esempio un pianeta nuovo che deve aspettare, non blocca le altre */ best = (list || offers(s)).filter(able).sort((a, b) => a.pay - b.pay)[0];
   return best ? { ...best, ...(at >= 0 ? { k: at } : {}) } : { pay: 1e9, n: s.p.main ? 'Crescita continua' : 'Crescita della colonia', why: 'Si costruisce sempre ciò che si ripaga prima, su tutti i pianeti.', t: {}, ...(at >= 0 ? { k: at } : {}) };
 }
 // Passi di una proposta che si possono fare adesso, con le code libere
@@ -1174,4 +1175,4 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

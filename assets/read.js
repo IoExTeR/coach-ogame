@@ -96,6 +96,22 @@
   // Nome del pianeta: la stessa finestra "Abbandona/Rinomina" del gioco. Parte solo il modulo del nome, mai quello che abbandona.
   async function rename(k, pid) {
     const HEROES = ['Meliodas', 'Diane', 'Ban', 'Hawk', 'Gilthunder', 'Howzer', 'Escanor', 'Merlin', 'Gowther', 'Elizabeth', 'Arthur', 'King', 'Jericho', 'Elaine', 'Boar Hat', 'Tristan', 'Lancelot', 'Percival', 'Zeldris'], name = HEROES[k], id = () => Number(document.querySelector('meta[name="ogame-planet-id"]')?.content); if (!name || !(pid > 0) || id() !== pid) throw new Error('non è il pianeta da rinominare');
+    // Prima la strada del dito: si apre la finestra del gioco, si scrive il nome e si invia il suo modulo. Indirizzo e codice li mette il gioco, quindi vale per ogni versione.
+    if (typeof window.openPlanetRenameGiveupBox === 'function') {
+      try { window.openPlanetRenameGiveupBox(); } catch (e) { /* si passa all'altra strada */ }
+      let form = null; for (let i = 0; i < 24 && !form; i++) { await new Promise(ok => setTimeout(ok, 250)); const f = document.querySelector('form#planetMaintenance'); if (f && f.querySelector('input[name="newPlanetName"]') && !f.querySelector('[name="abandon"], [name="password"]')) form = f; }
+      if (form) {
+        const answer = window.planetRenamed; let told = false;
+        window.planetRenamed = data => { // il gioco ricarica la pagina anche dopo un rifiuto: qui si legge prima la risposta
+          told = true; let x = data; try { if (typeof x === 'string') x = JSON.parse(x); } catch (e) { x = null; }
+          if (x && (x.status === false || x.status === 'failure' || x.errorbox?.failed || x.errors?.length)) return why(String(x.errorbox?.text || x.errors?.[0]?.message || 'nome non accettato'));
+          if (typeof answer === 'function') { try { answer(data); return; } catch (e) { /* ricarico io */ } }
+          location.replace(`${location.pathname}?page=ingame&component=overview&cp=${pid}`);
+        };
+        for (const f of form.querySelectorAll('#planetName, input[name="newPlanetName"]')) f.value = name;
+        if (typeof form.onsubmit === 'function' || window.jQuery) { form.addEventListener('submit', e => e.preventDefault()); form.requestSubmit(); await new Promise(ok => setTimeout(ok, 6000)); if (told) return; window.planetRenamed = answer; }
+      }
+    }
     const here = u => { try { const x = new URL(u.replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href); return x.origin === location.origin && x.pathname === location.pathname ? x.search.slice(1) : ''; } catch (e) { return ''; } };
     const box = [...document.scripts].map(x => x.textContent.match(/openPlanetRenameGiveupBox\s*\(\)\s*\{\s*openOverlay\(\s*["']([^"']+)["']/)?.[1]).find(Boolean), layer = (box && here(box)) || 'page=planetlayer'; // l'indirizzo della finestra lo dice la pagina stessa
     const send = async to => { // ogni invio consuma il codice della finestra: si rilegge ogni volta
