@@ -10,13 +10,14 @@
   const TEXTS = { 1: 'Ciao, sono online e ho visto il tuo attacco.', 2: 'Attacco visto: flotta e risorse partono prima che arrivi, non troverai niente.', 3: 'Ciao! Ti ho visto arrivare. Ti conviene richiamare la flotta.', 4: 'Mi attaccano su [{at}], impatto alle {h}. Se puoi, manda una difesa che arrivi 3-5 secondi prima: i detriti li dividiamo.' }; // stesso elenco in app.js
   // Perché il gioco ha detto no: lo racconta la pagina successiva, così il registro dell'autopilota è leggibile.
   const why = t => { try { sessionStorage.coachWhy = String(t).replace(/\s+/g, ' ').trim().slice(0, 160); } catch (e) { /* senza memoria di sessione resta solo il rifiuto */ } };
-  const answer = () => setTimeout(() => why([...document.querySelectorAll('#errorBoxNotifyContent, #errorBoxDecisionContent, #fadeBoxContent, .ui-dialog-content')].filter(x => x.offsetParent && x.textContent.trim()).map(x => x.textContent)[0] || 'nessuna risposta dal gioco'), 6000); // se l'ordine passa, la pagina cambia prima
+  let heard = ''; // l'avviso del gioco dura pochi secondi: si ascolta la sua risposta all'invio
+  const answer = () => setTimeout(() => why(heard || [...document.querySelectorAll('#errorBoxNotifyContent, #errorBoxDecisionContent, #fadeBoxContent, .ui-dialog-content')].filter(x => x.offsetParent && x.textContent.trim()).map(x => x.textContent)[0] || 'nessuna risposta dal gioco'), 6000); // se l'ordine passa, la pagina cambia prima
   // Struttura della pagina da mandare a chi sviluppa il coach: via script, codici, nomi, coordinate e numeri di giocatori e pianeti.
   const outline = (from, tag = args.get('component')) => {
     const root = (from || document.querySelector('#middle') || document.querySelector('#pageContent') || document.body).cloneNode(true), meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
     const names = [...['player-name', 'planet-name', 'alliance-name', 'alliance-tag', 'player-id', 'planet-id', 'alliance-id'].map(meta), ...[...document.querySelectorAll('.planet-name')].map(x => x.textContent.trim())].filter(x => x && x.length > 1).sort((a, b) => b.length - a.length);
     const clean = t => names.reduce((x, n) => x.split(n).join('•'), t).replace(/\d+:\d+:\d+/g, 'x:x:x').replace(/[0-9a-f]{16,}/gi, 'X').replace(/(cp|token|planetId|playerId|player|session)=[^&"'\s]+/gi, '$1=0').replace(/\s+/g, ' ');
-    root.querySelectorAll('script, style, svg, iframe, noscript, #planetList, #links, #chatBar, .planetlink, .playername, .coachAd').forEach(x => x.remove());
+    root.querySelectorAll('script, style, svg, iframe, noscript, #planetList, #links, #chatBar, #mmonetbar, #mmoNetbarSubmenu, #headerbarcomponent, #bannerSkyscrapercomponent, footer, .planetlink, .playername, .coachAd').forEach(x => x.remove());
     for (const x of [root, ...root.querySelectorAll('*')]) for (const a of [...x.attributes]) if (!/^(id|class|type|name|href|onclick|title|disabled|rel|value|data-.+)$/.test(a.name) || /player|planet|alliance|token/i.test(a.name) || /token|player|planet/i.test(x.getAttribute('name') || '') && a.name === 'value') x.removeAttribute(a.name); else a.value = clean(a.value).slice(0, 200);
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT), dead = []; while (w.nextNode()) if (w.currentNode.nodeType === 8) dead.push(w.currentNode); else w.currentNode.data = clean(w.currentNode.data);
     dead.forEach(x => x.remove()); return `[${tag}] ` + root.outerHTML.replace(/>\s+</g, '><').slice(0, 25000);
@@ -137,6 +138,14 @@
     const vars = t ? [...t.matchAll(/\b(?:var|let|const)\s+(\w+)\s*=\s*([^;\n]{0,300})/g)].slice(0, 60).map(x => /url/i.test(x[1]) ? `${x[1]}=${x[2].replace(/\\\//g, '/').replace(/https?:\/\/[^/"']+/g, '').replace(/[0-9a-f]{16,}/gi, 'X').replace(/\d{3,}/g, '0')}` : x[1]).join(' | ') : '';
     try { sessionStorage.coachOutline = outline(d.body, tag) + (vars ? `\nVARIABILI ${vars.slice(0, 4000)}` : ''); } catch (e) { /* resta senza pagina */ } throw new Error(`finestra del gioco diversa dal previsto${step ? ` (${step})` : ''}${/^esito/.test(tag) ? '' : ': non ho mandato niente'}`);
   }
+  // Valore di una variabile scritta negli script della pagina: oggetto diretto o testo dentro JSON.parse / parseJSON.
+  function packed(t, name) {
+    try {
+      const m = t.match(new RegExp(`\\b${name}\\s*=\\s*(?:(?:JSON\\.parse|(?:jQuery|\\$)\\.parseJSON)\\(\\s*(["'\`]))?`)); if (!m) return null; const from = m.index + m[0].length;
+      if (m[1]) { let i = from, o = ''; for (; i < t.length && t[i] !== m[1]; i++) o += t[i] === '\\' && /["'`\\/]/.test(t[i + 1]) ? t[++i] : t[i]; return JSON.parse(o); }
+      if (t[from] !== '{') return null; let deep = 0, text = false; for (let i = from; i < t.length; i++) { const c = t[i]; if (text) { if (c === '\\') i++; else if (c === '"') text = false; } else if (c === '"') text = true; else if (c === '{') deep++; else if (c === '}' && !--deep) return JSON.parse(t.slice(from, i + 1)); }
+    } catch (e) { /* formato diverso: si riporta la pagina */ } return null;
+  }
   function plain(q) { return fetch(`${location.pathname}?${q}`, { credentials: 'same-origin' }).then(x => x.text()); } // come aprire la pagina a mano
   // Paga con metà delle scorte al massimo, prima il cristallo che di solito avanza. Mai Onore, mai Materia Oscura.
   function payment(price, planets, mult) {
@@ -157,7 +166,7 @@
     const pick = (t, n) => t.match(new RegExp(`\\b${n}\\s*=\\s*("[^"]*"|\\{[^;\\n]*\\}|[^;\\n]+);`))?.[1], json = (t, n) => { try { return JSON.parse(pick(t, n) || 'null'); } catch (e) { return null; } };
     if (what & 1) {
       // l'indirizzo lo dà la pagina del Mercante, come fa il gioco: quello fisso resta di riserva
-      const shop = await web('page=ingame&component=traderOverview').catch(() => ''), where = shop.match(/traderUrls\s*=\s*\{[^}]*?["']?importexport["']?\s*:\s*("[^"]+"|'[^']+')/i)?.[1], at0 = where && new URL(where.slice(1, -1).replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href);
+      const door = document.querySelector('#links a[href*="component=trader" i], a.menubutton[href*="trader" i]')?.getAttribute('href'), at1 = door && new URL(door, location.href), to = at1 && at1.origin === location.origin && at1.pathname === location.pathname ? at1.search.slice(1) : 'page=ingame&component=traderOverview'; let shop = await plain(to).catch(() => ''); if (!/traderUrls/.test(shop)) shop = await web(to).catch(() => '') || shop; const where = shop.match(/traderUrls\s*=\s*\{[^}]*?["']?importexport["']?\s*:\s*("[^"]+"|'[^']+')/i)?.[1], at0 = where && new URL(where.slice(1, -1).replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href);
       const t = await web(at0 && at0.origin === location.origin && at0.pathname === location.pathname ? at0.search.slice(1) : 'page=ajax&component=traderimportexport', { show: 'importexport', ajax: 1 }), d = dom(t), price = digits(d.querySelector('.js_import_price')), planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), took = d.querySelector('.bargain_overlay'), open = took && !/display:\s*none/.test(took.getAttribute('style') || '');
       let token = json(t, 'token'); const act = async (a, b) => { const x = JSON.parse(await web(`page=ajax&component=traderimportexport&ajax=1&action=${a}&asJson=1`, { ...b, action: a, token, ajax: 1 })); token = x.newAjaxToken || x.newToken || token; if (x.error) throw new Error(String(x.message || 'offerta non accettata')); return x; };
       if (!token) { if (d.querySelector('#div_traderImportExport')) strange(d, 'mercante'); res.no = `contenitore: ${d.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) || 'pagina vuota'}`; try { strange(dom(shop), 'mercante', '', shop); } catch (e) { /* si conserva solo la struttura */ } }
@@ -221,9 +230,18 @@
     try {
     let done = false; for (let i = 0; i < 5 && !done && !over(); i++) { await new Promise(r => setTimeout(r, 1500)); t = await get0(Q); d = dom(t); one = row(d) || one; done = !!row(d)?.querySelector('.status.done'); } if (over()) return;
     token = ticket(t) || token; res.id = id; if (!done) { res.wait = 1; return; }
-    const u = one?.querySelector('sim-actions [data-target], button.overlay[data-target]')?.dataset.target, x = u && new URL(u, location.href); if (!x || x.origin !== location.origin || x.pathname !== location.pathname) strange(d, 'esitosimulatore', 'indirizzo dell\'esito', t);
-    const page = dom(await web(x.search.slice(1))), raw = page.querySelector('[data-raw-combatrounds]'), get = k => { try { return JSON.parse(raw?.getAttribute(`data-raw-${k}`) || 'null'); } catch (e) { return null; } }, last = get('combatrounds')?.at?.(-1)?.fleets;
-    await drop(); if (!Array.isArray(last)) strange(page, 'esitosimulatore', 'esito');
+    const U = [...new Set(['sim-actions button.overlay[data-target]', 'sim-actions [data-target], button.overlay[data-target], sim-actions a[href]'].flatMap(k => [...(one?.querySelectorAll(k) || [])]).map(e => e.dataset.target || e.getAttribute('href')))].filter(u => u && !/delete|remove|share|invite/i.test(u)).map(u => new URL(u, location.href)).filter(x => x.origin === location.origin && x.pathname === location.pathname).slice(0, 3); if (!U.length) strange(d, 'esitosimulatore', 'indirizzo dell\'esito', t);
+    // l'esito può arrivare un attimo dopo lo stato "finita", e per intero solo aprendo la pagina come a mano
+    let page, body = '', last, data, get; for (let k = 0; k < 3 && !last && !data && !over(); k++) { if (k) await new Promise(r => setTimeout(r, 1200)); for (const x of U) for (const open of [web, plain]) {
+      if (last || data || over()) break; const y = await open(x.search.slice(1)); if (y.length > body.length || !page) { body = y; page = dom(y); } const D = dom(y), raw = D.querySelector('[data-raw-combatrounds]'); get = k => { try { return JSON.parse(raw?.getAttribute(`data-raw-${k}`) || 'null'); } catch (e) { return null; } };
+      const F = get('combatrounds')?.at?.(-1)?.fleets; last = Array.isArray(F) ? F : null; const c = last ? null : packed(y, 'combatData'); data = Array.isArray(c?.combatRounds) && c.combatRounds.length ? c : null;
+    } }
+    await drop(); if (!last && !data) { if (!page) throw new Error('l\'esito non è arrivato in tempo'); page.body.prepend(...(one ? [one.cloneNode(true)] : [])); strange(page, 'esitosimulatore', 'esito', body); }
+    if (data) { // la pagina del simulatore tiene la battaglia in una variabile, un giro per volta
+      const R = data.combatRounds, sum = side => { const o = {}; for (const r of R) for (const [id, v] of Object.entries(r[`${side}LossesInThisRoundTotal`] || {})) o[id] = (o[id] || 0) + (Number(v) || 0); return o; }, left = side => Object.values(R.at(-1)[`${side}ShipsTotal`] || {}).reduce((a, v) => a + (Number(v) || 0), 0), a = left('attacker'), z = left('defender');
+      if (!R.some(r => r.attackerShipsTotal || r.attackerLossesInThisRoundTotal)) strange(page, 'esitosimulatore', 'perdite', body);
+      const pairs = o => Object.entries(o).map(([id, v]) => [Number(id), v]).filter(x => x[0] > 0 && x[1] > 0); res.A = pairs(sum('attacker')); res.D = pairs(sum('defender')); res.win = a > 0 && !z ? 'attacker' : z > 0 && !a ? 'defender' : 'draw'; return;
+    }
     const lost = side => last.filter(f => f.side === side).flatMap(f => f.technologies || []).map(y => [Number(y.technologyId), Number(y.destroyedTotal) || 0]); res.A = lost('attacker'); res.D = lost('defender'); res.win = get('result')?.winner || '';
     } catch (e) { await drop(); throw e; }
   }
@@ -547,6 +565,8 @@
           const w = land * 1000 - f.getDuration() * 1000 - serverNow(); if (!(w > -1500 && w < 16000)) { clearInterval(t); return why(w > 0 ? 'troppo presto per arrivare al secondo giusto' : 'troppo tardi per arrivare in tempo'); }
           if (w > 300) return;
         }
+        if (want.m === 15 && !(f.expeditionTime > 0)) { f.selectMission(15); if (!(f.expeditionTime > 0)) f.expeditionTime = 1; if (Number(f.mission) !== 15) return; } // con la missione già nell'indirizzo il gioco può lasciare a zero le ore di sosta e rifiutare
+        try { jQuery(document).ajaxComplete((e, x, o) => { if (!/action=sendFleet/.test(o?.url || '')) return; try { const y = JSON.parse(x.responseText); if (y.success !== true) heard = [y.errors?.[0]?.message || y.message || y.error || 'rifiutato senza motivo', y.errors?.[0]?.error].filter(Boolean).join(', codice '); } catch (z) { heard = `risposta non leggibile (${x.status})`; } }); } catch (e) { /* resta l'avviso a schermo */ }
         clearInterval(t); answer(); if (!land) rest(); b('sendFleet').click();
       } catch (e) { clearInterval(t); why('modulo Flotta: ' + e.message); }
     }, 300);
