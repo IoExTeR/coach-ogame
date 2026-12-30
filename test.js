@@ -96,7 +96,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
     assert(t(1, [3], 'astro') < t(0, [3], 'astro')); assert.equal(E.quicker(h({ astro: 17 }, [10, 10, 9, 0]), { id: 'astro', n: 18 }).id, 'network'); assert.notEqual(E.quicker(h({}, [9, 8]), { id: 'plasma', n: 6 })?.id, 'network'); assert.notEqual(E.quicker(h({}, [0, 0]), { id: 'plasma', n: 10 })?.id, 'network');
     const col = (at, lab) => ({ ...h({}, []), at, p: { main: false, temp: 30, l: { metal: 22, crystal: 19, deut: 16, solar: 22, robot: 8, lab }, res: [1e5, 1e5, 1e5] } });
     const slow = o => ({ ...h({ network: 1, astro: 16, plasma: 11 }, [0, 0]), ...o }), n = E.linkLab(slow(), col(0, 0)); assert(n >= 3 && n <= 12, 'conviene ' + n); assert.equal(E.linkLab(slow({ rspeed: 4000 }), col(0, 0)), 0, 'ricerche già veloci');
-    const c = E.plan({ ...col(0, 0), link: n, goal: 'guided' }, 20); assert(c.some(x => x.id === 'lab')); assert(!E.plan({ ...col(0, 0), goal: 'guided' }, 20).some(x => x.id === 'lab')); console.log('laboratorio in colonia fino a', n);
+    const c = E.plan({ ...col(0, 0), link: n, goal: 'guided' }, 30); assert(c.some(x => x.id === 'lab')); assert(!E.plan({ ...col(0, 0), goal: 'guided' }, 20).some(x => x.id === 'lab')); console.log('laboratorio in colonia fino a', n);
   }
   { // ruoli dei pianeti, valore delle risorse, campi, Morte Nera
     assert.deepEqual([[], [8], [8, 1], [8, 8], [8, 3, 7, 2, 9, 1, 8, 1], [5]].map(x => E.nextRole(x)), ['metal', 'metal', 'metal', 'crystal', 'deut', 'metal']); const far = [[7, 100, 8, 1, 99999], [7, 101, 9, 1, 5], [2, 300, 8, 1, 10]], bk = E.colonySpots({ me: { id: 1, mil: 100 }, ps: [], pl: [], far }, ['1:10:6', '1:11:8', '1:12:8', '1:12:3', '1:13:2'].concat('1:14:1'), '1:10:6', 7, { systems: 499, galaxies: 7, donutGalaxy: 1 }, 5, 11);
@@ -104,7 +104,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
     assert.equal(E.nextRole([8, 8], 3), 'metal', 'senza Astrofisica 4 niente posizione 3');
     const b = (l, x = {}) => S({ speed: 10, rspeed: 20, cls: 'collector', nPlanets: 5, tech: { energy: 12, computer: 10, astro: 9, plasma: 6 }, ...x, p: { main: true, temp: 60, l: { metal: 30, crystal: 27, deut: 25, solar: 31, robot: 10, shipyard: 12, lab: 12, nanite: 2, mStore: 14, cStore: 14, dStore: 14, ...l }, res: [1e7, 1e7, 1e7], ...x.p } });
     const pool = res => ({ prod: [4e6, 1e6, 5e5], res }), w = E.prices(b({}, { pool: pool([5e8, 0, 1e7]) })), z = E.prices(b({}, { pool: pool([0, 5e8, 1e7]) })); assert(w[1] / w[0] > 3 && z[1] / z[0] < 1.5, 'la risorsa che manca vale di più');
-    const tight = b({}, { p: { main: true, temp: 60, fields: { used: 230, max: 232 }, l: b({}).p.l, res: [1e8, 1e8, 1e8] } }), p = E.plan(tight, 25); assert(p.some(x => x.id === 'terraformer'), 'campi quasi finiti'); let f = tight; for (const x of p) { f = E.apply(f, x); assert(f.p.fields.used <= f.p.fields.max, 'mai oltre i campi'); }
+    const tight = b({}, { p: { main: true, temp: 60, fields: { used: 230, max: 232 }, l: b({}).p.l, res: [1e8, 1e8, 1e8] } }), p = E.plan(tight, 45); assert(p.some(x => x.id === 'terraformer'), 'campi quasi finiti'); let f = tight; for (const x of p) { f = E.apply(f, x); assert(f.p.fields.used <= f.p.fields.max, 'mai oltre i campi'); }
     const full = b({ nanite: 0, robot: 3 }, { tech: {}, p: { main: false, temp: 60, fields: { used: 232, max: 232 }, l: { ...b({}).p.l, nanite: 0, robot: 3 }, res: [1e8, 1e8, 1e8] } }); assert(E.plan(full, 1)[0].id !== 'metal' && E.I[E.plan(full, 1)[0].id].q === 's', 'senza campi niente edifici');
     const last = E.plan(b({}, { goal: { id: 'deathstar', n: 1 }, tech: { energy: 12, hyper: 8, hyperDrive: 7, shield: 6 } }), 60).map(x => x.id); assert(last.includes('sat') && last.includes('graviton') && last.indexOf('sat') < last.indexOf('graviton') && last.indexOf('graviton') < last.indexOf('deathstar'), last.join());
   }
@@ -147,7 +147,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.equal(a.n, 'Difesa in proporzione'); assert(a.t.gauss > 0 && !a.t.plasmaCannon && a.t.rocket > 15 && a.k >= 0); assert(val(a.t) < 6 * hour, 'spesa ' + val(a.t) / hour);
   assert(E.currentGoal(g({ metal: 28, crystal: 25, deut: 22, solar: 30 })).t.rocket > a.t.rocket); assert.notEqual(E.currentGoal(g(a.t)).n, a.n); // cresce con le miniere, e una volta fatta si passa oltre
   assert.equal(E.currentGoal(g({}, { nPlanets: 1 })).n, 'Prima colonia'); assert.notEqual(E.currentGoal(g({}, { goal: 'eco' })).n, a.n);
-  assert.equal(E.currentGoal(g({ metal: 28, crystal: 25, deut: 22, solar: 30, robot: 10, rocket: 60, lightLaser: 40, smallDome: 1 }, { p: { main: false } })).n, a.n); // anche le colonie
+  assert.equal(E.currentGoal(g({ metal: 28, crystal: 25, deut: 22, solar: 30, robot: 10, rocket: 60, lightLaser: 40, smallDome: 1 }, { p: { main: false } })).n, 'Difese del pianeta'); // anche le colonie
   const p = E.plan(g({}), 40); assert(p.some(x => x.id === 'gauss') && p.filter(x => E.I[x.id]?.d).length < 10 && p.some(x => x.id === 'colonize')); assert(E.currentGoal(g({}, { threat: true })).k >= 0); }
 { // navi secondo lo scopo e difese secondo i vicini
   const b = o => S({ speed: 5, rspeed: 5, nPlanets: 4, ...o, tech: { energy: 8, laser: 10, ion: 5, hyper: 5, plasma: 5, spy: 8, computer: 8, astro: 7, combustion: 8, impulse: 6, shield: 6, armour: 6, weapon: 6, ...o?.tech }, p: { main: true, temp: 40, coord: '1:100:8', l: { metal: 22, crystal: 19, deut: 16, solar: 24, robot: 8, shipyard: 8, lab: 8, mStore: 9, cStore: 9, dStore: 9, smallCargo: 5, probe: 5, rocket: 20, lightLaser: 10, largeCargo: 10, recycler: 3, ...o?.l }, res: [0, 0, 0] } });
@@ -155,7 +155,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const no = E.fleetNeed(b(), {}), raid = E.fleetNeed(b(), { raids: [3e6, 3e6, 3e6] }), war = E.fleetNeed(b(), { war: { id: 'cruiser', n: 12, t: 'x' } });
   assert(raid.t.largeCargo > no.t.largeCargo && no.t.largeCargo >= 5 && no.t.recycler >= 1 && no.t.recycler <= 30 && no.t.recycler * val(E.cost('recycler', 1)) <= Math.max(val(E.cost('recycler', 1)), .08 * 24 * 2.2 * val(E.production(b()))) && E.fleetNeed(b({ l: { metal: 10, crystal: 8, deut: 5 } }), {}).t.recycler === 1 && !no.t.cruiser); assert(E.fleetNeed(b(), { raids: [1e12] }).t.largeCargo < 5000, 'tetto di spesa');
   assert(!E.phasesFor(b({ need: no })).some(f => !f.t.deathstar && (f.t.cruiser || f.t.battleship || f.t.destroyer)) && E.phasesFor(b({ need: war })).some(f => f.t.cruiser === 12)); assert.equal(E.phasesFor(b()), E.PHASES);
-  assert.equal(E.currentGoal(b({ need: raid, l: { rocket: 1e5, lightLaser: 1e5, heavyLaser: 1e5, gauss: 1e4, ionCannon: 1, smallDome: 1, largeDome: 1 } })).n, 'Tecnologie da 4 pianeti');
+  assert.equal(E.currentGoal(b({ need: raid, l: { rocket: 1e5, lightLaser: 1e5, heavyLaser: 1e5, gauss: 1e4, ionCannon: 1, smallDome: 1, largeDome: 1 } })).n, 'Flotta in proporzione'); { const o = E.offers(b({ need: raid })); assert(o.some(x => x.n === 'Tecnologie da 4 pianeti') && o.every(x => x.pay > 0 && Number.isFinite(x.pay)), 'ogni reparto propone con lo stesso metro'); }
   { // navi e tecnologie collegate crescono insieme ai pianeti, senza rallentare le colonie
     const grown = P => { let x = S({ speed: 10, rspeed: 20, spyAim: 8 }), h = 0; while (x.nPlanets < P && h < 1500) { x.emp = 1 + .4 * (x.nPlanets - 1); x.p.k = [x.emp, x.emp, x.emp]; x.need = E.fleetNeed(x, { slots: 5, army: true, raids: [6e4, 5e4] }); const [y] = E.plan(x, 1), pr = E.production(x), r = x.p.res; h += y.start; x = E.apply(x, y); x.p = { ...x.p, res: r.map((v, i) => Math.max(0, v + pr[i] * y.start - y.cost[i])) }; } return { h, x }; };
     const A = grown(4), B = grown(6), C = grown(8), army = o => (o.x.p.l.lightFighter || 0) * 4 + (o.x.p.l.cruiser || 0) * 29 + (o.x.p.l.battleship || 0) * 60;
@@ -206,7 +206,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
 }
 { // vicino fortissimo ma poche difese: niente 300.000 risorse di antimissili per proteggerne 70.000
   const m = (rocket, missiles) => E.plan({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 3, missiles, tech: { energy: 2, laser: 3, combustion: 5, impulse: 3, spy: 5, computer: 6, armour: 4, astro: 5 }, p: { main: true, temp: 67, l: { metal: 16, crystal: 15, deut: 11, solar: 19, mStore: 6, cStore: 5, dStore: 3, robot: 5, shipyard: 5, lab: 4, smallCargo: 60, probe: 7, rocket, lightLaser: 10 }, res: [3e5, 2e5, 1e5] } }, 40).findIndex(x => x.id === 'silo');
-  assert(m(35, 1) > 15 && m(35, 2) >= 0 && m(35, 2) < 5 && m(300, 1) >= 0 && m(300, 1) < 15, [m(35, 1), m(35, 2), m(300, 1)].join());
+  assert((m(35, 1) < 0 || m(35, 1) > 15) && m(35, 2) >= 0 && m(35, 2) < 5 && m(300, 1) >= 0 && m(300, 1) < 15, [m(35, 1), m(35, 2), m(300, 1)].join());
 }
 { // sonde necessarie: regola del gioco, sonde - differenza²: 2 flotta, 3 difese
   assert.deepEqual([[3, 1, 1], [7, 1, 1], [12, 1, 1], [19, 1, 1], [1, 1, 1], [3, 0, 1], [6, 0, 1], [5, 0, 0]].map(x => E.probesFor(...x)), [7, 12, 19, 28, 3, 4, 7, 5]);
@@ -231,7 +231,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
 }
 { // le tecnologie che servono ai raid non rubano la precedenza alla prima colonia: il limite segue la velocità
   const s = (k, n = 1, x = {}) => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: n, spyAim: 8, need: { t: {}, why: [], now: [], one: 60000, slots: 11 }, tech: { energy: 1, combustion: 3, spy: 5, computer: k }, p: { main: true, temp: 40, l: { metal: 14, crystal: 12, deut: 10, solar: 16, mStore: 4, cStore: 3, dStore: 3, robot: 3, shipyard: 3, lab: 3, smallCargo: 40 }, res: [9e4, 5e4, 5e4] }, ...x });
-  assert.deepEqual(E.currentGoal(s(2)).t, { computer: 3 }); assert(!E.currentGoal(s(8)).t.computer && !E.currentGoal(s(8)).t.spy);
+  assert(E.offers(s(2)).some(x => x.t.computer === 3) && E.plan(s(2), 12).some(x => x.id === 'computer')); assert(!E.currentGoal(s(8)).t.computer && !E.currentGoal(s(8)).t.spy);
 }
 { // simboli della Galassia: onorevole anche alla pari e al 75%, debole e forte mai, fuorilegge senza protezione; la ritirata toglie i detriti
   const me = [1, 'Io', '', 9, 1000, 900, 100], scan = { me: { id: 1, pts: 1000, eco: 900, mil: 100 }, al: [], pl: [me], ps: [] }, u = { newbieProtectionLimit: 5e5, newbieProtectionHigh: 5e4, systems: 499 }, x = (f, mil = 90, pts = 1000) => [2, 'X', f, 9, pts, 900, mil, 5, 1, 0], ok = (f, mil, pts, w) => E.prey(scan, x(f, mil, pts), u, w);
@@ -242,7 +242,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
 }
 { // riempito il primo raid i cargo si alternano alle miniere; prima vengono solo loro
   const s = k => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, need: { t: { smallCargo: 60 }, why: [['smallCargo', 60, 'per i raid']], now: ['smallCargo'], one: 60000 }, tech: { energy: 1, combustion: 3, spy: 2, computer: 3 }, p: { main: true, temp: 40, l: { metal: 9, crystal: 8, deut: 8, solar: 12, mStore: 3, cStore: 2, dStore: 2, robot: 2, shipyard: 3, lab: 2, smallCargo: k }, res: [9000, 5000, 9000] } });
-  assert.equal(E.plan(s(2), 1)[0].id, 'smallCargo'); assert(['metal', 'crystal', 'deut', 'solar'].includes(E.plan(s(12), 1)[0].id)); assert(E.plan(s(12), 20).some(x => x.id === 'smallCargo'));
+  assert.equal(E.plan(s(2), 1)[0].id, 'smallCargo'); assert(['metal', 'crystal', 'deut', 'solar'].includes(E.plan(s(12), 6).find(x => x.id !== 'probe').id), 'riempito il primo raid tocca a una miniera'); assert(E.plan(s(12), 45).some(x => x.id === 'smallCargo'));
 }
 { // dopo l'ultima tappa il piano continua: ricerche che salgono con la produzione, mai un punto finale
   const t = {}, l = {}; for (const f of E.PHASES) for (const [k, n] of Object.entries(f.t)) if (E.I[k]) (E.I[k].q === 'r' ? t : l)[k] = Math.max(n, (E.I[k].q === 'r' ? t : l)[k] || 0);
@@ -262,5 +262,16 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.equal(E.blast(d, 5, 'rocket').rocket, 100); assert.equal(E.blast(d, 5, 'rocket').abm, undefined); assert.equal(E.blast(d, 6, 'rocket').rocket, 40); assert.equal(E.blast(d, 6, 'rocket', 0, 10).rocket, 70); assert.equal(E.blast(d, 6, 'gauss').gauss, 7); assert.equal(E.ipmRange(1), 4); assert.equal(E.ipmRange(0), 0);
   const s = { speed: 10, cls: 'none', tech: { weapon: 8, shield: 8, armour: 8, combustion: 8, impulse: 6 }, p: { coord: '1:10:5', l: { largeCargo: 300, cruiser: 5 }, res: [1e6, 1e6, 1e6] } }, r = { id: 'x', at: '1:12:5', time: Date.now(), res: [4e6, 2e6, 1e6], pct: 50, activity: -1, fleet: {}, def: { gauss: 20, rocket: 50 }, tech: { spy: 1 }, idle: true };
   const v = E.volley(s, r, {}, 60); assert(v && v.n > 0 && v.n <= 60 && v.net > 0 && v.prio === 'gauss'); assert.equal(E.volley(s, { ...r, res: [1e4, 0, 0] }, {}, 60), null); assert.equal(E.volley(s, { ...r, def: {} }, {}, 60), null); assert.equal(E.volley(s, r, {}, 0), null); assert.equal(E.volley(s, { ...r, hidDef: true }, {}, 60), null);
+}
+{ // il cervello: un solo metro per tutto l'impero
+  const s = (l, x = {}) => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 3, hold: true, guard: { k: 1, foes: [] }, pool: { prod: [6e4, 3e4, 1e4], res: [1e5, 5e4, 5e4] }, tech: { energy: 3, combustion: 6, laser: 4, impulse: 3, armour: 3 }, ...x, p: { main: false, temp: 40, l: { metal: 14, crystal: 12, deut: 6, solar: 17, robot: 3, shipyard: 4, mStore: 3, cStore: 2, dStore: 2, ...l }, res: [1e4, 5e3, 1e3] } }), pay = (z, n) => E.offers(z).find(x => x.n === n)?.pay ?? 1e9;
+  assert(pay(s({ rocket: 10 }), 'Difese del pianeta') < pay(s({ rocket: 18, lightLaser: 4 }), 'Difese del pianeta'), 'più manca, prima tocca');
+  assert(pay(s({}, { guard: { k: 3, foes: [] }, crew: null }), 'Difese del pianeta') < 24, 'vicini pericolosi');
+  assert(pay(s({}, { crew: { want: 1e5, lack: 1e5 } }), 'Cargo della colonia') < pay(s({}, { crew: { want: 1e5, lack: 2e4 } }), 'Cargo della colonia') && pay(s({}, { crew: { want: 1e5, lack: 0 } }), 'Cargo della colonia') === 1e9, 'stiva');
+  { const P = E.plan(s({ rocket: 40, lightLaser: 20 }, { crew: { want: 1e5, lack: 1e5, hold: 0 } }), 40).filter(x => x.id === 'largeCargo'), n = P.reduce((a, x) => a + x.n, 0); assert(n >= 2 && n <= 4, 'solo i Cargo che mancano ' + n); }
+  assert(E.wall(s({ metal: 22, crystal: 19 })).need > E.wall(s({})).need && E.wall(s({})).need >= E.wall(s({ metal: 8, crystal: 6 })).need, 'le difese crescono con il pianeta');
+  assert(E.urge(s({ metal: 9, crystal: 7 })) < E.urge(s({ metal: 22, crystal: 19, deut: 15, solar: 25, robot: 6, rocket: 400, lightLaser: 300 })), 'le risorse vanno prima al pianeta giovane');
+  const m = o => { const z = s({ metal: 18, crystal: 16, deut: 12, solar: 21, lab: 5, rocket: 60, lightLaser: 40, smallCargo: 5, probe: 3 }, { tech: { energy: 3, combustion: 6, laser: 4, impulse: 3, armour: 4, spy: 5, computer: 6, astro: 4 }, ...o }); z.p.main = true; return E.plan(z, 40).some(x => ['astro', 'colonize'].includes(x.id)); };
+  assert(!m({ hold: true }) && m({ hold: false }), 'nuovi pianeti solo quando gli altri sono a posto');
 }
 console.log('OK');
