@@ -1910,9 +1910,10 @@ function decide() {
     });
     // le navi rimaste sparse dopo un salvataggio tornano insieme: divise non attaccano e non si proteggono
     const base = onMoon(fi) ? fi : h, hotBase = (st.foes || []).some(x => x.to === st.planets[base].coord && x.m !== 6 && !x.gone && now - x.at < 3 * H);
-    if (quietly && !hotBase && !st.ops?.length) st.planets.forEach((p, i) => {
-      if (i === base || p.drop || !p.seen?.metal || T.some(t => t.to === p.coord)) return;
-      const s2 = seat(i), more = i === fi || gone[i] || out.some(t => t.t.startsWith('Porta a') && t.t.endsWith(' di ' + p.name)) ? 0 : crewExtra(i), sh = Object.fromEntries(Object.entries(flyable(s2)).map(([id, n]) => [id, i === fi || !CARGO.includes(id) ? n : id === 'largeCargo' ? more : 0]).filter(x => x[1] > 0)), f = total(sh) && flight(s2, sh, distance(coord(p.coord), coord(st.planets[base].coord), u), 100, false, u); // i cargo di una colonia restano a lei, tranne quelli in più
+    const inAir = st.ops?.length > 0; // con un attacco in volo restano ferme le navi da guerra, non i Cargo in più di una colonia: di attacchi in volo ce n'è quasi sempre uno
+    if (quietly && !hotBase) st.planets.forEach((p, i) => {
+      if (i === base || (inAir && i === fi) || p.drop || !p.seen?.metal || T.some(t => t.to === p.coord)) return;
+      const s2 = seat(i), more = i === fi || gone[i] || out.some(t => t.t.startsWith('Porta a') && t.t.endsWith(' di ' + p.name)) ? 0 : crewExtra(i), sh = Object.fromEntries(Object.entries(flyable(s2)).map(([id, n]) => [id, i === fi || !CARGO.includes(id) ? (inAir ? 0 : n) : id === 'largeCargo' ? more : 0]).filter(x => x[1] > 0)), f = total(sh) && flight(s2, sh, distance(coord(p.coord), coord(st.planets[base].coord), u), 100, false, u); // i cargo di una colonia restano a lei, tranne quelli in più
       if (f && f.fuel <= s2.p.res[2] && msu(worth(sh)) > 20 * f.fuel) add(i === fi ? 755 : 640, `Riunisci la flotta: da ${p.name}`, `${shipText(sh)}. Tutte su ${st.planets[base].name} attaccano, trasportano e si salvano insieme.`, prep('Prepara lo schieramento', i, st.planets[base].coord, onMoon(base) ? 3 : 1, 4, sh, 'Controlla Schieramento|Poi premi Invia tu', { speed: 10, res: [0, 0, 0] }), undefined, undefined, i === fi ? undefined : hauls(sh, s2) * (msu(prodAll()) > 0 && CARGO.every(id => !(l[id] > 0)) ? 1 : .3), base);
     });
   }
