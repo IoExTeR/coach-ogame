@@ -79,17 +79,52 @@ public class Pilot extends Service {
         host = Alarms.prefs(this).getString("host", "");
         if (host.isEmpty()) { end("Entra una volta nel tuo universo.", 0); return START_NOT_STICKY; }
         core = Core.get(this);
-        web = new WebView(this);
-        web.getSettings().setJavaScriptEnabled(true); web.getSettings().setDomStorageEnabled(true);
-        web.getSettings().setAllowFileAccess(false); web.getSettings().setAllowContentAccess(false);
-        web.layout(0, 0, 1080, 2000);
-        web.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return !"https".equals(r.getUrl().getScheme()); }
-            @Override public void onPageFinished(WebView v, String url) { if (over) return; moved = true; main.removeCallbacksAndMessages("read"); main.postAtTime(Pilot.this::read, "read", SystemClock.uptimeMillis() + 2500); } // gli eventi arrivano poco dopo la pagina
-        });
+        web = page();
         main.postDelayed(() -> end("Giro interrotto: troppo lento.", 0), 4 * MIN);
         ready();
         return START_NOT_STICKY;
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private WebView page() {
+        WebView w = new WebView(this); WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        s.setSupportMultipleWindows(true); s.setJavaScriptCanOpenWindowsAutomatically(true); // la lobby apre l'universo in una finestra nuova
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+        w.layout(0, 0, 1080, 2000);
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView from, boolean dialog, boolean gesture, Message result) {
+                if (over || !entering || lobby != null) return false; // solo la finestra dell'universo, solo mentre si rientra
+                lobby = web; web = page(); ((WebView.WebViewTransport) result.obj).setWebView(web); result.sendToTarget(); return true;
+            }
+        });
+        w.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { String k = r.getUrl().getScheme(); return !"https".equals(k) && !(entering && "about".equals(k)); }
+            @Override public void onPageFinished(WebView v, String url) { if (over || entering || v != web) return; moved = true; main.removeCallbacksAndMessages("read"); main.postAtTime(Pilot.this::read, "read", SystemClock.uptimeMillis() + 2500); } // gli eventi arrivano poco dopo la pagina
+        });
+        return w;
+    }
+
+    // Di notte il gioco azzera le sessioni. L'accesso alla lobby resta salvato sul telefono: si preme lo stesso pulsante "Ultima partita" che premeresti tu.
+    // Il testo va controllato: senza account lo stesso pulsante ne crea uno su un server nuovo.
+    // Mai password: se la lobby chiede di accedere si ferma e avvisa. Al massimo ogni due ore, per non scollegarti se stai giocando altrove.
+    static final String LOBBY = "lobby.ogame.gameforge.com", ENTER = "(()=>{const b=[...document.querySelectorAll('#joinGame button')].find(x=>!x.closest('a')&&!x.disabled&&/ultima partita|last played/i.test(x.textContent));if(!b)return'no';b.click();return'si'})()";
+    private WebView lobby; private boolean entering, knocked; private int knocks;
+    static boolean mayEnter(Context c) { return on(c) && System.currentTimeMillis() - Alarms.prefs(c).getLong("entered", 0) > 120 * MIN; }
+    private void enter() {
+        entering = true; knocked = false; knocks = 0; send = false; acted = false; main.removeCallbacksAndMessages("watch"); main.removeCallbacksAndMessages("read");
+        Alarms.prefs(this).edit().putLong("entered", System.currentTimeMillis()).apply();
+        web.loadUrl("https://" + LOBBY + "/it_IT/hub"); main.postDelayed(this::knock, 5000);
+    }
+    private void knock() {
+        if (over) return; Uri u = web.getUrl() == null ? Uri.EMPTY : Uri.parse(web.getUrl());
+        if (host.equals(u.getHost()) && "/game/index.php".equals(u.getPath())) {
+            entering = false; if (lobby != null) { lobby.destroy(); lobby = null; }
+            core.js("typeof pilotNote=='function'&&pilotNote('Il gioco ti aveva disconnesso: sono rientrato da solo.')"); CookieManager.getInstance().flush(); open("overview", 0); return;
+        }
+        if (++knocks > 24) { end("La sessione del gioco è scaduta: riapri OGame dal coach.", 1); return; }
+        if (!knocked && LOBBY.equals(u.getHost())) web.evaluateJavascript(ENTER, r -> { if ("\"si\"".equals(r)) knocked = true; });
+        main.postDelayed(this::knock, 2500);
     }
 
     /** Aspetta che la pagina del coach sia pronta, se il processo è appena partito. */
@@ -107,8 +142,9 @@ public class Pilot extends Service {
     private void watch() { main.removeCallbacksAndMessages("watch"); main.postAtTime(() -> { if (!moved) { send = false; step(); } }, "watch", SystemClock.uptimeMillis() + 20000); }
 
     private void read() {
-        if (over) return;
+        if (over || entering) return;
         String at = web.getUrl() == null ? null : Uri.parse(web.getUrl()).getHost();
+        if (!host.equals(at) && mayEnter(this)) { enter(); return; }
         if (!host.equals(at)) { end("La sessione del gioco è scaduta: riapri OGame dal coach.", 1); return; }
         if (send) { // la pagina Flotta è pronta: il lettore compila, controlla e invia
             send = false; acted = true; moved = false; web.evaluateJavascript("window.coachSend=true;" + core.reader, r -> watch()); return;
@@ -153,6 +189,7 @@ public class Pilot extends Service {
         if (next == 1) Guard.lost(this, why); else Guard.found(this);
         if (on(this)) { if (sharpAt > 0) at(this, Math.max(sharpAt, System.currentTimeMillis() + 3000), true); else schedule(this, next > 2 ? next - 2 : next == 2 ? 1 : 30); }
         CookieManager.getInstance().flush();
+        if (lobby != null) { lobby.stopLoading(); lobby.destroy(); lobby = null; }
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
         if (lock != null && lock.isHeld()) lock.release();
         if (MainActivity.visible) MainActivity.refresh.run();

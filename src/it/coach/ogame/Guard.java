@@ -39,7 +39,7 @@ final class Guard {
         String agent = WebSettings.getDefaultUserAgent(c);
         new Thread(() -> {
             try { check(c, base, agent); Alarms.prefs(c).edit().putInt("guardFail", 0).apply(); }
-            catch (Expired e) { fail(c, "La sessione del gioco è scaduta: riapri OGame dal coach.", 1); }
+            catch (Expired e) { if (Pilot.mayEnter(c)) { state(c, false, "Il gioco ti ha disconnesso: provo a rientrare."); Pilot.schedule(c, 0); } else fail(c, "La sessione del gioco è scaduta: riapri OGame dal coach.", 1); }
             catch (IOException | JSONException | RuntimeException e) { android.util.Log.e("Coach", "guardia", e); fail(c, "Il gioco non risponde: controlla internet.", 3); }
             finally { done.finish(); }
         }).start();
