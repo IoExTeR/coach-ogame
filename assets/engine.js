@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 81; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 82; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -306,6 +306,7 @@ function scoutTech(s) {
 // Più bersagli che posti in volo: ogni livello di Tecnologia informatica è un raid in più, sempre in volo.
 function slotTech(s) {
   const n = lvl(s, 'computer') + 1; if (!(s.need?.slots > n) || n > 10 || missing(s, I.computer.p).length || msu(cost('computer', n).map((x, i) => Math.max(0, x - Math.max(0, (s.p.res?.[i] || 0) - caps(s)[i] * .5)))) > AFFORD * 2 / (s.speed || 1) * msu(production(s))) return null; // oltre, un posto in più rende meno di una colonia: in simulazione a velocità 10 i pianeti arrivano prima e il bottino non cala
+  if (s.nPlanets > 1) { const b = bestMine(s); if (b.id === 'astro' && b.payback < 12 && cost('computer', n)[1] > cost('astro', b.n)[1]) return null; } // un pianeta che si ripaga in poche ore e chiede meno cristallo passa prima del posto in volo
   return { n: 'Più flotte in volo', why: `Ci sono più bersagli da raccogliere che posti in volo: ne servono ${s.need.slots}. Ogni livello ne aggiunge uno.`, h: AFFORD * 2 * s.speed, t: { computer: n } };
 }
 // Quante navi da guerra ripagano se stesse contando TUTTI i bersagli che aprono, non uno solo. L = [{ at, need: [{ id, n, gain, lost }] }], trips = attacchi al giorno possibili.
@@ -336,6 +337,15 @@ function keepUp(s) {
     const n = lvl(s, id) + 1, c = msu(cost(id, n)), war = ['weapon', 'shield', 'armour'].includes(id); if (off(id) || !able(id)) continue;
     // con una flotta grande un livello in più vale quanto le navi che sostituisce, oltre il minimo dato dai pianeti
     if ((n <= aim && c <= prod) || (army > 0 && c < army * (war ? .02 : .012) / (1 + .1 * n) && c <= prod)) if (!best || c < best.c) best = { id, n, c };
+  }
+  // Armi, scudi o navi previste ma ancora chiuse: si apre un requisito alla volta, il ramo che costa meno, quando tutto il ramo vale poche ore dell'impero. Senza questo resterebbero solo caccia leggeri
+  if (!best && p > 2) {
+    let road = null; const cap = bestMine(s).payback < 12 ? .25 : 3; // con un pianeta o una miniera che si ripagano in mezza giornata si aprono solo i rami da pochi minuti
+    for (const [id, n] of [['weapon', 1], ['shield', 1], ...['cruiser', 'battleship', 'bomber', 'battlecruiser', 'destroyer'].filter(x => s.need.t[x]).map(x => [x, 1])]) {
+      if (lvl(s, id) >= n || able(id)) continue; const chain = missing(s, I[id].p), c = chain.reduce((a, x) => a + msu(cost(x.id, x.n)), 0), x = chain.find(x => !missing(s, I[x.id].p || {}).length && !off(x.id));
+      if (x && c <= cap * prod && msu(cost(x.id, x.n)) <= prod && (!road || c < road.c)) road = { id, x, c };
+    }
+    if (road) return { n: `Verso ${I[road.id].n}`, why: `Serve per sbloccare ${I[road.id].n}: la flotta madre cresce con navi di ogni tipo, non solo caccia.`, h: 2 * s.speed, t: { [road.x.id]: road.x.n } };
   }
   if (best) return { n: `Tecnologie da ${p} pianeti`, why: 'Armi, scudi, corazze e motori salgono insieme ai pianeti: una flotta che cresce con tecnologie ferme perde navi per niente.', h: 2 * s.speed, t: { [best.id]: best.n } };
   // finché una miniera si ripaga in mezza giornata, prima di lei passano solo i Cargo per i raid pronti e per le colonie
@@ -620,6 +630,13 @@ function startable(s, steps, busy = {}, fill = false, can = null) {
     const lot = defence(s).list.map(x => { const c = cost(x.id, 1), n = Math.min(x.n - x.have, ...c.map((v, i) => v ? Math.floor((res[i] - ships[i]) / v) : Infinity)); return { id: x.id, n, cost: cost(x.id, Math.max(0, n)), start: 0, spare: true, why: 'Risorse che avanzano al piano: protette in difese invece che ferme a terra' }; })
       .filter(x => x.n > 0 && msu(x.cost) >= .25 * msu(production(s)) && !s.skip?.has(x.id)).sort((a, b) => msu(b.cost) - msu(a.cost))[0];
     if (lot) { out.s = { ...lot, dur: duration(s, lot.id, lot.n) }; res = res.map((x, i) => x - lot.cost[i]); }
+  }
+  // Metallo che sta per riempire il deposito mentre il piano aspetta altro: dopo la miniera si ferma e la risorsa è persa. Diventa navi della flotta prevista, con poco cristallo, oppure Lanciamissili
+  const left = s.p.res[0] - used[0] - (out.s?.spare ? out.s.cost[0] : 0), top = caps(s)[0];
+  if (can && !out.s && !(busy.s > 0) && !busy.site && !['shipyard', 'nanite'].includes(out.b?.id) && s.p.l.shipyard > 0 && s.goal !== 'eco' && left > .8 * top && !steps.some(x => I[x.id]?.q === 's' && !I[x.id].d && x.start < 6 && x.cost[0] > .3 * left)) { // un lotto grosso di navi già in programma: il metallo aspetta lui
+    const over = left - .6 * top, drop = [over, Math.min(s.p.res[1] - used[1], pr[1] * .3), s.p.res[2] - used[2]], fit = id => Math.min(...cost(id, 1).map((v, i) => v ? Math.floor(drop[i] / v) : Infinity));
+    const lot = ['cruiser', 'battleship', 'lightFighter', 'rocket'].filter(id => can({ id }) && !s.skip?.has(id) && !s.skip?.has('s') && !missing(s, I[id].p || {}).length).map(id => ({ id, n: Math.min(fit(id), id === 'rocket' ? Math.max(0, 2 * (defence(s).list.find(x => x.id === id)?.n || 0) - lvl(s, id)) : (s.need?.t[id] || 0) - lvl(s, id)) })).find(x => x.n > 0 && x.n * cost(x.id, 1)[0] > .02 * top);
+    if (lot) { out.s = { ...lot, cost: cost(lot.id, lot.n), start: 0, dur: duration(s, lot.id, lot.n), spare: true, why: 'Il deposito di metallo si sta riempiendo: meglio navi e difese che una miniera ferma' }; res = res.map((x, i) => Math.max(0, x - out.s.cost[i])); }
   }
   if (fill && !out.r && !(busy.r > 0) && !busy.lab && out.b?.id !== 'lab') { const x = filler({ ...s, p: { ...s.p, res: res.map((v, i) => Math.max(v, s.p.res[i] - (out.b?.cost[i] || 0) - (out.s?.cost[i] || 0))) } }, steps); if (x) out.r = x; }
   return out;

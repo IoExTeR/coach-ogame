@@ -921,7 +921,8 @@ function inspect(now) {
   const clear = id => { st.pilotSkip = Object.fromEntries(Object.entries(st.pilotSkip || {}).filter(x => !x[0].startsWith(id + '.'))); }, war = threats().some(assault);
   st.planets.forEach((p, i) => {
     if (doomed(i) || p.drop) return; if (unread(i).length) return bad('read' + p.pid, 40, `${p.name}: non riesco a leggere ${unread(i).join(', ')}`, () => clear(p.pid));
-    const s = sim(i), P = planFor(i, 20).filter(auto), busy = busyOn(i), go = startable(s, P, busy, i === home(), auto), hour = msu(production(s).map(x => Math.max(0, x))), pile = msu(p.res);
+    const s = sim(i), P = planFor(i, 20).filter(auto), busy = busyOn(i), go = startable(s, P, busy, i === home(), auto), hour = msu(production(s).map(x => Math.max(0, x))), goal = P.find(x => ['b', 'r'].includes(I[x.id]?.q) && x.start > 0 && x.start < 3), // si sta mettendo da parte per questo: non è roba dimenticata
+      pile = Math.max(0, msu([p.res[0], p.res[1], Math.min(p.res[2], capacity(p.l.dStore) / 2)].map((v, k) => Math.max(0, v - (goal?.cost[k] || 0))))); // il deuterio in eccesso non si può spendere in fretta: contarlo faceva sprecare i risparmi in cose piccole
     for (const [q, n] of [['b', 'costruzioni'], ['r', 'ricerca']]) if (does(q) && (q === 'b' || i === home()) && !(busy[q] > 0)) {
       if (go[q]) bad(q + p.pid, 25, `${p.name}: ${n} ferma con ${label(go[q])} pagabile`, () => { clear(p.pid); p.seen = {}; }); // blocchi tolti e pagine rilette da capo
       else if (pile > 6 * hour && P.some(x => I[x.id]?.q === q && x.cost.every((c, k) => c <= p.res[k]))) bad(q + 'x' + p.pid, 45, `${p.name}: ${n} ferma con le risorse per lavorare`, () => { p.push = now + 30 * MINUTE; });
@@ -1642,7 +1643,15 @@ function decoy(i, sec) {
 // Colonia nata troppo piccola: per tre giorni non ci si spende niente e si aspetta la tua scelta, poi si costruisce comunque.
 const doomed = i => { const p = st.planets[i]; if (p?.drop) return i !== home(); if (!p || p.keep || planetView(p, i === home(), i === bunkerAt()).v !== 'drop') return false; p.dropAt ||= Date.now(); return Date.now() - p.dropAt < 72 * H; };
 // Cargo di stanza: una colonia senza navi non può portare via niente quando la attaccano. Quanta stiva le manca per circa tre ore di produzione, contando i Cargo già in arrivo con uno schieramento.
-const crewWant = i => { const hour = production(sim(i)).reduce((a, b) => a + Math.max(0, b), 0); return Math.max(3 * hour, Math.min(st.planets[i].res.reduce((a, b) => a + b, 0), 6 * hour)); };
+// La stiva segue la crescita: conta la produzione con le miniere che il piano finisce entro un giorno, non solo quella di adesso.
+const aheadOf = {};
+function ahead(i) {
+  const p = st.planets[i], now = Date.now(), key = MINES.map(id => p.l[id] || 0).join(), old = aheadOf[p.pid]; if (old?.key === key && now - old.at < 30 * MINUTE) return old.v; // il piano è lungo da calcolare: si rifà quando una miniera sale o ogni mezz'ora
+  const now0 = sim(i), all = y => production(y, true).reduce((a, b) => a + Math.max(0, b), 0); let s = now0;
+  for (const x of planFor(i, 20)) if (MINES.includes(x.id) && x.start < 24 && x.n > lvl(s, x.id)) s = withLevel(s, x.id, x.n);
+  return (aheadOf[p.pid] = { key, at: now, v: Math.max(all(now0), all(s)) }).v;
+}
+const crewWant = i => { const hour = ahead(i); return Math.max(3 * hour, Math.min(st.planets[i].res.reduce((a, b) => a + b, 0), 6 * hour)); };
 // I pesanti fermi su una colonia oltre una volta e mezza quello che le serve: alla madre fanno attacchi, qui niente.
 function crewExtra(i) {
   const p = st.planets[i]; if (i === home() || i === mainFleet() || !p?.seen?.largeCargo || p.drop) return 0;
@@ -1802,7 +1811,7 @@ function decide() {
     }
     // 11. i pianeti lavorano insieme: il centro manda ciò che serve a costruire, le colonie portano al centro ciò che avanza
     const wants = (i, n) => planFor(i, 8).filter(x => I[x.id]?.q === 'b').slice(0, n).reduce((a, x) => a.map((v, k) => v + x.cost[k]), [0, 0, 0]), sent = i => ev.some(x => !x.back && x.m === 3 && x.from === st.planets[i].coord), quietly = toSleep >= 1 || watched();
-    const next = planFor(h, 6).find(x => I[x.id]?.q !== 's'), keep = next?.cost || [0, 0, 0], given = {}; // risorse già promesse a un altro volo di questo elenco
+    const near = planFor(h, 6).filter(x => I[x.id] && I[x.id].q !== 's').filter((x, k) => !k || (x.id === 'astro' && x.start < 2)), keep = near.reduce((a, x) => a.map((v, k) => v + x.cost[k]), [0, 0, 0]), given = {}; // risorse già promesse a un altro volo di questo elenco
     const spare = j => st.planets[j].res.map((x, k) => x - (j === h ? keep : wants(j, 2))[k] - (given[j]?.[k] || 0));
     const from = i => [h, ...st.planets.map((_, j) => j).filter(j => j !== h && j !== i && !doomed(j) && (st.planets[j].l.metal || 0) >= 14 && seat(j).p.l.largeCargo > 0)].filter(j => j !== i);
     st.planets.forEach((p, i) => {

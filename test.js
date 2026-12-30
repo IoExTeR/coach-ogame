@@ -192,7 +192,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const rich = { ...w, p: { ...w.p, res: [2e6, 3e5, 9e4] } }, far = [{ id: 'computer', n: 7, cost: [0, 9e5, 9e5], start: 9 }], any = () => true, lot = E.startable(rich, far, {}, false, any).s;
   assert(E.I[lot.id].d && lot.cost.every((x, i) => x <= rich.p.res[i]) && lot.cost[1] === 0, 'il cristallo messo da parte non si tocca'); assert.deepEqual(E.startable(rich, far), {});
   assert(!E.startable(rich, far, { s: 1 }, false, any).s && !E.startable(rich, far, { site: 1 }, false, any).s && !E.startable(rich, far, {}, false, x => x.id !== 'rocket').s);
-  assert(!E.startable(rich, [{ id: 'battleship', n: 50, cost: [2.25e6, 7.5e5, 0], start: 5 }], {}, false, any).s, 'il metallo aspetta le navi'); }
+  assert(!E.startable(rich, [{ id: 'battleship', n: 50, cost: [2.25e6, 7.5e5, 0], start: 5 }], {}, false, any).s, 'il metallo aspetta le navi');
+  // deposito quasi pieno e difese già a misura: il metallo in più non resta fermo, e il cristallo del piano quasi non si tocca
+  const full = { ...w, p: { ...w.p, l: { ...w.p.l, rocket: 400, lightLaser: 300, heavyLaser: 90, gauss: 40, ionCannon: 40, plasmaCannon: 20, smallDome: 1, largeDome: 1 }, res: [.95 * E.capacity(6), 3e5, 0] }, need: { t: { lightFighter: 400 }, now: [], why: [], loads: [] } }, k = E.startable(full, far, {}, false, any).s;
+  assert(k && k.cost[0] > 0 && k.cost[1] <= .3 * E.production(full)[1] + 1, 'metallo in eccesso'); assert(!E.startable({ ...full, p: { ...full.p, res: [.5 * E.capacity(6), 3e5, 0] } }, far, {}, false, any).s?.why.includes('riempiendo')); }
 { // i cargo per i raid non riempiono il piano: edifici e ricerche restano sempre in fila insieme a loro
   const need = (raids, x = {}) => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, tech: { energy: 3, combustion: 6, impulse: 3, computer: 6, spy: 4 }, p: { main: true, temp: 40, l: { metal: 13, crystal: 13, deut: 9, solar: 15, mStore: 5, cStore: 4, dStore: 4, robot: 4, shipyard: 4, lab: 4, smallCargo: 20, ...x }, res: [3000, 2500, 20000] } });
   for (const [x, raids] of [[{}, [45000, 40000, 40000, 30000, 30000]], [{ smallCargo: 40 }, [186000, 186000, 186000]]]) {
