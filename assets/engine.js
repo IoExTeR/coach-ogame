@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 88; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 89; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -675,6 +675,16 @@ function startable(s, steps, busy = {}, fill = false, can = null) {
     const sum = [...used], first = steps.slice(0, k).find(y => I[y.id]?.q === q); let late = !!first && x.dur > first.start + .05;
     for (const y of steps.slice(0, k)) if (I[y.id] && out[I[y.id].q] !== y) y.cost.forEach((c, i) => { sum[i] += c; if (c && sum[i] + x.cost[i] > s.p.res[i] + pr[i] * y.start && x.cost[i]) late = true; });
     if (!late) { out[q] = x; x.cost.forEach((c, i) => { used[i] += c; res[i] = Math.max(0, res[i] - c); }); }
+  }
+  // Un lotto di navi o difese che costa troppo non tiene fermo il Cantiere: se ne avvia subito la parte già pagabile, senza toccare né ritardare ciò che nel piano viene prima.
+  const lotAt = steps.findIndex(x => I[x.id]?.q === 's'), big = steps[lotAt];
+  if (big && !out.s && big.n > 1 && !I[big.id].max && free(big, 's')) {
+    const sum = [...used], unit = cost(big.id, 1); let n = Math.min(big.n - 1, ...unit.map((c, i) => c ? Math.floor((s.p.res[i] - used[i]) / c) : Infinity));
+    for (const y of steps.slice(0, lotAt)) if (I[y.id] && out[I[y.id].q] !== y) {
+      y.cost.forEach((c, i) => { sum[i] += c; if (c && unit[i]) n = Math.min(n, Math.floor((s.p.res[i] + pr[i] * y.start - sum[i]) / unit[i])); });
+      if (site.includes(y.id)) n = Math.min(n, Math.floor(y.start / duration(s, big.id, 1))); // il Cantiere deve essere libero quando tocca a lui
+    }
+    const c = n > 0 && cost(big.id, n); if (c && msu(c) >= .25 * msu(pr)) { out.s = { ...big, n, cost: c, dur: duration(s, big.id, n) }; c.forEach((v, i) => { used[i] += v; res[i] = Math.max(0, res[i] - v); }); }
   }
   if (can?.({ id: 'rocket' }) && !out.s && !(busy.s > 0) && !busy.site && !['shipyard', 'nanite'].includes(out.b?.id) && s.p.l.shipyard > 0 && s.goal !== 'eco') {
     const lot = defence(s).list.map(x => { const c = cost(x.id, 1), n = Math.min(x.n - x.have, ...c.map((v, i) => v ? Math.floor((res[i] - ships[i]) / v) : Infinity)); return { id: x.id, n, cost: cost(x.id, Math.max(0, n)), start: 0, spare: true, why: 'Risorse che avanzano al piano: protette in difese invece che ferme a terra' }; })

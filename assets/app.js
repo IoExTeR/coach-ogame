@@ -542,6 +542,11 @@ function refill(r, now) {
 }
 const hop = at => 2 * (flight(seat(mainFleet()), { probe: 1 }, distance(coord(seat(mainFleet()).p.coord), coord(at), st.server || {}), 100, true, st.server || {})?.sec || Infinity); // secondi di andata e ritorno di una sonda
 const RICH = 765; // una spiata a chi ha molto più bottino dei bersagli già pronti
+// Posti da tenere per le sonde finali degli attacchi: servono solo pochi minuti prima dell'impatto, quindi contano gli attacchi vicini tra loro meno i voli che rientrano in tempo.
+const probeSeats = pend => {
+  const back = (st.events || []).filter(e => !e.foe && e.back && e.at > Date.now()), T = pend.map(o => { const w = legsOf(o).map(y => o.s[y.j] ? 0 : probeTime(o, y.lead)?.from || 0).filter(x => x > 0); return [w.length ? Math.min(...w) : 0, o.hit]; }); // da quando parte la sonda all'impatto
+  return Math.min(pend.filter(o => o.kind !== 'raid').length + (pend.some(o => o.kind === 'raid') ? 1 : 0), Math.max(0, ...T.map(([from]) => T.filter(y => y[0] <= from + 3 * MINUTE && y[1] >= from - 3 * MINUTE).length - back.filter(e => e.at < from - 2 * MINUTE).length)));
+};
 function pilotFly(urgent) {
   for (const x of decide()) {
     const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent === 'raid' ? k !== 'raid' && !(k === 'trans' && (x.v === 765 && x.t.startsWith('Metti Cargo') || x.y > 0 && !decide().some(z => z.y >= x.y && kindOf(z) === 'raid' && !held('f.' + z.t)) && queryOf(x).includes(`&cp=${st.planets[home()].pid}&`))) : urgent && k !== 'back' && !x.t.startsWith('Salva'))) continue;
@@ -553,14 +558,14 @@ function pilotFly(urgent) {
     if (k === 'save' && x.at && !trap && patient(x.at)) { if (threats().some(t => t.to === x.at && holds(t)) && !held('h' + x.at)) { hold('h' + x.at, 60); pilotNote(`Attacco a ${x.at}: in simulazione le difese lo respingono, la flotta resta.`); } continue; }
     const hit = /&mission=1(&|$)/.test(q) && (k === 'pvp' || k === 'raid' || k === 'back' || k === 'acs') && ['galaxy', 'system', 'position'].map(z => q.match(`&${z}=(\\d+)`)?.[1]).join(':'), seen = hit && (st.reports || []).find(r => r.at === hit && !r.moon), risky = hit && !/^Ondata/.test(x.t) && (k !== 'raid' || (!seen && !bare(hit)) || (seen && foeW(seen) > 0 && slotsMax !== 1)), pend = (st.ops || []).filter(o => must(o) && legsOf(o).some(x => !o.s[x.j]));
     if (risky && !(seat(mainFleet()).p.l.probe > 0)) continue; // senza sonde non si può fare la spiata finale: non si parte
-    const last = (pend.some(o => o.kind === 'raid') ? 1 : 0) + (risky ? 1 : 0), war = ['raid', 'spy', 'pvp', 'acs'].includes(k), spare = !does('save') || slotsMax < 2 ? 0 : war && st.planets.length > 1 ? Math.max(1, Math.min(Math.floor(slotsMax / 2), st.planets.length)) : staying(q) ? 1 : 0; // attacchi e spiate lasciano un posto per ogni pianeta, trasporti e colonie almeno uno in tutto: // la sonda finale vola pochi minuti: contro un inattivo può usare il posto di emergenza
+    const last = probeSeats(pend) + (risky ? 1 : 0), war = ['raid', 'spy', 'pvp', 'acs'].includes(k), spare = !does('save') || slotsMax < 2 ? 0 : war && st.planets.length > 1 ? Math.max(1, Math.min(Math.floor(slotsMax / 2), st.planets.length)) : staying(q) ? 1 : 0; // attacchi e spiate lasciano un posto per ogni pianeta, trasporti e colonie almeno uno in tutto: // la sonda finale vola pochi minuti: contro un inattivo può usare il posto di emergenza
     // un pianeta nuovo o un carico per una colonia valgono più di un raid: con uno di questi pronto, raid e spiate gli lasciano il posto
     const first = (k === 'raid' || k === 'spy') && decide().some(y => ['col', 'trans'].includes(kindOf(y)) && (y.y === undefined || x.y === undefined || y.y > x.y) && does(kindOf(y)) && !held('f.' + y.t));
     const rich = k === 'raid' && does('spy') && decide().some(y => y.v === RICH && /^Spia (meglio|ancora)/.test(y.t) && !held('f.' + y.t)) ? 1 : 0; // una sonda sul bersaglio ricco vale più dell'ultimo posto dato a un raid piccolo
     // la sonda verso il bersaglio ricco occupa un posto per un minuto: può usare anche quello di emergenza, se nessuno attacca e nessun ricontrollo sta per partire
     const trip = k === 'spy' && x.v === RICH && hop(x.t.match(/\d+:\d+:\d+/)[0]), dash = trip && trip < 180 && !threats().some(assault) && !(st.ops || []).some(o => legsOf(o).some(y => !o.s[y.j] && (probeTime(o, y.lead)?.from || Infinity) < Date.now() + (trip + 60) * 1000));
     const small = k === 'raid' && slotsMax >= 5 && x.got < raidFloor() * 3 ? 1 : 0; // i raid piccoli lasciano un posto in più: per difendersi o per un bersaglio migliore
-    const keep = dash ? 0 : pend.filter(o => o.kind !== 'raid').length + (k === 'raid' || k === 'spy' ? Math.max(spare + (first ? 1 : 0), last + (first ? 1 : 0), rich + small + 1) : spare + last);
+    const keep = dash ? 0 : (k === 'raid' || k === 'spy' ? Math.max(spare + (first ? 1 : 0), last + (first ? 1 : 0), rich + small + 1) : spare + last);
     if (k === 'spy' && x.v !== RICH) { const go = decide().some(y => /^Attacca /.test(y.t) && kindOf(y) === 'raid' && does('raid') && !held('f.' + y.t)), no = (st.reports || []).filter(r => r.idle && Date.now() - r.time < 2 * H && verdict(r, mainFleet()).v !== 'go').length; if ((go && slotsFree - keep <= 1) || (no >= 6 && held('spy.slow'))) continue; if (no >= 6) hold('spy.slow', 30); } // prima si attacca chi è già stato spiato
     if (k !== 'save' && slotsFree <= keep) continue; // posti che servono per salvare la flotta e per ricontrollare i bersagli
     if (/&mission=6(&|$)/.test(q) && tour?.spied?.[k] >= (k === 'spy' ? 4 : 3)) continue;
