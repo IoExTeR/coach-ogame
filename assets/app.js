@@ -46,7 +46,7 @@ let heldMemo = {};
 function holds(t) {
   const i = st.planets.findIndex(p => p.coord === t.to), f = t.m === 1 && shipsOf(t); if (!f || i < 0 || st.planets[i].moon) return false;
   const units = known(ground(i, st.planets[i].l, false)), key = JSON.stringify([t.id, f, units]); if (!total(units)) return false;
-  if (heldMemo.key !== key) { const b = simulate({ units: f, ...techOf(t.from) }, { units, ...military(st.tech, st.cls) }, 12); heldMemo = { key, ok: b.lose > .999 && msu(worth(b.lostD)) < .1 * msu(worth(units)) }; }
+  if (heldMemo.key !== key) { const b = simulate({ units: f, ...techOf(t.from) }, { units, ...military(st.tech, st.cls), b: st.perks }, 12); heldMemo = { key, ok: b.lose > .999 && msu(worth(b.lostD)) < .1 * msu(worth(units)) }; }
   return heldMemo.ok;
 }
 // Quando si può aspettare prima di far partire la flotta: le difese bastano, oppure il messaggio è partito e manca ancora abbastanza.
@@ -576,6 +576,10 @@ function pilotFly(urgent) {
       const p = st.planets.find(p => p.pid === q.match(/&cp=(\d+)/)[1] || p.moon?.id === q.match(/&cp=(\d+)/)[1]), c = coord(p?.coord); if (!c || !(st.tech.astro > 0)) continue;
       q = q.replace(/&galaxy=\d+&system=\d+&position=\d+&type=\d+&mission=1/, `&galaxy=${c[0]}&system=${c[1]}&position=16&type=1&mission=15`);
     }
+    if (hit && seen && k !== 'acs' && !/^Ondata/.test(x.t) && foeW(seen) > 0 && !noTech(seen)) { // battaglia vera: l'ultima parola al simulatore del gioco
+      const g = proof(seen, q, k); if (g.no) { hold('f.' + x.t, 20); pilotNote(`Attacco a ${hit}: fermo, ${g.no}.`); continue; }
+      if (g.ask) return { ask: g.ask };
+    }
     return { x, k, way, q: q.replace('type=N', `type=${Date.now() % 1e9}`) };
   }
   return null;
@@ -612,11 +616,30 @@ function discoverWork() {
 const TRIALS = [['molti Incrociatori', { lightFighter: 2000, cruiser: 500, battleship: 250, battlecruiser: 150, bomber: 80, destroyer: 100 }, { cruiser: 900, lightFighter: 800, battleship: 60 }], ['molti Incrociatori, con più Caccia leggeri', { lightFighter: 4293, cruiser: 468, battleship: 195, battlecruiser: 156, bomber: 62, destroyer: 78 }, { cruiser: 900, lightFighter: 800, battleship: 60 }], ['difese medie', { lightFighter: 2000, cruiser: 500, battleship: 250, battlecruiser: 150, bomber: 80, destroyer: 100 }, { rocket: 3000, lightLaser: 3000, heavyLaser: 300, gauss: 60, ionCannon: 50 }]];
 const DID = { rocket: 401, lightLaser: 402, heavyLaser: 403, gauss: 404, ionCannon: 405, plasmaCannon: 406, smallDome: 407, largeDome: 408 };
 const trialNext = () => { const a = st.arena || {}; return TRIALS.findIndex((_, i) => !(a.r?.[i]?.v === (st.game || ''))); };
-const trialArgs = i => { const c = o => Object.entries(o).flatMap(([id, n]) => [GID[id] || DID[id], n]), [, A, D] = TRIALS[i]; return [st.arena?.wait?.[0] === i ? st.arena.wait[1] : 0, 12, 12, 12, 12, 12, 12, Object.keys(A).length, ...c(A), ...c(D)]; };
+const trialArgs = i => { const c = o => Object.entries(o).flatMap(([id, n]) => [GID[id] || DID[id], n]), [, A, D] = TRIALS[i]; return [st.arena?.wait?.[0] === i ? st.arena.wait[1] : 0, 0, 0, 0, 0, 0, 0, 0, 12, 12, 12, 12, 12, 12, Object.keys(A).length, ...c(A), ...c(D)]; };
 function arenaWork() { // una volta per versione del gioco, quando non c'è altro da fare; se la pagina non si legge si riprova dopo un giorno
   const i = trialNext(); if (i < 0 || !does('raid') || !canRaid() || held('arena' + VERSION) || threats().some(assault)) return null; hold('arena' + VERSION, 30); return special('arena', st.planets[home()].pid, trialArgs(i), { t: `Simulatore del gioco: ${TRIALS[i][0]}`, i });
 }
+// Conferma di un attacco: stessa flotta e stesso rapporto nel simulatore del gioco. Vale finché non cambiano.
+// shortcut: se il gioco non risponde per due volte decide la copia interna, che dà gli stessi risultati; altrimenti una pagina guasta fermerebbe tutti gli attacchi
+function proof(r, q, k) {
+  const now = Date.now(), fleet = Object.fromEntries([...q.matchAll(/&am(2\d\d)=(\d+)/g)].map(m => [CODE[m[1]], +m[2]]).filter(z => z[0] && z[1] > 0)), key = `${r.id}|${Object.entries(fleet).join()}`, P = st.proofs = Object.fromEntries(Object.entries(st.proofs || {}).filter(z => now - z[1].at < 2 * H)), g = P[key];
+  if (g?.ok) return {}; if (g?.no) return { no: g.no }; if (g?.bad >= 2 || (k === 'back' && g)) return {}; // un contrattacco ha i minuti contati: una sola domanda
+  const c = o => Object.entries(o).flatMap(([id, n]) => [GID[id] || DID[id], n]), A = military(st.tech, st.cls), D = military(r.tech || {}, r.cls), foe = known({ ...r.fleet, ...r.def }), i = Math.max(0, st.planets.findIndex(p => p.pid === q.match(/&cp=(\d+)/)?.[1] || p.moon?.id === q.match(/&cp=(\d+)/)?.[1]));
+  const hex = String(r.id).match(/^sr-\w+-\d+-([0-9a-f]{40})$/)?.[1], own = hex && st.planets[i]?.pid, H6 = own ? [0, 7, 14, 21, 28, 35].map(k => parseInt(hex.slice(k, k + 7), 16)) : [0, 0, 0, 0, 0, 0]; if (!own && Object.keys(fleet).length + Object.keys(foe).length > 14) return null; delete foe.sat; delete foe.crawler; // il simulatore del gioco non li accetta
+  P[key] = { ...(g || { bad: 0 }), at: now }; return { ask: ['arena', st.planets[home()].pid, [g?.id || 0, own ? +own : 0, ...H6, A.w, A.s, A.a, own ? r.pct : D.w, D.s, D.a, Object.keys(fleet).length, ...c(fleet), ...(own ? [] : c(foe))], { t: `Simulatore del gioco: attacco a ${r.at}`, proof: key, rid: r.id, i, fleet }] };
+}
+function proofDone(x, y, no, now) {
+  const P = st.proofs ||= {}, g = P[x.proof] ||= { bad: 0 }; g.at = now; g.id = 0; const r = (st.reports || []).find(r => r.id === x.rid);
+  if (no || !r || y.wait || !y.A) { g.bad = (g.bad || 0) + 1; if (y.wait) g.id = y.id; return pilotNote(`${x.t}: ${no || 'il gioco sta ancora calcolando'}. ${g.bad < 2 ? 'Riprovo.' : 'Decide il simulatore interno.'}`); }
+  const perks = l => Object.fromEntries((l || []).map(([k, ...v]) => [CODE[k] || Object.keys(DID).find(z => DID[z] === k), v]).filter(z => z[0])); if (y.mine) { st.perks = perks(y.mine); if (st.server) st.server.perks = st.perks; } if (y.foe) r.perks = perks(y.foe); // i bonus veri servono anche al simulatore interno
+  const t = tryFleet(seat(x.i), r, x.fleet, st.server || {}, 10), of = Object.fromEntries(y.A.map(([k, n]) => [CODE[k], n]).filter(z => z[0])), lost = msu(worth(of)), back = (y.loot ? msu(y.loot) * (st.learn?.loot || 1) : msu(t.take)) + msu([...t.harvest, 0]);
+  (st.arena ||= {}).live = [{ at: now, to: r.at, game: Math.round(lost), mine: Math.round(msu(worth(t.lostA))), win: y.win, ok: y.win === 'attacker' && lost < back }, ...(st.arena.live || [])].slice(0, 8);
+  if (y.win !== 'attacker') g.no = 'nel simulatore del gioco non si vince'; else if (lost >= back) g.no = `nel simulatore del gioco le perdite (${num(lost)}) superano il guadagno (${num(back)})`; else g.ok = 1;
+  pilotNote(`${x.t}: ${g.no || `confermato, perdite ${num(lost)} e guadagno ${num(back)}`}.`);
+}
 function arenaDone(x, y, no, now) {
+  if (x.proof) return proofDone(x, y, no, now);
   const a = st.arena ||= {}, i = x.i, [, A, D] = TRIALS[i]; a.at = now; a.no = no; a.wait = !no && y.wait && y.id ? [i, y.id] : null; if (no) hold('arena' + VERSION, 1440); else if (a.wait) hold('arena' + VERSION, 2); if (no || a.wait || !y.A) return pilotNote(`${x.t}: ${no || 'il calcolo è in corso, leggo l\'esito al prossimo giro'}.`);
   const T = { w: 12, s: 12, a: 12 }, b = simulate({ units: A, ...T }, { units: D, ...T }, 10), of = Object.fromEntries(y.A.map(([k, n]) => [CODE[k], n]).filter(z => z[0])); a.r = { ...(a.r || {}), [i]: { v: st.game || '', game: Math.round(msu(worth(of))), mine: Math.round(msu(worth(b.lostA))), win: y.win } }; pilotNote(`${x.t}: perdite ${num(a.r[i].game)}, il coach ne calcola ${num(a.r[i].mine)}.`);
 }
@@ -625,7 +648,7 @@ function arenaBody() { // si aggiorna da sola mentre la prova va avanti
   const a = st.arena || {}, L = TRIALS.map((t, i) => [t[0], a.r?.[i], i]).filter(x => x[1]), i = trialNext(), off = x => Math.round((x.mine / Math.max(1, x.game) - 1) * 100);
   const o = st.order?.k === 'arena' && Date.now() - st.order.at < 10 * MINUTE ? st.order : null, run = tour?.pend?.sp === 'arena', busy = o || run, ok = a.at && !a.no && !a.wait;
   const now = run ? `<p><b>2 di 2. Prova in corso</b><br>Il gioco sta calcolando la battaglia: di solito meno di 20 secondi. Il risultato compare qui.</p>` : o ? `<p><b>1 di 2. Richiesta ricevuta alle ${clock(o.at)}</b><br>Il coach finisce la mossa che sta facendo e poi parte. Non serve premere di nuovo: puoi anche cambiare schermata.</p>` : a.at ? `<p><b>${ok ? '<span class="ok">Prova riuscita</span>' : a.wait ? 'Il gioco sta ancora calcolando' : 'Prova non riuscita'}</b>, ${when(a.at)}.${a.wait ? ' Il coach torna a leggere l\'esito tra un paio di minuti.' : a.no ? `<br>${esc(a.no)}. Non serve riprovare: mandami la situazione con il pulsante qui sotto, la pagina arriva insieme al resto.` : ''}</p>${a.no && native?.share ? '<button class="act" data-do="diag">Manda la situazione a Claude</button>' : ''}` : '';
-  return `<p class="mut">Battaglie finte: nessuna nave si muove. Servono a controllare i conti del coach.</p>${now}${L.map(([t, x]) => `<div class="row"><div>Contro ${t}<div class="mut">gioco ${num(x.game)}, coach ${num(x.mine)}</div></div><b>${off(x) > 0 ? '+' : ''}${off(x)}%</b></div>`).join('')}${i >= 0 && st.planets.length && !busy ? orderBtn(a.wait ? 'Leggi l\'esito' : a.no ? 'Riprova' : L.length ? 'Prova la prossima' : 'Prova adesso', 'arena', st.planets[home()].pid, trialArgs(i), { t: `Simulatore del gioco: ${TRIALS[i][0]}`, i }, 'Apre il simulatore di combattimento del gioco. Nessuna nave parte.') : i < 0 && !busy ? '<p class="mut">Tutte e tre le prove sono fatte.</p>' : ''}`;
+  return `<p class="mut">Battaglie finte: nessuna nave si muove. Servono a controllare i conti del coach. Prima di ogni attacco contro navi o difese il coach chiede conferma qui.</p>${now}${L.map(([t, x]) => `<div class="row"><div>Contro ${t}<div class="mut">gioco ${num(x.game)}, coach ${num(x.mine)}</div></div><b>${off(x) > 0 ? '+' : ''}${off(x)}%</b></div>`).join('')}${i >= 0 && st.planets.length && !busy ? orderBtn(a.wait ? 'Leggi l\'esito' : a.no ? 'Riprova' : L.length ? 'Prova la prossima' : 'Prova adesso', 'arena', st.planets[home()].pid, trialArgs(i), { t: `Simulatore del gioco: ${TRIALS[i][0]}`, i }, 'Apre il simulatore di combattimento del gioco. Nessuna nave parte.') : i < 0 && !busy ? '<p class="mut">Tutte e tre le prove sono fatte.</p>' : ''}${a.live?.length ? `<p><b>Attacchi veri controllati</b></p>${a.live.map(x => `<div class="row"><div>${esc(x.to)}, ${when(x.at)}<div class="mut">perdite: gioco ${num(x.game)}, coach ${num(x.mine)}</div></div><b>${x.ok ? 'confermato' : 'fermato'}</b></div>`).join('')}` : ''}`;
 }
 // Forme di vita e luna hanno pagine e code proprie: si apre la pagina una volta per rileggerla, poi si avvia la voce.
 function side() {
@@ -668,9 +691,9 @@ const lunas = (id, at) => st.planets.filter(p => { const c = coord(p.coord), t =
 const scanner = at => lunas('phalanx', at).find(p => (p.moon.res?.[2] ?? 5000) >= 5000);
 const HOUR = x => x[0] + x[1] * 1.5 + x[2] * 3; // valore al Mercante
 function merchantOrder() {
-  const now = Date.now(), P = st.planets.map((p, i) => ({ pid: +p.pid, w: production(sim(i)) })), top = k => P.reduce((a, b) => b.w[k] > a.w[k] ? b : a), job = q => st.jobs.filter(j => j.q === q && j.end > now).sort((a, b) => b.end - a.end)[0], b = job('b'), r = job('r'), m = [0, 1, 2].map(top);
+  const now = Date.now(), P = st.planets.map((p, i) => ({ pid: +p.pid, w: production(sim(i)) })), top = k => P.reduce((a, b) => b.w[k] > a.w[k] ? b : a), job = q => st.jobs.filter(j => j.q === q && j.end > now).sort((a, b) => b.end - a.end)[0], b = job('b'), r = job('r'), y = job('s'), F = st.planets.filter(p => p.fields?.max > 0).sort((a, c) => (a.fields.max - a.fields.used) - (c.fields.max - c.fields.used))[0], L = st.planets.find(p => p.moon), m = [0, 1, 2].map(top);
   const what = (st.merDay === new Date(now).toDateString() ? 0 : 1) + (threats().some(assault) ? 0 : 2) + 4;
-  return [what, P.reduce((a, x) => a + HOUR(x.w), 0), Math.min(m[0].w[0], m[1].w[1] * 1.5, m[2].w[2] * 3), ...m.map(x => x.pid), b ? st.planets[b.pi].pid : 0, b ? (b.end - now) / MINUTE : 0, r ? st.planets[home()].pid : 0, r ? (r.end - now) / MINUTE : 0];
+  return [what, P.reduce((a, x) => a + HOUR(x.w), 0), Math.min(m[0].w[0], m[1].w[1] * 1.5, m[2].w[2] * 3), ...m.map(x => x.pid), b ? st.planets[b.pi].pid : 0, b ? (b.end - now) / MINUTE : 0, r ? st.planets[home()].pid : 0, r ? (r.end - now) / MINUTE : 0, y ? st.planets[y.pi].pid : 0, y ? (y.end - now) / MINUTE : 0, F?.pid || 0, L?.moon.id || 0, slotsMax > 1 && slotsFree <= 1 ? 1 : 0, ...[0, 1].flatMap(k => { const p = st.planets.filter(x => x.lfEnd?.[k] > now).sort((a, c) => c.lfEnd[k] - a.lfEnd[k])[0]; return p ? [+p.pid, (p.lfEnd[k] - now) / MINUTE] : [0, 0]; })];
 }
 const volleys = new Map();
 // Il pianeta con la base missilistica a tiro e quanti missili servono per un rapporto fresco.
@@ -843,7 +866,7 @@ function ambush(t, now = Date.now()) {
 const bouts = new Map();
 function clash(f, units, from) {
   const k = JSON.stringify([f, units, from]); if (bouts.has(k)) return bouts.get(k); if (bouts.size > 40) bouts.clear();
-  const u = st.server || {}, b = total(units) ? simulate({ units: f, ...techOf(from) }, { units, ...military(st.tech, st.cls) }, 12) : { win: 1, lose: 0, lostA: {}, lostD: {} }, part = d => Object.fromEntries(Object.entries(b.lostD).filter(([id]) => !!I[id]?.d === d));
+  const u = st.server || {}, b = total(units) ? simulate({ units: f, ...techOf(from) }, { units, ...military(st.tech, st.cls), b: st.perks }, 12) : { win: 1, lose: 0, lostA: {}, lostD: {} }, part = d => Object.fromEntries(Object.entries(b.lostD).filter(([id]) => !!I[id]?.d === d));
   const deb = o => { const c = worth(o); return msu([c[0], c[1], 0]); };
   const x = { win: b.win, lose: b.lose, field: (deb(b.lostA) + deb(part(false))) * (u.debrisFactor ?? .3) + deb(part(true)) * (u.debrisFactorDef || 0), mine: msu(worth(part(false))) + msu(worth(part(true))) * .3 }; bouts.set(k, x); return x;
 }
@@ -1233,7 +1256,7 @@ function pilotTurn(first, done) {
     } else { pilotNote(`${label(x)}, ${x.name}: il gioco non l'ha accettato. Riprovo tra 15 minuti, intanto vado avanti con il resto.`); hold(`${x.pid}.${x.id}`, 15); ((st.nope ||= {})[`${x.pid}.${x.id}`] ||= []).push(Date.now()); }
     best = null;
   }
-  const fly = urgent => { const f = pilotFly(urgent); if (!f) return null; tour.why = 0; tour.pend = { fly: true, way: f.way, q: f.q, t: f.x.t, k: f.k, pid: f.q.match(/&cp=(\d+)/)[1], spy: /&mission=6(&|$)/.test(f.q) && [f.x.t.match(/\d+:\d+:\d+/)?.[0], +f.q.match(/&am210=(\d+)/)?.[1]] }; tour.here = ''; return { fly: f.q }; };
+  const fly = urgent => { const f = pilotFly(urgent); if (!f) return null; if (f.ask) return special(...f.ask); tour.why = 0; tour.pend = { fly: true, way: f.way, q: f.q, t: f.x.t, k: f.k, pid: f.q.match(/&cp=(\d+)/)[1], spy: /&mission=6(&|$)/.test(f.q) && [f.x.t.match(/\d+:\d+:\d+/)?.[0], +f.q.match(/&am210=(\d+)/)?.[1]] }; tour.here = ''; return { fly: f.q }; };
   if ((autoOn() || st.msgNow) && tour.pages < 80) { const w = warnNext(Date.now()) || askHelp(Date.now()); if (w) { tour.pages++; return w; } } // prima il messaggio: se si ritira non serve altro
   if ((st.order || (autoOn() && Object.keys(tour.seen).length)) && tour.pages < 80 && tour.made < 20) { const o = orders(); if (o) { tour.pages++; return o; } }
   if (autoOn() && ++tour.pages <= 80) { const w = watch(); if (w) { tour.here = ''; if (tour.pages === 1) tour.quick = true; return w; } } // prima di tutto i controlli a orario
@@ -1439,7 +1462,7 @@ function fromGame(json) {
   if (!d || !d.planets.length) return;
   if (tour && !d.page && pilotInfo()?.running) return; // durante un giro conta solo la pagina dell'autopilota: quella aperta sotto può essere vecchia
   if (!st.auto || st.uni !== d.uni) st = { ...st, auto: true, uni: d.uni, uniName: d.uniName, tech: {}, seenTech: false, jobs: [], planets: [], server: null, scan: null, inbox: [], groups: null, look: null, arena: null, races: [], raceAt: 0, disc: null, discAt: 0, discNo: {}, discBad: 0, mer: null, merDay: '', order: null, foes: [], hits: [], log: [], reports: [], events: [], known: {}, warned: {}, met: [], diary: [], diarySeen: 0, hab: {}, fights: [], learn: null, caught: 0, homes: [], pals: [], asked: {} };
-  if (d.server) st.server = { ...d.server, learn: st.learn };
+  if (d.server) st.server = { ...d.server, learn: st.learn, perks: st.perks };
   if (d.skew !== undefined) st.skew = Math.abs(d.skew) < 6e5 ? d.skew : 0;
   if (d.events) { const L = new Set(d.planets.map(x => x.at)), pal = x => !x.foe && (x.m === 2 || x.m === 5) && !x.back && !L.has(x.from); st.pals = d.events.filter(pal); d.events = d.events.filter(x => !pal(x)); } // flotte dei compagni: non sono mie
   st.speed = d.server?.speed || d.speed || st.speed;
@@ -1524,6 +1547,7 @@ function fromGame(json) {
   if (d.finds?.length) learnExp(d.finds, now);
   if (news) focus = d.reports?.[0]?.id || focus;
   if (raidNow && !tour && document.hidden) tab = 'war'; // la scheda non cambia mai mentre la stai guardando: l'attacco è nella barra in alto
+  if (d.lfEnd && i >= 0) d.lfEnd.forEach((x, k) => { if (x !== null) (p.lfEnd ||= [0, 0])[k] = x > 0 ? Date.now() + x * 1000 : 0; });
   if (d.lf && i >= 0) { // la pagina Edifici e la pagina Ricerca mostrano ognuna solo la sua parte
     const kind = x => x.t % 1000 < 200, k = kind(d.lf[0]); p.lf = [...(p.lf || []).filter(x => kind(x) !== k), ...d.lf];
   }
@@ -2114,7 +2138,7 @@ function targetCard() {
 const NEEDTXT = { go: ['Attacca', 'var(--ok)'], no: ['Non attaccare', '#ff9b9b'], spy: ['Spia meglio', 'var(--ac)'], build: ['Ti mancano le navi', 'var(--ac)'] };
 function battleRows(x) {
   return `<div class="row"><div>Vittoria</div><div>${Math.round(x.win * 100)}%</div></div><div class="row"><div>Bottino medio</div><div>${costText(x.take) || 'zero'}</div></div><div class="row"><div>Navi perse</div><div>${shipText(x.lostA) || 'nessuna'}</div></div>
-  ${x.recyclers ? `<div class="row"><div>Detriti</div><div>${num(x.debris[0] + x.debris[1])}: ${num(x.recyclers)} Riciclatrici</div></div>` : ''}<div class="row"><div>Volo, sola andata</div><div>${dur(x.sec / 3600)}, ${num(x.fuel)} deuterio</div></div>`;
+  ${x.recyclers ? `<div class="row"><div>Detriti</div><div>${num(x.debris.reduce((a, b) => a + b, 0))}: ${num(x.recyclers)} Riciclatrici</div></div>` : ''}<div class="row"><div>Volo, sola andata</div><div>${dur(x.sec / 3600)}, ${num(x.fuel)} deuterio</div></div>`;
 }
 function reportCard(r, open) {
   const v = verdict(r), [t, c] = NEEDTXT[v.v], foe = known({ ...r.fleet, ...r.def }), s = seat(pi), own = Object.keys(DRIVE).filter(id => id !== 'probe' && s.p.l[id] > 0);

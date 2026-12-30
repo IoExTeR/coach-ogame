@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 100; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 101; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -1002,9 +1002,9 @@ const U = {
 const PREY = { probe: 5, sat: 5, crawler: 5 }; // fuoco rapido comune a tutte le navi, sonde e satelliti esclusi
 const RF = {
   smallCargo: PREY, largeCargo: PREY, colony: PREY, recycler: PREY, lightFighter: PREY, heavyFighter: { ...PREY, smallCargo: 3 }, cruiser: { ...PREY, lightFighter: 6, rocket: 10 }, battleship: { ...PREY, pathfinder: 5 },
-  battlecruiser: { ...PREY, smallCargo: 3, largeCargo: 3, heavyFighter: 4, cruiser: 4, battleship: 7 }, bomber: { ...PREY, rocket: 20, lightLaser: 20, heavyLaser: 10, ionCannon: 10 }, destroyer: { ...PREY, lightLaser: 10, battlecruiser: 2 },
-  pathfinder: { ...PREY, cruiser: 3, lightFighter: 3, heavyFighter: 2 }, reaper: { ...PREY, battleship: 7, battlecruiser: 7, bomber: 4, destroyer: 3 }, ionCannon: { reaper: 2 },
-  deathstar: { smallCargo: 250, largeCargo: 250, lightFighter: 200, heavyFighter: 100, cruiser: 33, battleship: 30, colony: 250, recycler: 250, probe: 1250, sat: 1250, bomber: 25, destroyer: 5, rocket: 200, lightLaser: 200, heavyLaser: 100, gauss: 50, ionCannon: 100, battlecruiser: 15, crawler: 1250, pathfinder: 30, reaper: 10 },
+  battlecruiser: { ...PREY, smallCargo: 3, largeCargo: 3, heavyFighter: 4, cruiser: 4, battleship: 7 }, bomber: { ...PREY, rocket: 20, lightLaser: 20, heavyLaser: 10, ionCannon: 10, gauss: 5, plasmaCannon: 5 }, destroyer: { ...PREY, lightLaser: 10, battlecruiser: 2 },
+  pathfinder: { ...PREY, cruiser: 3, lightFighter: 3, heavyFighter: 2 }, reaper: { ...PREY, battleship: 7, bomber: 4, destroyer: 3 }, ionCannon: { reaper: 2 },
+  deathstar: { smallCargo: 250, largeCargo: 250, lightFighter: 200, heavyFighter: 100, cruiser: 33, battleship: 30, colony: 250, recycler: 250, probe: 250, sat: 250, bomber: 25, destroyer: 5, rocket: 200, lightLaser: 200, heavyLaser: 100, gauss: 50, ionCannon: 100, battlecruiser: 15, crawler: 250, pathfinder: 30, reaper: 10 },
 };
 const TYPES = Object.keys(U), MAXU = 4000;
 const unitName = id => I[id]?.n || id;
@@ -1016,7 +1016,7 @@ const known = o => Object.fromEntries(Object.entries(o || {}).filter(([k, n]) =>
 function battle(A, D, log) { // log: elenco da riempire con le navi rimaste e i colpi di ogni round
   const f = Math.min(1, MAXU / (total(A.units) + total(D.units)));
   const side = x => {
-    const t = [], part = {}, q = TYPES.map(id => [U[id][0] / 10 * (1 + 0.1 * (x.a || 0)), U[id][1] * (1 + 0.1 * (x.s || 0)), U[id][2] * (1 + 0.1 * (x.w || 0))]);
+    const t = [], part = {}, q = TYPES.map(id => { const [w, s, a] = x.b?.[id] || [0, 0, 0]; return [U[id][0] / 10 * (1 + 0.1 * (x.a || 0) + a), U[id][1] * (1 + 0.1 * (x.s || 0) + s), U[id][2] * (1 + 0.1 * (x.w || 0) + w)]; }); // b: bonus delle forme di vita per tipo, sommati alle ricerche come nel gioco
     for (const [id, n] of Object.entries(x.units)) {
       const k = n * f, i = TYPES.indexOf(id); let c = Math.floor(k) + (Math.random() < k % 1 ? 1 : 0);
       if (f < 1 && k > 0 && k < 12) { c = Math.ceil(k); part[i] = k / c; q[i] = [q[i][0] * part[i], q[i][1] * part[i], q[i][2]]; } // poche navi giganti in una flotta enorme: arrotondarle a una o a nessuna falserebbe tutto
@@ -1107,17 +1107,17 @@ function takeCargo(s, load, fleet = {}) { // cargo che servono per portare via "
 function tryFleet(s, r, fleet, u = {}, runs = 5) {
   if (noTech(r)) { const g = id => Math.max(10, (s.tech[id] || 0) + 5); r = { ...r, tech: { weapon: g('weapon'), shield: g('shield'), armour: g('armour') } }; } // mai supporle zero
   const foe = known({ ...r.fleet, ...r.def }), a = coord(s.p.coord), b = coord(r.at), fl = a && b ? flight(s, fleet, distance(a, b, u), 100, true, u) : { sec: 0, fuel: 0 };
-  const sim = total(foe) ? simulate({ units: fleet, ...military(s.tech, s.cls) }, { units: foe, ...military(r.tech || {}, r.cls) }, runs) : { win: 1, lose: 0, lostA: {}, lostD: {} };
+  const sim = total(foe) ? simulate({ units: fleet, ...military(s.tech, s.cls), b: u.perks }, { units: foe, ...military(r.tech || {}, r.cls), b: r.perks }, runs) : { win: 1, lose: 0, lostA: {}, lostD: {} };
   const hold = Object.entries(fleet).reduce((x, [id, n]) => x + (n - (sim.lostA[id] || 0)) * room(s, id), 0) - fl.fuel;
   const loot = r.res.map(x => x * r.pct / 100), k = sim.win * Math.min(1, Math.max(0, hold) / Math.max(1, loot[0] + loot[1] + loot[2])), take = loot.map(x => x * k);
   // Ritirata tattica: sotto il limite della protezione principianti una flotta attaccata con 5 volte la sua forza può andarsene, tranne negli scontri onorevoli. I suoi detriti allora non si contano.
   const flee = r.pts < (u.newbieProtectionLimit || 0) && !r.hon && msu(worth(fleet)) >= 5 * msu(worth(r.fleet));
-  const deb = [0, 0]; for (const o of [sim.lostA, sim.lostD]) for (const [id, n] of Object.entries(o)) { if (flee && o === sim.lostD && !I[id]?.d) continue; const c = I[id]?.c || [5e6, 4e6], q = I[id]?.d ? (u.debrisFactorDef || 0) : (u.debrisFactor ?? .3); deb[0] += c[0] * n * q; deb[1] += c[1] * n * q; }
+  const deb = [0, 0, 0]; for (const o of [sim.lostA, sim.lostD]) for (const [id, n] of Object.entries(o)) { if (flee && o === sim.lostD && !I[id]?.d) continue; const c = I[id]?.c || [5e6, 4e6], q = I[id]?.d ? (u.debrisFactorDef || 0) : (u.debrisFactor ?? .3); deb[0] += c[0] * n * q; deb[1] += c[1] * n * q; if (u.deuteriumInDebris) deb[2] += (c[2] || 0) * n * q; }
   // i detriti sono il guadagno vero contro le flotte: contano quelli che le mie Riciclatrici possono caricare, al 60% perché li può prendere anche un altro
-  const sum = deb[0] + deb[1], bring = sum ? Math.min(1, (s.p.l.recycler || 0) * room(s, 'recycler') / sum) * .6 : 0, harvest = deb.map(x => x * bring);
+  const sum = deb[0] + deb[1] + deb[2], bring = sum ? Math.min(1, (s.p.l.recycler || 0) * room(s, 'recycler') / sum) * .6 : 0, harvest = deb.map(x => x * bring);
   const k2 = u.learn || {}; if (k2.loot) take.forEach((x, i) => { take[i] = x * k2.loot; }); // correzioni imparate dalle battaglie vere
-  const lost = worth(sim.lostA).map(x => x * (k2.loss || 1)), gain = msu(take) + msu([...harvest, 0]) - msu(lost) - (fl.fuel * 3);
-  return { fleet, ...sim, take, lost, harvest, flee: flee && total(r.fleet) > 0, debris: deb, recyclers: Math.ceil((deb[0] + deb[1]) / room(s, 'recycler')), sec: fl.sec, fuel: fl.fuel, gain, perHour: gain / Math.max(1 / 60, fl.sec / 1800) };
+  const lost = worth(sim.lostA).map(x => x * (k2.loss || 1)), gain = msu(take) + msu(harvest) - msu(lost) - (fl.fuel * 3);
+  return { fleet, ...sim, take, lost, harvest, flee: flee && total(r.fleet) > 0, debris: deb, recyclers: Math.ceil(sum / room(s, 'recycler')), sec: fl.sec, fuel: fl.fuel, gain, perHour: gain / Math.max(1 / 60, fl.sec / 1800) };
 }
 // Il bersaglio dopo un'ondata: le navi non tornano, le difese quasi tutte sì. Si contano tutte in piedi.
 const aftermath = (r, take) => ({ ...r, fleet: {}, res: r.res.map((x, k) => Math.max(0, x - take[k])) });
@@ -1226,4 +1226,4 @@ function expFleet(s, cargoId, cargos, u = {}) {
   const x = expedition(s, u), sh = { probe: 1, ...(s.p.l.pathfinder > 0 ? { pathfinder: 1 } : {}) }, one = explore({ [cargoId]: 1 });
   sh[cargoId] = Math.max(1, Math.min(cargos, Math.max(Math.ceil((x.points - explore(sh)) / one), Math.ceil(x.find / 4 / room(s, cargoId))))); return sh;
 }
-if (typeof module !== 'undefined') module.exports = { lfWant, lfRace, explore, expGain, expFleet, raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { RF, lfWant, lfRace, explore, expGain, expFleet, raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

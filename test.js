@@ -289,4 +289,8 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const m = o => { const z = s({ metal: 18, crystal: 16, deut: 12, solar: 21, lab: 5, rocket: 60, lightLaser: 40, smallCargo: 5, probe: 3 }, { tech: { energy: 3, combustion: 6, laser: 4, impulse: 3, armour: 4, spy: 5, computer: 6, astro: 4 }, ...o }); z.p.main = true; return E.plan(z, 40).some(x => ['astro', 'colonize'].includes(x.id)); };
   assert(!m({ hold: true }) && m({ hold: false }), 'nuovi pianeti solo quando gli altri sono a posto');
 }
+{ // fuoco rapido come nelle schede del gioco; i bonus per tipo si sommano alle ricerche
+  assert.deepEqual([E.RF.bomber.gauss, E.RF.bomber.plasmaCannon, E.RF.deathstar.probe, E.RF.deathstar.crawler, E.RF.reaper.battlecruiser], [5, 5, 250, 250, undefined]);
+  const f = { cruiser: 100 }, d = { cruiser: 100 }, up = E.simulate({ units: f, b: { cruiser: [.5, .5, .5] } }, { units: d }, 20), tech = E.simulate({ units: f, w: 5, s: 5, a: 5 }, { units: d }, 20); assert(up.win > .9 && Math.abs((up.lostA.cruiser || 0) - (tech.lostA.cruiser || 0)) < 12, 'bonus');
+}
 console.log('OK');
