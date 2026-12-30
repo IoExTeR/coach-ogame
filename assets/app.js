@@ -254,7 +254,7 @@ const JOBS = {
   back: ['Contrattacco', 'Se ti attaccano, spia il pianeta da cui sono partiti e lo colpisce mentre la loro flotta è ancora via. Solo se batte le difese, ci guadagna e arriva prima del rientro. Altrimenti richiama.'],
   ipm: ['Missili interplanetari', 'Li costruisce e li lancia solo se, tolte le difese, il bottino ripaga missili e attacco. Serve la Base missilistica 4.'],
   look: ['Falange', 'Se un giocatore ti attacca ed è nel raggio della tua luna, guarda quando rientra la sua flotta e ti dice a che ora colpirlo.'],
-  lf: ['Forme di vita', 'Edifici e ricerche, quando rendono quanto una miniera.'], moon: ['Luna', 'Edifici della luna, se ne hai una.'],
+  lf: ['Forme di vita', 'Specie, edifici, ricerche e missioni di scoperta.'], moon: ['Luna', 'Edifici della luna, se ne hai una.'],
 };
 const GROUPS = [['Protezione', ['save', 'amb', 'msg', 'fix', 'look']], ['Crescita', ['b', 'r', 's', 'd', 'lf', 'moon']], ['Flotta', ['exp', 'trans', 'deb', 'col']], ['Attacchi', ['spy', 'raid', 'pvp', 'back', 'acs', 'ipm']], ['Premi e scambi', ['rew', 'mer']]];
 const part = id => I[id]?.q === 's' ? (I[id].d ? 'd' : 's') : I[id]?.q, minutes = (x, d) => { const [h, m] = (x || d).split(':'); return +h * 60 + +m; };
@@ -580,22 +580,49 @@ function pilotFly(urgent) {
   }
   return null;
 }
+// ---- specie: scoperta, scelta, cambio ----
+const lfOf = p => { const b = (p.lf || []).find(x => x.t % 1000 < 200); return b ? Math.floor(b.t / 1000) - 10 : 0; }, lfOn = () => does('lf') && canRaid() && st.planets.length >= 4;
+const raceFor = i => lfRace(st.cls, i === mainFleet() && st.planets.every((p, k) => k === i || lfOf(p) === lfRace(st.cls)), st.planets.length, st.scan?.me), hasEnvoy = () => st.planets.some(p => (p.lf || []).some(x => x.t === 11201 && x.v > 0));
+const lfSpent = p => (p.lf || []).reduce((a, x) => { for (let n = 1; n <= x.v; n++) a += LFB[x.t] || LFT[x.t] ? msu(lfCost(x.t, n)) : 0; return a; }, 0), lfLab = p => (p.lf || []).some(x => x.t % 1000 === 103 && x.v > 0);
+// Un pianeta solo, il più avanti, apre la scoperta. Gli altri aspettano la specie giusta per non pagare due volte gli edifici: al massimo cinque giorni dalla prima missione.
+const lfScout = () => st.planets.reduce((m, p, i) => lfSpent(p) > lfSpent(st.planets[m]) ? i : m, home());
+const lfHold = i => lfOf(st.planets[i]) !== raceFor(i) && i !== lfScout() && !(st.races || []).includes(raceFor(i)) && !(st.discAt && Date.now() - st.discAt > 120 * H);
+function lifeWork() {
+  if (!lfOn() || tour.quick) return null; const now = Date.now(), prod = i => production(sim(i)), rich = p => p.res[0] >= 0 && !unread(st.planets.indexOf(p)).length;
+  // 1. un posto di ricerca aperto
+  for (const [i, p] of st.planets.entries()) if (p.slot && lfOf(p) && !held(`slot${p.pid}`)) { hold(`slot${p.pid}`, 60); return special('tech', p.pid, [+p.pid, p.slot, lfWant(p.slot, lfOf(p), prod(i), hasEnvoy())], { t: `Ricerca del posto ${p.slot} su ${p.name}`, pid: p.pid }); }
+  // 2. specie: prima chi non ne ha, poi chi ha quella sbagliata, da chi ci ha speso meno. Uno alla volta quando c'è già del lavoro da rifare
+  const known = i => (st.races || []).includes(raceFor(i)), empire = msu(st.planets.reduce((a, _, i) => prod(i).map((v, k) => v + a[k]), [0, 0, 0]));
+  for (const [i, p] of st.planets.entries()) if (!lfOf(p) && held(`lf6${p.pid}`) && !held(`race${p.pid}`) && !lfHold(i) && rich(p)) { hold(`race${p.pid}`, 720); return special('life', p.pid, [+p.pid, raceFor(i), 0, lfOf(st.planets[home()]) || 1], { t: `Specie su ${p.name}`, pid: p.pid }); }
+  const W = st.planets.map((p, i) => ({ p, i, c: lfSpent(p) })).filter(x => lfOf(x.p) && lfOf(x.p) !== raceFor(x.i)).sort((a, b) => a.c - b.c), x = W.find(x => !held(`race${x.p.pid}`)), half = st.planets.some((p, i) => lfOf(p) === raceFor(i) && !lfLab(p));
+  if (x && (st.discAt || !st.raceAt || known(x.i)) && !held('races') && (!known(x.i) || x.c < 3 * empire || !half)) { hold('races', known(x.i) ? 3 : 360); hold(`race${x.p.pid}`, known(x.i) ? 720 : 360); return special('life', x.p.pid, [+x.p.pid, raceFor(x.i), 1, 0], { t: `Specie su ${x.p.name}`, pid: x.p.pid, ask: 1 }); }
+  // 3. la popolazione cresce e apre posti nuovi: ogni tre ore si rilegge la pagina delle ricerche
+  for (const p of st.planets) if (lfLab(p) && !held(`lfr${p.pid}`)) { hold(`lfr${p.pid}`, 180); tour.here = ''; return { fly: `&cp=${int(p.pid)}&type=7&type=7&type=0&type=0&type=${now % 1e9}&type=1&mission=3` }; }
+  return null;
+}
+// Scoperte: non usano navi né i posti delle spedizioni, ma un posto flotta sì. Partono per ultime e con pochi posti: due finché manca la specie giusta, poi una.
+function discoverWork() {
+  if (!lfOn() || !hasEnvoy() || held('disc') || threats().some(assault)) return null; const i = home(), p = st.planets[i], c = coord(p.coord), now = Date.now(), N = st.server?.systems || 499, E = (st.events || []).filter(e => !e.foe && e.m === 18 && e.at > now), out = Math.max(E.filter(e => e.back).length, E.filter(e => !e.back).length);
+  const seek = !(st.races || []).includes(raceFor(i)), waits = now - (st.tight?.raid?.[0] || 0) < 10 * MINUTE, n = Math.min((seek ? 2 : waits ? 0 : 1) - out, slotsFree - 1 - probeSeats((st.ops || []).filter(o => must(o) && legsOf(o).some(x => !o.s[x.j]))), Math.floor(p.res[0] / 10000), Math.floor(p.res[1] / 2000), Math.floor(p.res[2] / 1000)); if (!c || !(n > 0)) return null;
+  st.discNo = Object.fromEntries(Object.entries(st.discNo || {}).filter(x => x[1] > now)); // sistemi già finiti: il gioco li riapre dopo sette giorni
+  for (let d = 0; d <= 40; d++) for (const k of d ? [1, -1] : [1]) { const y = st.server?.donutSystem === 0 ? c[1] + d * k : (c[1] + d * k - 1 + N) % N + 1; if (y < 1 || y > N || st.discNo[`${c[0]}:${y}`]) continue; hold('disc', 10); return special('disc', p.pid, [c[0], y, n], { t: `Scoperta in ${c[0]}:${y}`, key: `${c[0]}:${y}`, pid: p.pid }); }
+  return null;
+}
 // Forme di vita e luna hanno pagine e code proprie: si apre la pagina una volta per rileggerla, poi si avvia la voce.
 function side() {
+  const L = lifeWork(); if (L) return L;
   const open = (key, step) => { if (tour.seen[key]) return null; tour.seen[key] = 1; tour.here = key; return step; };
   // la pagina Forme di vita si raggiunge come fa il pulsante del coach: indirizzo della Flotta che il lettore trasforma. La missione scritta non parte mai.
   const life = (pid, page, t = 0) => ({ fly: `&cp=${int(pid)}&type=7&type=${page}&type=${t}&type=0&type=${Date.now() % 1e9}&type=1&mission=3` });
   for (const p of st.planets) {
     if (does('moon') && p.moon) { const x = open('m' + p.moon.id, { go: 'facilities', cp: +p.moon.id }); if (x) return x; }
     if (does('lf') && st.planets.length >= 4) for (const [k, page] of [[true, 6], [false, 7]]) if (!(p.lf || []).some(x => x.t % 1000 < 200 === k) && !held(`lf${page}${p.pid}`)) { hold(`lf${page}${p.pid}`, 1440); return life(p.pid, page); }
-    // pagina già letta e vuota: il pianeta non ha ancora una forma di vita. Si sceglie quella del pianeta principale
-    if (does('lf') && canRaid() && st.planets.length >= 4 && !(p.lf || []).length && held(`lf6${p.pid}`) && !held(`race${p.pid}`)) { hold(`race${p.pid}`, 720); const t = (st.planets[home()].lf || [])[0]?.t || 0; return special('life', p.pid, [+p.pid, t ? Math.floor(t / 1000) - 10 : 1], { t: `Forma di vita su ${p.name}`, pid: p.pid }); }
   }
   for (const x of decide()) {
-    const k = kindOf(x); if ((k !== 'lf' && k !== 'moon') || !does(k) || held('f.' + x.t)) continue;
+    const k = kindOf(x); if ((k !== 'lf' && k !== 'moon') || !does(k) || held('f.' + x.t) || (k === 'lf' && (tour.lives || 0) >= 6)) continue; // al massimo sei livelli a giro
     const q = queryOf(x), cp = q.match(/&cp=(\d+)/)[1], [, page, t] = q.match(/&type=7&type=(\d+)&type=(\d+)/), key = 's' + x.t;
     if (tour.here !== key && tour.here !== 'm' + cp) { const s = open(key, k === 'moon' ? { go: 'facilities', cp: +cp } : life(cp, page, t)); if (s) return s; continue; }
-    tour.here = ''; tour.pend = { side: true, t: x.t, pid: st.planets.find(p => p.pid === cp || p.moon?.id === cp).pid };
+    tour.here = ''; tour.pend = { side: true, t: x.t, lf: k === 'lf' ? +t : 0, pid: st.planets.find(p => p.pid === cp || p.moon?.id === cp).pid };
     return { t: +t, n: 1, l: +(x.t.match(/ (\d+), /)?.[1] || 0) };
   }
   return null;
@@ -616,7 +643,7 @@ function yard() {
   return null;
 }
 // Ordini senza volo: passano dalla pagina Flotta come i messaggi. Il lettore li esegue e lascia l'esito alla lettura dopo.
-const SP = { mer: 1, ipm: 2, look: 3, gate: 4, groups: 5, union: 6, life: 7 };
+const SP = { mer: 1, ipm: 2, look: 3, gate: 4, groups: 5, union: 6, life: 7, disc: 8, tech: 9 };
 function special(k, cp, args, pend) { tour.here = ''; tour.res = null; tour.pend = { sp: k, ...pend }; return { fly: `&cp=${int(cp)}&type=9&type=${SP[k]}&type=${Date.now() % 1e9}${args.map(x => `&type=${Math.min(999999999, Math.max(0, Math.floor(x || 0)))}`).join('')}&type=1&mission=3` }; }
 const lunas = (id, at) => st.planets.filter(p => { const c = coord(p.coord), t = at && coord(at), n = p.moon?.l?.[id] || 0; return n > 0 && (!t || (c[0] === t[0] && ring(c[1], t[1], st.server || {}) <= phalanxRange(n, st.cls))); });
 const scanner = at => lunas('phalanx', at).find(p => (p.moon.res?.[2] ?? 5000) >= 5000);
@@ -660,13 +687,21 @@ function ordered(x, done) { // esito di un ordine
     if (y.imp) st.merDay = new Date(now).toDateString(); const L = [y.imp && `contenitore preso${y.item ? ` (${y.item})` : ''}`, y.bid && `offerta di ${num(y.bid)} all'asta`, y.used?.length && `usato ${y.used.join(', ')}`].filter(Boolean);
     st.mer = { at: now, price: y.price || st.mer?.price, dear: !!y.price && !y.imp, no, next: y.next || 0, left: y.left || 0, good: y.good || 0 }; hold('mer', y.good && y.left && !y.bid ? Math.max(3, y.left - 9) : y.next ? Math.min(360, Math.max(30, Math.ceil(y.next / 60) + 25)) : 120);
     if (L.length || no) pilotNote(`Mercante: ${L.join(', ') || `non riuscito, ${no}`}.`); if (L.length) { tour.made++; for (const p of st.planets) tour.seen[p.pid + 'overview'] = 0; }
+  } else if (x.sp === 'disc') {
+    const s = y.sent || []; st.disc = { at: now, n: (st.disc?.n || 0) + s.length, count: y.count || st.disc?.count || '', no: no || y.why || '' };
+    if (s.length) { tour.made++; st.discAt ||= now; st.discBad = 0; pilotNote(`${x.t}: ${s.length} ${s.length === 1 ? 'missione partita' : 'missioni partite'}.`); } else { st.discBad = (st.discBad || 0) + 1; if (!no) (st.discNo ||= {})[x.key] = now + 24 * H; if (st.discBad >= 3) { hold('disc', 360); st.discBad = 0; pilotNote(`Scoperte ferme: ${no || y.why || 'nessuna posizione libera'}. Riprovo tra sei ore.`); } }
+  } else if (x.sp === 'life') {
+    const p = st.planets.find(p => p.pid === x.pid); if (y.can) st.raceAt = now; if (y.can) st.races = [...new Set([...(st.races || []), ...y.can, ...(p && lfOf(p) ? [lfOf(p)] : [])])];
+    if (y.race && p && !no) { tour.made++; (p.lfOld ||= {})[lfOf(p)] = p.lf; p.lf = []; p.slot = 0; for (const k of ['lf6', 'lf7', 'lfr', 'slot']) delete st.pilotSkip?.[k + p.pid]; pilotNote(`${x.t}: ${LFR[y.race]}.`); }
+    else if (no) pilotNote(`${x.t}: non riuscita, ${no}.`); // altrimenti la specie voluta non è ancora scoperta: si riprova più tardi
+  } else if (x.sp === 'tech') {
+    const p = st.planets.find(p => p.pid === x.pid); if (!no && p) { tour.made++; p.slot = 0; p.lf = (p.lf || []).filter(z => z.t % 1000 < 200); for (const k of ['lf7', 'slot']) delete st.pilotSkip?.[k + p.pid]; } pilotNote(`${x.t}: ${no ? `non riuscita, ${no}` : `${y.name || 'scelta fatta'}${y.art ? `, ${num(y.art)} manufatti` : ''}`}.`);
   } else if (x.sp === 'groups') { st.groups = { at: now, l: y.groups || [], no }; if (!x.auto || no || st.groups.l.length) pilotNote(no ? `Gruppi: ${no}.` : `Gruppi a cui puoi unirti: ${st.groups.l.length}.`);
   } else if (x.sp === 'look') {
     if (!no) st.look = { at: x.at, t: now, fleets: y.fleets || [] }; const f = !no && landing(st.look)[0]; pilotNote(no ? `${x.t}: ${no}.` : f ? `${x.t}: una flotta atterra alle ${clock(f.at)}. In Attacco trovi quando partire.` : `${x.t}: nessuna flotta in rientro.`);
   } else {
     if (!no) { tour.made++;
       if (x.sp === 'ipm') { st.reports = (st.reports || []).filter(r => r.id !== x.rid); const p = st.planets.find(p => p.pid === x.pid); if (p) p.l.ipm = Math.max(0, (p.l.ipm || 0) - x.n); } // il rapporto non vale più: si rispia prima di attaccare
-      if (x.sp === 'life') for (const k of [6, 7]) delete st.pilotSkip?.[`lf${k}${x.pid}`]; // adesso le pagine hanno qualcosa da leggere
       if (x.sp === 'gate') { const a = st.planets.find(p => p.pid === x.from)?.moon?.l, b = st.planets.find(p => p.pid === x.to)?.moon; if (a && b) for (const id of Object.keys(GID)) if (!FIXED.includes(id) && a[id]) { (b.l ||= {})[id] = (b.l[id] || 0) + a[id]; a[id] = 0; } }
     }
     pilotNote(`${x.t}: ${no ? `non riuscito, ${no}` : x.sp === 'ipm' ? 'lanciati. Prima di attaccare rispio' : x.sp === 'union' ? `gruppo creato con ${y.who?.join(', ') || 'gli invitati'}` : 'fatto'}.`);
@@ -1169,7 +1204,7 @@ function pilotTurn(first, done) {
       st.prizeAt = Date.now(); hold('rew', done ? 20 : 180); if (tour.won) { tour.made++; again(x.pid); }
       if (tour.won || !done) pilotNote(`Premi delle Direttive: ${tour.won ? tour.won === 1 ? '1 ritirato' : `${tour.won} ritirati` : 'non riuscito'}.`);
     } else if (x.side) {
-      if (done) tour.made++; pilotNote(`${x.t}: ${done ? 'avviato' : 'la coda è occupata o mancano requisiti'}.`); hold('f.' + x.t, done ? 4 : 20); again(x.pid); // i primi livelli durano pochi minuti e sono tanti
+      if (done) tour.made++; if (done && x.lf) { const v = st.planets.find(p => p.pid === x.pid)?.lf?.find(y => y.t === x.lf); if (v) v.v++; tour.lives = (tour.lives || 0) + 1; } pilotNote(`${x.t}: ${done ? 'avviato' : 'la coda è occupata o mancano requisiti'}.`); // la pagina riaperta conferma il livello hold('f.' + x.t, done ? 4 : 20); again(x.pid); // i primi livelli durano pochi minuti e sono tanti
     } else if (done) {
       const i = st.planets.findIndex(p => p.pid === x.pid), q = I[x.id].q; tour.made++;
       if (i >= 0) st.jobs = st.jobs.filter(y => y.q !== q || (q !== 'r' && y.pi !== i)); // la pagina può averlo già confermato: contarlo due volte falsa il piano
@@ -1216,6 +1251,7 @@ function pilotTurn(first, done) {
       const x = tour.eyes.shift(); if (x) { const [g, y] = x.split(':'); tour.here = ''; return { go: 'galaxy', cp: +st.planets[h].pid, g: +g, s: +y }; }
     }
     const f = !brief && fly(false); if (f) return f; // i voli per ultimi: portano via quello che resta
+    const D = !brief && discoverWork(); if (D) return D;
     // su un pianeta giovane le prime costruzioni durano pochi secondi: si resta finché finiscono e si avvia la prossima, invece di farne una a giro
     if (!brief && Date.now() - (st.began || 0) < 1.5 * MINUTE && (tour.stay || 0) < 14 && deadline(Date.now()) > Date.now() + 2 * MINUTE) for (const [i, p] of st.planets.entries()) {
       const j = st.jobs.find(j => j.q === 'b' && j.pi === i && j.end > Date.now()); if (!j || j.end - Date.now() > 40000 || unread(i).length || doomed(i) || !does('b')) continue;
@@ -1382,7 +1418,7 @@ function fromGame(json) {
   const d = JSON.parse(json), now = Date.now();
   if (!d || !d.planets.length) return;
   if (tour && !d.page && pilotInfo()?.running) return; // durante un giro conta solo la pagina dell'autopilota: quella aperta sotto può essere vecchia
-  if (!st.auto || st.uni !== d.uni) st = { ...st, auto: true, uni: d.uni, uniName: d.uniName, tech: {}, seenTech: false, jobs: [], planets: [], server: null, scan: null, inbox: [], groups: null, look: null, mer: null, merDay: '', order: null, foes: [], hits: [], log: [], reports: [], events: [], known: {}, warned: {}, met: [], diary: [], diarySeen: 0, hab: {}, fights: [], learn: null, caught: 0, homes: [], pals: [], asked: {} };
+  if (!st.auto || st.uni !== d.uni) st = { ...st, auto: true, uni: d.uni, uniName: d.uniName, tech: {}, seenTech: false, jobs: [], planets: [], server: null, scan: null, inbox: [], groups: null, look: null, races: [], raceAt: 0, disc: null, discAt: 0, discNo: {}, discBad: 0, mer: null, merDay: '', order: null, foes: [], hits: [], log: [], reports: [], events: [], known: {}, warned: {}, met: [], diary: [], diarySeen: 0, hab: {}, fights: [], learn: null, caught: 0, homes: [], pals: [], asked: {} };
   if (d.server) st.server = { ...d.server, learn: st.learn };
   if (d.skew !== undefined) st.skew = Math.abs(d.skew) < 6e5 ? d.skew : 0;
   if (d.events) { const L = new Set(d.planets.map(x => x.at)), pal = x => !x.foe && (x.m === 2 || x.m === 5) && !x.back && !L.has(x.from); st.pals = d.events.filter(pal); d.events = d.events.filter(x => !pal(x)); } // flotte dei compagni: non sono mie
@@ -1973,9 +2009,9 @@ function decide() {
         `${label(x)}${st.planets.length > 1 ? `, ${p.name}` : ''}`, `${x.why.replace(/\.$/, '')}. ${costText(x.cost)}.`, visit(`Apri ${pg}`, p.pid, COMP[pg], TID[x.id], q === 's' ? x.n : 0, q === 's' ? `${label(x)}: quantità già scritta|Controlla e premi Costruisci` : `${label(x)}|È evidenziata: premi Migliora`), `Apri ${pg}`);
     }
     // forme di vita e lune hanno code proprie
-    const f = p.lf && lfPlan(p.lf, sim(i)), rs = p.res;
+    const f = p.lf && !(lfOn() && lfHold(i)) && lfPlan(p.lf, { ...sim(i), envoy: hasEnvoy() }), rs = p.res;
     if (f?.v === 'go' && f.cost.every((c, k) => c <= rs[k])) add(620, `${f.name || 'Forme di vita'} livello ${f.n}, ${p.name}`, f.why, visit('Apri Forme di vita', p.pid, f.id % 1000 < 200 ? 6 : 7, f.id, 0, `${f.name || 'Voce evidenziata'} livello ${f.n}|Controlla e premi Migliora`), 'Apri Forme di vita');
-    if (p.slot && LFPICK[p.slot - 1]) { const k = LFPICK[p.slot - 1]; add(615, `Scegli la ricerca del posto ${p.slot}, ${p.name}`, (k[st.cls === 'explorer' ? 1 : st.cls === 'general' ? 2 : 0] || k[0]) + '.', visit('Apri Forme di vita', p.pid, 7, 0, 0, `Posto ${p.slot}: scegli l'effetto indicato|Poi conferma tu`), 'Apri Forme di vita'); }
+    if (p.slot && !lfOn() && LFPICK[p.slot - 1]) { const k = LFPICK[p.slot - 1]; add(615, `Scegli la ricerca del posto ${p.slot}, ${p.name}`, (k[st.cls === 'explorer' ? 1 : st.cls === 'general' ? 2 : 0] || k[0]) + '.', visit('Apri Forme di vita', p.pid, 7, 0, 0, `Posto ${p.slot}: scegli l'effetto indicato|Poi conferma tu`), 'Apri Forme di vita'); }
     const m = p.moon?.l?.lunarBase !== undefined && moonNext({ l: p.moon.l, cls: st.cls }, st.tech, moonsN());
     if (m && p.moon.res && msu(m.cost) < msu(production(sim(i))) * 24 * st.planets.length) {
       if (m.cost.every((c, k) => c <= p.moon.res[k])) add(660, `${m.name} ${m.n}, luna di ${p.name}`, m.why, visit('Apri la luna', p.moon.id, 2, TID[m.id], 0, `${m.name} ${m.n}|È evidenziato: premi Migliora`), 'Apri la luna');
@@ -2020,12 +2056,13 @@ function moonCard() {
 }
 function lfCard() {
   const explorer = st.cls === 'explorer', col = explorer ? 1 : st.cls === 'general' ? 2 : 0;
-  return `<h2>Forme di vita</h2>${st.planets.map((p, i) => {
+  const stat = lfOn() ? `<section class="card"><p>${hasEnvoy() ? `<b>Scoperte:</b> ${num(st.disc?.n || 0)} missioni mandate${st.disc?.count ? `, contatore del gioco ${esc(st.disc.count)}` : ''}.` : `<b>Prima</b> servono gli Inviati intergalattici su ${esc(st.planets[lfScout()].name)}: ci sta lavorando il coach.`}</p><p><b>Specie scoperte:</b> ${(st.races || []).map(r => LFR[r]).join(', ') || 'da leggere'}. <b>Obiettivo:</b> ${LFR[raceFor(home())]}.</p>${st.planets.some((_, i) => lfHold(i)) ? '<p class="mut">Gli altri pianeti aspettano la specie giusta, così gli edifici non si pagano due volte. Al massimo cinque giorni dalla prima missione.</p>' : ''}</section>` : '';
+  return `<h2>Forme di vita</h2>${stat}${st.planets.map((p, i) => {
     const x = lfPlan(p.lf, sim(i)), pick = p.slot && LFPICK[p.slot - 1], free = pick ? `<p>Il posto di ricerca ${p.slot} è libero: scegli <b>${(pick[col] || pick[0]).replace(/^./, c => c.toLowerCase())}</b>.</p>` : '', title = `<b class="t">${esc(p.name)}${x.race ? ` <span class="mut">${LFR[x.race]}</span>` : ''}</b>`;
     if (x.v === 'open') return `<section class="card">${title}<p>Apri una volta nel gioco la pagina Forme di vita di questo pianeta: leggo specie e livelli.</p></section>`;
     if (x.v === 'done') return `<section class="card">${title}${free}<p>Niente di conveniente adesso.</p></section>`;
     return `<section class="card">${title}${x.v === 'go' ? `<p>Prossima mossa: <b>${lfLabel(x)}</b><br><span class="mut">${costText(x.cost)}. ${x.why}${x.goal ? ` Serve per ${esc(x.goal)}.` : ''}${x.payback ? ` Si ripaga in ${days(x.payback)}.` : ''}</span></p>` : `<p><b>Per ora aspetta.</b> ${st.planets.length < 4 ? 'Prima arriva a 4 pianeti: i bonus si sommano su tutti.' : `Si ripagherebbe in ${Number.isFinite(x.payback) ? days(x.payback) : 'troppo tempo'}, una miniera in ${days(x.mine)}.`}</p>`}${x.envoy ? '<p>Porta <b>Inviati intergalattici</b> al livello 1, solo su un pianeta: ti permette di scoprire le altre specie.</p>' : ''}${free}</section>`; }).join('')}
-  <details class="card"><summary>Quale specie e quali ricerche</summary><p>${st.cls === 'general' ? '<b>Meca</b>, o Umani con un\'economia solida.' : "<b>Rock'tal</b> su tutti i pianeti."} È la scelta delle FAQ del forum per la tua situazione${st.cls === 'none' ? ', valida per il Collezionista e per chi fa meno di 100 spedizioni al giorno' : ''}. Si parte con gli Umani: scopri le altre dalla Galassia, simbolo del DNA, poi cambia specie. Gli edifici già fatti restano salvati.</p><p>Ogni pianeta ha 18 posti di ricerca. Quando se ne apre uno scegli ciò che dà:</p><ol>${LFPICK.map(x => `<li>${x[col] || x[0]}</li>`).join('')}</ol><p class="mut">Leggi l'effetto nel gioco prima di confermare. Scegliere una ricerca di un'altra specie costa manufatti, che si trovano con le scoperte.</p></details>`;
+  <details class="card"><summary>Quale specie e quali ricerche</summary><p>${st.cls === 'general' ? '<b>Meca</b>, o Umani con un\'economia solida.' : "<b>Rock'tal</b> su tutti i pianeti."} È la scelta delle FAQ del forum per la tua situazione${st.cls === 'none' ? ', valida per il Collezionista e per chi fa meno di 100 spedizioni al giorno' : ''}. Si parte con gli Umani: le altre si scoprono con le missioni dalla Galassia, simbolo del DNA: non usano navi né i posti delle spedizioni, solo un posto flotta. Con Forme di vita in automatico fa tutto il coach, cambio di specie compreso. Gli edifici già fatti restano salvati.</p><p>Ogni pianeta ha 18 posti di ricerca. Quando se ne apre uno scegli ciò che dà:</p><ol>${LFPICK.map(x => `<li>${x[col] || x[0]}</li>`).join('')}</ol><p class="mut">Leggi l'effetto nel gioco prima di confermare. Scegliere una ricerca di un'altra specie costa manufatti, che si trovano con le scoperte.</p></details>`;
 }
 function allyCard() {
   const sc = st.scan, h = st.planets[home()].coord; if (!sc?.al) return '<h2>Alleanza</h2><section class="card"><p>Cambia pagina una volta nel gioco: leggo l\'elenco delle alleanze.</p></section>';
@@ -2231,7 +2268,7 @@ const V = {
 };
 const NAV = [['plan', 'Piano', 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01', ['free']], ['auto', 'Auto', 'M13 2 4 14h7l-1 8 9-12h-7z'], ['war', 'Attacco', 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14M12 2v5M12 17v5M2 12h5M17 12h5'], ['fleet', 'Difesa', 'M12 3 4 6v6c0 5 3.500 8 8 9 4.500-1 8-4 8-9V6z'], ['empire', 'Impero', 'M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12M3 16c4 2 14-2 18-8'], ['diary', 'Diretta', 'M6 4h12v16H6zM9 9h6M9 13h6M9 17h3'], ['setup', 'Altro', 'M5 12h.01M12 12h.01M19 12h.01', ['guide', 'levels']]];
 // ---- Pianeta in 3D (world.js): qui solo i dati, letti dal gioco ----
-const FLIGHT = { 1: 'Attacco', 2: 'Attacco di gruppo', 3: 'Trasporto', 4: 'Schieramento', 5: 'Difesa', 6: 'Spionaggio', 7: 'Colonizzazione', 8: 'Recupero detriti', 9: 'Distruzione luna', 10: 'Missili', 15: 'Spedizione' };
+const FLIGHT = { 1: 'Attacco', 2: 'Attacco di gruppo', 3: 'Trasporto', 4: 'Schieramento', 5: 'Difesa', 6: 'Spionaggio', 7: 'Colonizzazione', 8: 'Recupero detriti', 9: 'Distruzione luna', 10: 'Missili', 15: 'Spedizione', 18: 'Scoperta' };
 function worldData(i) {
   accrue(i); const p = st.planets[i], c = coord(p.coord) || [1, 1, 8], now = Date.now(), lf = (p.lf || []).filter(x => x.t % 1000 < 200), E = (st.events || []).filter(x => x.at > now && (x.from === p.coord || x.to === p.coord));
   const flights = E.filter(x => !x.back || !E.some(y => !y.back && y.m === x.m && y.from === x.from && y.to === x.to && y.at < x.at)).map(x => { // del viaggio di andata e ritorno si vede una flotta sola
@@ -2338,7 +2375,7 @@ const DO = {
     // perché ogni coda è libera o ferma, e i voli: numeri e tipi di missione, senza nomi né coordinate
     const now = Date.now(), min = t => Math.round((t - now) / 60000), piani = st.planets.map((_, i) => { if (unread(i).length) return { mancano: unread(i) }; const s = sim(i), P = planFor(i, 20), go = startable(s, P.filter(auto), busyOn(i), i === home(), auto), g = currentGoal(s); return { meta: [g.n, g.t], piano: P.map(x => [x.id, x.n, +x.start.toFixed(2), ...x.cost.map(Math.round)]), parte: Object.values(go).map(x => [x.id, x.n]), energia: energy(s), ripaga: bestMine(s) }; });
     const seen = [], tag = at => { const k = seen.indexOf(at); return k < 0 ? seen.push(at) - 1 : k; }; // stesso numero = stesso bersaglio
-    const extra = { ora: now, cervello: st.planets.map((p, i) => p.seen?.metal ? offers(sim(i)).sort((a, b) => a.pay - b.pay).slice(0, 6).map(x => [x.n, +x.pay.toFixed(1), x.t]).concat([['miniera', +bestMine(sim(i)).payback.toFixed(1), bestMine(sim(i)).id]]) : 0), agenda: agenda(3).slice(0, 12).map(x => [x.i, x.id, x.n, +(+x.pay).toFixed(1), +x.start.toFixed(2)]), voliResa: decide().filter(x => x.y !== undefined).slice(0, 8).map(x => [clean(x.t).replace(/\d+:\d+:\d+/g, 'x'), Math.round(x.y)]), bottino: lootRate().map(Math.round), mercante: st.mer && { ora: min(st.mer.at), prezzo: st.mer.price || 0, massimo: Math.round(merchantOrder()[1]), oggi: st.merDay === new Date().toDateString() ? 1 : 0, no: clean(st.mer.no || ''), asta: [st.mer.next || 0, st.mer.left || 0, st.mer.good || 0] }, stretti: Object.entries(st.tight || {}).map(([k, x]) => [k, min(x[0]), x[1], x[2]]), spedizioni: { fatte: (st.exps || []).map(x => [min(x.at), x.got]).slice(-12), trovate: (st.finds || []).slice(0, 12).map(x => [min(x.t), ...x.res, Math.round(msu(worth(x.ships))), x.dm || 0]), imparato: st.learn?.exp || 0 }, materiali: (x => ({ peso: x.m.map(r => +r.w.toFixed(2)), ora: x.m.map(r => Math.round(r.h)), prossimi: x.next }))(needs()), rete: links, vita: st.planets.map(p => (p.lf || []).length), classifica: (R => ({ adesso: st.scan ? [st.scan.me.rank, st.scan.me.pts, st.scan.me.eco, st.scan.me.mil, st.scan.n] : 0, giorni: (st.race || []).map(x => [min(x.at), x.rank, x.pts, x.eco, x.mil]), alGiorno: R && [Math.round(R.mine), Math.round(R.mid), R.faster, R.of, +R.days.toFixed(1)] }))(st.scan && race(st.race, st.scan)), esercito: Object.values(army()).map(x => Math.round(x * 100) / 100), aspetta: waiting.length, bilancio: ledger().map(x => x.skip ? 0 : [x.up ? 1 : 0, Math.round(x.want), Math.round(x.lack), x.extra, Math.round(x.wall.have), Math.round(x.wall.need), x.L]), piani, code: $('#live') ? clean($('#live').innerText) : clean(lanes().replace(/<[^>]+>/g, ' ')), navi: need && { t: need.t, now: need.now, hunt: need.hunt, loads: need.loads, slots: need.slots }, posti: [slotsFree, slotsMax], nomi: [st.heroes === false ? 0 : 1, ...st.planets.map(p => p.named ? 'fatto' : held('nn' + p.pid) ? 'rifiutato' : 'da fare'), st.nameNo || ''], sessione: expired() ? 'scaduta' : 'ok', ispettore: (st.audit?.l || []).map(x => [clean(x.t), min(x.at)]), corretti: (st.cures || []).map(x => [clean(x.t), min(x.at)]), rifiuti: Object.entries(st.pilotSkip || {}).filter(x => x[1] > now).map(x => [x[0].replace(/^\d+\./, '').replace(/\d+:\d+:\d+/g, 'x:x:x'), min(x[1])]).filter(x => /^(f\.[A-Z][a-z]+ x:x:x|\w+)$/.test(x[0])),
+    const extra = { ora: now, cervello: st.planets.map((p, i) => p.seen?.metal ? offers(sim(i)).sort((a, b) => a.pay - b.pay).slice(0, 6).map(x => [x.n, +x.pay.toFixed(1), x.t]).concat([['miniera', +bestMine(sim(i)).payback.toFixed(1), bestMine(sim(i)).id]]) : 0), agenda: agenda(3).slice(0, 12).map(x => [x.i, x.id, x.n, +(+x.pay).toFixed(1), +x.start.toFixed(2)]), voliResa: decide().filter(x => x.y !== undefined).slice(0, 8).map(x => [clean(x.t).replace(/\d+:\d+:\d+/g, 'x'), Math.round(x.y)]), bottino: lootRate().map(Math.round), mercante: st.mer && { ora: min(st.mer.at), prezzo: st.mer.price || 0, massimo: Math.round(merchantOrder()[1]), oggi: st.merDay === new Date().toDateString() ? 1 : 0, no: clean(st.mer.no || ''), asta: [st.mer.next || 0, st.mer.left || 0, st.mer.good || 0] }, stretti: Object.entries(st.tight || {}).map(([k, x]) => [k, min(x[0]), x[1], x[2]]), spedizioni: { fatte: (st.exps || []).map(x => [min(x.at), x.got]).slice(-12), trovate: (st.finds || []).slice(0, 12).map(x => [min(x.t), ...x.res, Math.round(msu(worth(x.ships))), x.dm || 0]), imparato: st.learn?.exp || 0 }, materiali: (x => ({ peso: x.m.map(r => +r.w.toFixed(2)), ora: x.m.map(r => Math.round(r.h)), prossimi: x.next }))(needs()), rete: links, vita: { pianeti: st.planets.map((p, i) => [lfOf(p), raceFor(i), (p.lf || []).filter(x => x.v > 0).map(x => [x.t, x.v]), p.slot || 0, lfHold(i) ? 1 : 0]), specie: st.races || [], scoperte: st.disc ? { ...st.disc, at: min(st.disc.at), no: clean(st.disc.no) } : 0 }, classifica: (R => ({ adesso: st.scan ? [st.scan.me.rank, st.scan.me.pts, st.scan.me.eco, st.scan.me.mil, st.scan.n] : 0, giorni: (st.race || []).map(x => [min(x.at), x.rank, x.pts, x.eco, x.mil]), alGiorno: R && [Math.round(R.mine), Math.round(R.mid), R.faster, R.of, +R.days.toFixed(1)] }))(st.scan && race(st.race, st.scan)), esercito: Object.values(army()).map(x => Math.round(x * 100) / 100), aspetta: waiting.length, bilancio: ledger().map(x => x.skip ? 0 : [x.up ? 1 : 0, Math.round(x.want), Math.round(x.lack), x.extra, Math.round(x.wall.have), Math.round(x.wall.need), x.L]), piani, code: $('#live') ? clean($('#live').innerText) : clean(lanes().replace(/<[^>]+>/g, ' ')), navi: need && { t: need.t, now: need.now, hunt: need.hunt, loads: need.loads, slots: need.slots }, posti: [slotsFree, slotsMax], nomi: [st.heroes === false ? 0 : 1, ...st.planets.map(p => p.named ? 'fatto' : held('nn' + p.pid) ? 'rifiutato' : 'da fare'), st.nameNo || ''], sessione: expired() ? 'scaduta' : 'ok', ispettore: (st.audit?.l || []).map(x => [clean(x.t), min(x.at)]), corretti: (st.cures || []).map(x => [clean(x.t), min(x.at)]), rifiuti: Object.entries(st.pilotSkip || {}).filter(x => x[1] > now).map(x => [x[0].replace(/^\d+\./, '').replace(/\d+:\d+:\d+/g, 'x:x:x'), min(x[1])]).filter(x => /^(f\.[A-Z][a-z]+ x:x:x|\w+)$/.test(x[0])),
       voli: (st.events || []).map(x => [x.m, x.foe ? 1 : 0, x.back ? 1 : 0, min(x.at), x.ships]), spiate: (st.reports || []).slice(0, 40).map(r => [min(r.time), r.idle ? 1 : 0, r.pct, ...(r.res || []), total(known(r.fleet || {})), total(known(r.def || {})), r.hidFleet ? 1 : 0, r.hidDef ? 1 : 0, r.activity, r.time > 0 && r.res ? verdict(r, mainFleet()).v : '', tag(r.at)]), battaglie: (st.fights || []).slice(0, 40).map(x => [x.me, min(x.t), x.win, x.loot, x.hope || 0, x.lost, tag(x.at)]) };
     native.share(JSON.stringify({ versione: VERSION, ...extra, ...Object.fromEntries(keep.map(k => [k, st[k]])), pilotLog: (st.pilotLog || []).filter(x => !/^Messaggio a | di /.test(x.t.replace(/Miniera di|Deposito di|Sintetizzatore di|Serbatoio di|Laboratorio di|Rete di/g, ''))).map(x => ({ ...x, t: clean(x.t) })), planets: st.planets.map(({ l, res, prod, temp, fields, seen }) => ({ l, res, prod, temp, fields, seen })) }));
   },

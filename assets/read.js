@@ -31,7 +31,7 @@
   }
   if (extra[0] === 9 && window.coachSend) { // ordini senza volo: Mercante, missili, falange, portale, gruppi. Una volta sola per chiave.
     window.coachSend = false; const key = String(extra[2]); try { if (sessionStorage.coachOrder === key) { why('ordine già eseguito'); return 'no'; } sessionStorage.coachOrder = key; } catch (e) { return 'no'; }
-    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
+    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
     let left = false; const finish = o => { if (left) return; left = true; try { sessionStorage.coachSpecial = JSON.stringify(o); } catch (e) { /* resta senza esito */ } location.replace(`${location.pathname}?page=ingame&component=overview`); };
     const res = {}; setTimeout(() => finish({ ...res, no: res.no || 'il gioco risponde troppo lentamente' }), 14000); // l'app aspetta 20 secondi
     run(extra.slice(3), res, () => left).then(() => finish(res)).catch(e => finish({ ...res, no: String(e?.message || 'il gioco non ha risposto').slice(0, 120) })); return 'via';
@@ -180,13 +180,28 @@
       }
     }
   }
-  // Forma di vita di un pianeta che non ne ha ancora una: la stessa del pianeta principale, o la prima che il gioco permette. Non cambia mai una forma già scelta e si ferma se si parla di Materia Oscura.
-  async function species([pid, race], res) {
-    const t = await web(`page=ingame&component=lfsettings&cp=${pid}`), d = dom(t), L = [...d.querySelectorAll('.selectLifeform')], mine = L.filter(e => Number(e.dataset.planetid) === pid && Number(e.dataset.lifeformid) > 0 && !e.classList.contains('disabled')), e = mine.find(e => Number(e.dataset.lifeformid) === race) || mine[0];
-    const gone = d.querySelector('#removeLifeform'); if (gone && !gone.classList.contains('disabled')) throw new Error('il pianeta ha già una forma di vita');
-    const url = t.match(/urlSelectLifeform\s*=\s*("[^"]+"|'[^']+')/)?.[1], token = t.match(/["']?token["']?\s*[:=]\s*["'](\w{20,})["']/)?.[1], u = url && new URL(url.slice(1, -1).replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href);
-    if (!e || !token || !u || u.origin !== location.origin || u.pathname !== location.pathname || /materia oscura|dark matter/i.test(e.textContent + (e.getAttribute('title') || '') + (t.match(/LOCA_LIFEFORM_SELECT_QUESTION["']?\s*:\s*"([^"]*)"/)?.[1] || ''))) strange(d, 'specie');
-    const x = JSON.parse(await web(u.search.slice(1), { lifeformId: e.dataset.lifeformid, planetId: pid, token })); if (x.status !== 'success') throw new Error(String(x.errors?.[0]?.message || x.message || 'scelta non accettata')); res.race = Number(e.dataset.lifeformid);
+  function paid(t) { return /materia oscura|dark matter/i.test(t); }
+  function link(t, n) { const x = t.match(new RegExp(`${n}\\s*=\\s*("[^"]+"|'[^']+')`))?.[1], u = x && new URL(x.slice(1, -1).replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href); return u && u.origin === location.origin && u.pathname === location.pathname ? u.search.slice(1) : ''; }
+  function ticket(t) { return t.match(/["']?token["']?\s*[:=]\s*["'](\w{20,})["']/)?.[1]; }
+  // Specie di un pianeta. change 0: sceglie solo se non ne ha una (quella voluta, poi la stessa del principale, poi la prima). change 1: passa a quella voluta se è già scoperta. Riporta sempre le specie disponibili; si ferma se si parla di Materia Oscura.
+  async function species([pid, want, change, race], res) {
+    const t = await web(`page=ingame&component=lfsettings&cp=${pid}`), d = dom(t), all = [...d.querySelectorAll('.selectLifeform')], id = e => Number(e.dataset.lifeformid), mine = all.filter(e => Number(e.dataset.planetid) === pid && id(e) > 0 && !e.classList.contains('disabled')); if (!all.length && !d.querySelector('#lfsettings')) strange(d, 'specie');
+    res.can = [...new Set(mine.map(id))]; const gone = d.querySelector('#removeLifeform'); res.has = gone && !gone.classList.contains('disabled') ? 1 : 0;
+    if (res.has && !change) throw new Error('il pianeta ha già una forma di vita'); const e = mine.find(e => id(e) === want) || (change ? null : mine.find(e => id(e) === race) || mine[0]); if (!e) { if (!change || !all.length) strange(d, 'specie'); return; } // non ancora scoperta
+    const url = link(t, 'urlSelectLifeform'), token = ticket(t); if (!token || !url || paid(e.textContent + (e.getAttribute('title') || '') + (t.match(/LOCA_LIFEFORM_SELECT_QUESTION["']?\s*:\s*"([^"]*)"/)?.[1] || ''))) strange(d, 'specie');
+    const x = JSON.parse(await web(url, { lifeformId: id(e), planetId: pid, token })); if (x.status !== 'success') throw new Error(String(x.errors?.[0]?.message || x.message || 'scelta non accettata')); res.race = id(e);
+  }
+  // Missioni di scoperta: nessuna nave, un posto flotta l'una. Parte solo verso le posizioni che il gioco dichiara libere.
+  async function discover([g, y, n], res, over) {
+    const j = JSON.parse(await web('page=ingame&component=galaxy&action=fetchGalaxyContent&ajax=1&asJson=1', { galaxy: g, system: y })), L = (j.system?.galaxyContent || []).map(r => [r.position, (r.availableMissions || []).find(m => Number(m.missionType) === 18)]).filter(x => x[1]); let token = j.newAjaxToken || j.token; res.sent = [];
+    const ok = L.filter(x => x[1].canSend === true); res.free = ok.length; res.count = String(L[0]?.[1].discoveryCount || '').replace(/[^\d/]/g, ''); if (!ok.length) { res.why = String(L[0]?.[1].canSend || 'nessuna posizione').replace(/<[^>]+>/g, ' ').slice(0, 100); return; } if (!token) throw new Error('chiave della Galassia assente');
+    for (const [p] of ok.slice(0, n)) { if (over()) return; const x = JSON.parse(await web('page=ingame&component=fleetdispatch&action=sendDiscoveryFleet&ajax=1&asJson=1', { galaxy: g, system: y, position: p, token })); token = x.newAjaxToken || token; if (!x.response?.success) { res.why = String(x.response?.message || 'non accettata').replace(/<[^>]+>/g, ' ').slice(0, 100); return; } res.sent.push(p); if (x.response.discovery?.canSendDiscovery !== undefined && x.response.discovery.canSendDiscovery !== true) { res.why = String(x.response.discovery.canSendDiscovery).slice(0, 100); return; } }
+  }
+  // Ricerca per un posto libero: quella voluta se i manufatti bastano, altrimenti quella della specie del pianeta. Mai a caso.
+  async function slotPick([pid, slot, want], res) {
+    const t = await web(`page=ajax&component=lfresearchlayer&overlay=1&slotNumber=${slot}&planetId=${pid}`), d = dom(t), fit = e => e && Number(e.dataset.slotNumber) === slot && Number(e.dataset.planetId) === pid && !paid(e.outerHTML), a = want && [...d.querySelectorAll('.selectArtifacts')].find(e => Number(e.dataset.technologyId) === want && e.dataset.enabled === 'true' && fit(e)), own = d.querySelector('#selectTechnology'), e = a || own, url = link(t, a ? 'urlSelectArtifacts' : 'urlSelect100'), token = ticket(t);
+    if (!fit(e) || !url || !token) strange(d, 'ricercaspecie');
+    const x = JSON.parse(await web(url, { token, slotNumber: slot, planetId: pid, ...(a ? { technologyId: want } : {}) })); if (x.status !== 'success') throw new Error(String(x.errors?.[0]?.message || x.message || 'scelta non accettata')); res.name = String(e.dataset.name || '').slice(0, 60); res.art = a ? digits(e.dataset.artifactsCost) : 0;
   }
   async function missiles([g, y, z, type, n, prio], res) {
     const d = dom(await web(`page=ajax&component=missileattacklayer&galaxy=${g}&system=${y}&position=${z}&planetType=${type}`)), inp = d.querySelector('input[name="missileCount"]'), token = d.querySelector('input[name="token"]')?.value, max = Number(inp?.dataset.max) || 0;
