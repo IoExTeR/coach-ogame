@@ -703,8 +703,8 @@ function orders() {
 function ordered(x, done) { // esito di un ordine
   const now = Date.now(), y = tour.res || {}, no = !done ? 'nessuna risposta dal gioco' : y.no || ''; tour.res = null; volleys.clear();
   if (x.sp === 'mer') {
-    if (y.imp) st.merDay = new Date(now).toDateString(); const L = [y.imp && `contenitore preso${y.item ? ` (${y.item})` : ''}`, y.bid && `offerta di ${num(y.bid)} all'asta`, y.used?.length && `usato ${y.used.join(', ')}`].filter(Boolean);
-    st.mer = { at: now, price: y.price || st.mer?.price, dear: !!y.price && !y.imp, no, next: y.next || 0, left: y.left || 0, good: y.good || 0 }; hold('mer', y.good && y.left && !y.bid ? Math.max(3, y.left - 9) : y.next ? Math.min(360, Math.max(30, Math.ceil(y.next / 60) + 25)) : 120);
+    if (y.imp || y.done) st.merDay = new Date(now).toDateString(); const L = [y.imp && `contenitore preso${y.item ? ` (${y.item})` : ''}`, y.bid && `offerta di ${num(y.bid)} all'asta`, y.used?.length && `usato ${y.used.join(', ')}`].filter(Boolean);
+    st.mer = { at: now, price: y.price || st.mer?.price, dear: !!y.price && !y.imp && !y.done, no, next: y.next || 0, left: y.left || 0, good: y.good || 0 }; hold('mer', y.good && y.left && !y.bid ? Math.max(3, y.left - 9) : y.next ? Math.min(360, Math.max(30, Math.ceil(y.next / 60) + 25)) : 120);
     if (L.length || no) pilotNote(`Mercante: ${L.join(', ') || `non riuscito, ${no}`}.`); if (L.length) { tour.made++; for (const p of st.planets) tour.seen[p.pid + 'overview'] = 0; }
   } else if (x.sp === 'disc') {
     const s = y.sent || []; st.disc = { at: now, n: (st.disc?.n || 0) + s.length, count: y.count || st.disc?.count || '', no: no || y.why || '' };

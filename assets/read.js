@@ -143,7 +143,7 @@
     try {
       const m = t.match(new RegExp(`\\b${name}\\s*=\\s*(?:(?:JSON\\.parse|(?:jQuery|\\$)\\.parseJSON)\\(\\s*(["'\`]))?`)); if (!m) return null; const from = m.index + m[0].length;
       if (m[1]) { let i = from, o = ''; for (; i < t.length && t[i] !== m[1]; i++) o += t[i] === '\\' && /["'`\\/]/.test(t[i + 1]) ? t[++i] : t[i]; return JSON.parse(o); }
-      if (t[from] !== '{') return null; let deep = 0, text = false; for (let i = from; i < t.length; i++) { const c = t[i]; if (text) { if (c === '\\') i++; else if (c === '"') text = false; } else if (c === '"') text = true; else if (c === '{') deep++; else if (c === '}' && !--deep) return JSON.parse(t.slice(from, i + 1)); }
+      if (!/[{[]/.test(t[from])) return null; let deep = 0, text = false; for (let i = from; i < t.length; i++) { const c = t[i]; if (text) { if (c === '\\') i++; else if (c === '"') text = false; } else if (c === '"') text = true; else if (c === '{' || c === '[') deep++; else if ((c === '}' || c === ']') && !--deep) return JSON.parse(t.slice(from, i + 1)); }
     } catch (e) { /* formato diverso: si riporta la pagina */ } return null;
   }
   function plain(q) { return fetch(`${location.pathname}?${q}`, { credentials: 'same-origin' }).then(x => x.text()); } // come aprire la pagina a mano
@@ -163,36 +163,41 @@
       '3c9f85221807b8d593fa5276cdf7af9913c4a35d': [1, .1], '422db99aac4ec594d483d8ef7faadc5d40d6f7d3': [1, .2], '118d34e685b5d1472267696d1010a393a59aed03': [1, .3], '35d96e441c21ef112a84c618934d9d0f026998fd': [1, .4],
       d9fa5f359e80ff4f4c97545d07c66dbadab1d1be: [2, .1], e4b78acddfa6fd0234bcb814b676271898b0dbb3: [2, .2], '5560a1580a0330e8aadf05cb5bfe6bc3200406e2': [2, .3], '4b51d903560edd102467b110586000bd64fdb954': [2, .4] };
     const RUSH = { '40f6c78e11be01ad3389b7dccd6ab8efa9347f3c': [3, 30], '4a58d4978bbe24e3efb3b0248e21b3b4b1bfbd8a': [3, 120], '929d5e15709cc51a4500de4499e19763c879f7f7': [3, 360], da4a2a1bb9afd410be07bc9736d87f1c8059e66d: [4, 30], d26f4dab76fdc5296e3ebec11a1e1d2558c713ea: [4, 120], '8a4f9e8309e1078f7f5ced47d558d30ae15b4a1b': [4, 360] };
-    const pick = (t, n) => t.match(new RegExp(`\\b${n}\\s*=\\s*("[^"]*"|\\{[^;\\n]*\\}|[^;\\n]+);`))?.[1], json = (t, n) => { try { return JSON.parse(pick(t, n) || 'null'); } catch (e) { return null; } };
-    if (what & 1) {
-      // l'indirizzo lo dà la pagina del Mercante, come fa il gioco: quello fisso resta di riserva
-      const door = document.querySelector('#links a[href*="component=trader" i], a.menubutton[href*="trader" i]')?.getAttribute('href'), at1 = door && new URL(door, location.href), to = at1 && at1.origin === location.origin && at1.pathname === location.pathname ? at1.search.slice(1) : 'page=ingame&component=traderOverview'; let shop = await plain(to).catch(() => ''); if (!/traderUrls/.test(shop)) shop = await web(to).catch(() => '') || shop; const where = shop.match(/traderUrls\s*=\s*\{[^}]*?["']?importexport["']?\s*:\s*("[^"]+"|'[^']+')/i)?.[1], at0 = where && new URL(where.slice(1, -1).replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href);
-      const t = await web(at0 && at0.origin === location.origin && at0.pathname === location.pathname ? at0.search.slice(1) : 'page=ajax&component=traderimportexport', { show: 'importexport', ajax: 1 }), d = dom(t), price = digits(d.querySelector('.js_import_price')), planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), took = d.querySelector('.bargain_overlay'), open = took && !/display:\s*none/.test(took.getAttribute('style') || '');
-      let token = json(t, 'token'); const act = async (a, b) => { const x = JSON.parse(await web(`page=ajax&component=traderimportexport&ajax=1&action=${a}&asJson=1`, { ...b, action: a, token, ajax: 1 })); token = x.newAjaxToken || x.newToken || token; if (x.error) throw new Error(String(x.message || 'offerta non accettata')); return x; };
-      if (!token) { if (d.querySelector('#div_traderImportExport')) strange(d, 'mercante'); res.no = `contenitore: ${d.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) || 'pagina vuota'}`; try { strange(dom(shop), 'mercante', '', shop); } catch (e) { /* si conserva solo la struttura */ } }
-      else if (open && took.querySelector('.take')) { await act('takeItem', {}); res.imp = 1; } // già pagato, mai ritirato
+    // chi possiede un oggetto ne riceve una copia con un codice suo: a dire che cos'è resta l'immagine
+    const ART = { 'cea22d098a0b48c8960101e05c0bd2a7fadc72c5': 'de922af379061263a56d7204d1c395cefcfb7d75', '1ab70d0954b4ebbb91e020c60afbaacb28707e5d': 'ba85cc2b8a5d986bbfba6954e2164ef71af95d4a', '780aa9d6619ae572a318dacc29e7bb77ad980380': '05294270032e5dc968672425ab5611998c409166', 'b29918a7d1f313fd91d788c9c444dfbe996640ee': 'a83cfdc15b8dba27c82962d57e50d8101d263cfb', '286f3eaf6072f55d8858514b159d1df5f16a5654': '3c9f85221807b8d593fa5276cdf7af9913c4a35d', 'a703be5a40a8fe8128466721f5f925ae1e86d13a': '422db99aac4ec594d483d8ef7faadc5d40d6f7d3', '206bc65589c10c31b645c34991c12fc8556165b2': '118d34e685b5d1472267696d1010a393a59aed03', '5650071c78c9fcf9681fc2c780694de96de29c1b': '35d96e441c21ef112a84c618934d9d0f026998fd', 'f0e514af79d0808e334e9b6b695bf864b861bdfa': 'd9fa5f359e80ff4f4c97545d07c66dbadab1d1be', 'd5c2ed6852d80e61359aef62171ec7c932fc3bd7': 'e4b78acddfa6fd0234bcb814b676271898b0dbb3', 'db408084e3b2b7b0e1fe13d9f234d2ebd76f11c5': '5560a1580a0330e8aadf05cb5bfe6bc3200406e2', '7a10926f00a92b563713ade10f89777a98efd96c': '4b51d903560edd102467b110586000bd64fdb954', 'bc4e2315f7db4286ba72a424a32c920e78af8e27': '40f6c78e11be01ad3389b7dccd6ab8efa9347f3c', '7dcc0cb51f4514a339847e7f9129c99457066b50': '4a58d4978bbe24e3efb3b0248e21b3b4b1bfbd8a', '3e11d31fcf81e4c6eb48e74e2d434d5fa50e9c31': '929d5e15709cc51a4500de4499e19763c879f7f7', '2a974711651e1b38cb8d840ccc15259c49726b75': 'da4a2a1bb9afd410be07bc9736d87f1c8059e66d', '2ca40705737c0bc51107bfca49643487c510ac4a': 'd26f4dab76fdc5296e3ebec11a1e1d2558c713ea', '014827f6d1d5b78b1edd0d4476db05639e7d9367': '8a4f9e8309e1078f7f5ced47d558d30ae15b4a1b' };
+    const pick = (t, n) => t.match(new RegExp(`\\b${n}\\s*=\\s*("[^"]*"|\\{[^;\\n]*\\}|[^;\\n]+);`))?.[1], json = (t, n) => { try { return JSON.parse(pick(t, n) || 'null') ?? packed(t, n); } catch (e) { return packed(t, n); } }; // nelle descrizioni ci sono punti e virgola: li regge solo packed
+    // come fa il gioco: si apre la pagina del Mercante, poi ogni reparto con il codice monouso, che cambia a ogni risposta
+    const door = 'page=ingame&component=trader'; let token = '', shop = '';
+    const room = async a => { if (!token) { shop = await plain(door); token = ticket(shop) || ''; } const where = packed(shop, 'traderActions')?.[a], u = where && new URL(where, location.href); if (!token || !u || u.origin !== location.origin || u.pathname !== location.pathname) strange(dom(shop), 'mercante', `reparti${shop.length < 5000 ? `: ${dom(shop).body.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) || 'pagina vuota'}` : ''}`, shop); const x = JSON.parse(await web(u.search.slice(1), { action: a, token, ajax: 1 })); token = x.newAjaxToken || token; return x.content?.trader || ''; };
+    const act = async (a, b = {}) => { const x = JSON.parse(await web(`${door}&asJson=1`, { ...b, action: a, token })); token = x.newAjaxToken || token; if (!x.success) throw new Error(String(x.errors?.[0]?.message || x.message || 'offerta non accettata')); return x; };
+    if (what & 1) try {
+      const t = await room('importexport'), d = dom(t), price = digits(d.querySelector('.js_import_price')), planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), took = d.querySelector('.bargain_overlay'), open = took && !/display:\s*none/.test(took.getAttribute('style') || '');
+      if (open && took.querySelector('.take.hidden')) res.done = 1; // preso oggi, il prossimo è domani
+      else if (open && took.querySelector('.take')) { await act('importExportTakeItem'); res.imp = 1; } // già pagato, mai ritirato
       else if (price && planets && mult) {
         res.price = price; const body = price <= hour ? payment(price, planets, mult) : null;
-        if (body && !over()) { await act('trade', body); const x = await act('takeItem', {}); res.imp = 1; res.item = String(x.item?.name || '').slice(0, 60); }
-      } else if (!open) { try { sessionStorage.coachOutline = outline(d.body, 'mercante'); } catch (e) { /* resta senza pagina */ } res.no = `contenitore: ${[!price && 'prezzo', !planets && 'risorse', !mult && 'cambio'].filter(Boolean).join(', ')} non leggibile`; }
-    }
+        if (body && !over()) { await act('importExportTrade', body); const x = await act('importExportTakeItem'); res.imp = 1; res.item = String(x.item?.name || x.item?.title?.split('|')[0] || '').replace(/<[^>]*>/g, '').slice(0, 60); }
+      } else if (!open) strange(d, 'mercante', [!price && 'prezzo', !planets && 'risorse', !mult && 'cambio'].filter(Boolean).join(', '), t);
+    } catch (e) { res.no = `contenitore: ${String(e.message).slice(0, 110)}`; }
     if (what & 2 && !over()) try {
-      const t = await web('page=ajax&component=traderauctioneer', { show: 'auctioneer', ajax: 1 }), d = dom(t), next = d.querySelector('#nextAuction'), ref = d.querySelector('.image_140px a[ref]')?.getAttribute('ref'), b = BOOST[ref];
+      const t = await room('auctioneer'), d = dom(t), next = d.querySelector('#nextAuction'), ref = d.querySelector('.image_140px a[ref]')?.getAttribute('ref'), b = BOOST[ref];
       if (next) res.next = digits(next); else {
-        const min = digits(d.querySelector('.auction_info b')), mine = pick(t, 'playerBid'), cur = digits(d.querySelector('.currentSum')), ask = Math.max(1000, digits(d.querySelector('.js_price')), cur + 1000); res.left = min; res.good = b ? 1 : 0;
-        const planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), token = json(t, 'token'), top = b ? Math.min(b[1] * 168 * boost * .4, hour * 2) : 0; // al massimo il 40% di quello che rende in una settimana
-        if (b && min && min <= 12 && token && planets && mult && (!mine || mine === 'false' || mine === '0') && ask <= top) {
-          const body = payment(ask, planets, mult); if (body && !over()) { const x = JSON.parse(await web('page=ajax&component=traderauctioneer&ajax=1&action=submitBid&asJson=1', { ...body, token, ajax: 1 })); if (x.error) res.no = String(x.message || 'offerta non accettata').slice(0, 120); else res.bid = ask; }
-        }
+        const min = Number(d.querySelector('.auction_info')?.textContent.match(/(\d+)\s*m/)?.[1]) || 0, mine = pick(t, 'playerBid'), cur = digits(d.querySelector('.currentSum')), ask = Math.max(1000, digits(d.querySelector('.js_price')), cur + 1000); res.left = min; res.good = b ? 1 : 0;
+        const planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), top = b ? Math.min(b[1] * 168 * boost * .4, hour * 2) : 0; // al massimo il 40% di quello che rende in una settimana
+        if (b && min && min <= 12 && planets && mult && (!mine || /^(false|null|0)$/.test(mine)) && ask <= top) { const body = payment(ask, planets, mult); if (body && !over()) { await act('auctioneerSubmitBid', body); res.bid = ask; } }
       }
-    } catch (e) { res.no = String(e.message).slice(0, 120); }
-    if (what & 4 && !over()) for (const pid of [...new Set([at[0], at[1], at[2], at[3], at[5]])].filter(x => x > 0)) { // potenziamenti sulla miniera più ricca, acceleratori sul lavoro più lungo
-      if (over()) return; const t = await web(`page=ajax&component=buffactivation&ajax=1&type=1&cp=${pid}`), inv = json(t, 'items_inventory'), d = dom(t); let token = json(t, 'token') || json(t, 'activateToken'); if (!inv || !token) { if (!inv) res.inv = 0; continue; }
-      const busy = k => Object.entries(BOOST).some(([u, x]) => x[0] === k && (inv[u]?.timeLeft > 0 || d.querySelector(`[data-uuid="${u}"]`)));
-      const fits = u => BOOST[u] ? at[BOOST[u][0]] === pid && !busy(BOOST[u][0]) : RUSH[u] ? (RUSH[u][0] === 3 ? at[3] === pid && at[4] >= RUSH[u][1] : at[5] === pid && at[6] >= RUSH[u][1]) : false, size = u => BOOST[u]?.[1] || RUSH[u][1];
-      const used = new Set(); for (const u of Object.keys(inv).filter(u => /^[0-9a-f]{40}$/.test(u) && (BOOST[u] || RUSH[u]) && inv[u].amount > 0 && inv[u].canBeActivated !== false && fits(u)).sort((a, b) => size(b) - size(a))) {
-        const k = (BOOST[u] || RUSH[u])[0]; if (used.has(k) || over()) continue; used.add(k);
-        const x = JSON.parse(await web(`page=componentOnly&component=itemactions&asJson=1&itemUuid=${u}&action=activate&token=${token}&referrerPage=ingame&cp=${pid}`)); token = x.newAjaxToken || token; if (x.status === 'success') (res.used ||= []).push(String(inv[u].name || 'oggetto').slice(0, 40));
+    } catch (e) { res.no = [res.no, `asta: ${String(e.message).slice(0, 110)}`].filter(Boolean).join('; '); }
+    if (what & 4 && !over()) { // potenziamenti sulla miniera più ricca, acceleratori sul lavoro più lungo
+      const SHOP = 'page=ingame&component=shop', kind = x => ART[x.image] || x.ref, bag = json(JSON.parse(await web(`${SHOP}&ajax=1&action=inventoryGet`, {})).html || '', 'items_inventory'), own = (Array.isArray(bag) ? bag : Object.values(bag || {})).filter(x => x.amount > 0 && /^[0-9a-f]{40}$/.test(x.ref) && (BOOST[kind(x)] || RUSH[kind(x)])); if (!bag) res.inv = 0;
+      if (own.length) for (const pid of [...new Set([at[0], at[1], at[2], at[3], at[5]])].filter(x => x > 0)) {
+        if (over()) return; const fits = u => BOOST[u] ? at[BOOST[u][0]] === pid : RUSH[u][0] === 3 ? at[3] === pid && at[4] >= RUSH[u][1] : at[5] === pid && at[6] >= RUSH[u][1], size = u => (BOOST[u] || RUSH[u])[1], mine = own.filter(x => x.amount > 0 && fits(kind(x))).sort((a, b) => size(kind(b)) - size(kind(a))); if (!mine.length) continue;
+        const t = await web(`page=ajax&component=buffactivation&ajax=1&type=1&cp=${pid}`), inv = json(t, 'items_inventory'), d = dom(t); if (!inv) { res.inv = 0; continue; }
+        const busy = k => Object.entries(inv).some(([u, x]) => BOOST[ART[x.image] || u]?.[0] === k && (x.timeLeft > 0 || d.querySelector(`[data-uuid="${u}"]`))), used = new Set();
+        for (const x of mine) {
+          const u = kind(x), k = (BOOST[u] || RUSH[u])[0]; if (used.has(k) || over() || BOOST[u] && busy(k)) continue; used.add(k);
+          const y = JSON.parse(await web(`${SHOP}&action=getDetails&ajax=1&cp=${pid}`, { type: x.ref })), rel = dom(y.html || '').querySelector('a.activateItem.build-it')?.getAttribute('rel'), go = rel && new URL(rel, location.href); if (!go || go.origin !== location.origin || go.searchParams.get('action') !== 'activate' || go.searchParams.get('itemUuid') !== x.ref) continue; // solo "Attiva", mai "Compra e attiva"
+          const z = JSON.parse(await web(`${go.search.slice(1)}&cp=${pid}`, { token: y.newAjaxToken, referrerPage: 'ingame' })); if (z.status === 'success') { x.amount--; (res.used ||= []).push(String(x.name || 'oggetto').slice(0, 40)); }
+        }
       }
     }
   }
@@ -218,13 +223,13 @@
   async function arena([old, w, s, a, dw, ds, da, n, ...l], res, over) {
     const Q = 'page=standalone&component=combatsim'; let get0 = plain, t = await plain(Q); if (!/simBackendUrl/.test(t)) { get0 = web; t = await web(Q); } const back = link(t, 'simBackendUrl'); let token = ticket(t), id = old, d = dom(t); if (!back || !token) strange(d, 'simulatore', !/simBackendUrl/.test(t) ? 'pagina senza simulatore' : !back ? 'indirizzo' : 'chiave', t);
     const go = d.querySelector('#simulateCombatPlanning'); if (paid(go ? (go.closest('gradient-button') || go).outerHTML : d.body.innerHTML)) strange(d, 'simulatore', 'nomina la Materia Oscura', t);
-    const act = async (k, body) => { const j = JSON.parse(await web(`${back}&action=${k}`, { token, ...body })); token = j.newAjaxToken || token; if (j.status === 'failure') throw new Error(String(j.errors?.[0]?.message || 'simulazione non accettata')); return j; };
+    const act = async (k, body, again) => { const j = JSON.parse(await web(`${back}&action=${k}`, { token, ...body })); const was = token; token = j.newAjaxToken || token; if (j.status === 'failure' && !again && token !== was) return act(k, body, 1); if (j.status === 'failure') throw new Error(String(j.errors?.[0]?.message || 'simulazione non accettata')); return j; };
     const row = x => x.querySelector(`single-simulation[data-simulation-id="${id}"]`); let one = row(d);
     if (old && !one) throw new Error('la simulazione non è più nel tuo elenco');
     if (!old) {
       const army = (from, to, W, S, A) => { const o = { resources: { metal: 0, crystal: 0, deuterium: 0 }, researches: { 109: W, 110: S, 111: A }, ships: {}, defenses: {}, missiles: {}, bonuses: { denCapacity: { metal: 0, crystal: 0, deuterium: 0 }, lifeformProtection: 0, moonChanceIncrease: 0, recycleAttackerFleet: 0, spaceDockExtender: 0 }, fleetspeed: 10, allianceClassId: 0, characterClassId: 0, coords: { galaxy: 1, system: 1, position: to ? 9 : 8 } }; for (let i = from; i < l.length && (to || i < n * 2); i += 2) o[l[i] < 400 ? 'ships' : 'defenses'][l[i]] = { amount: l[i + 1], weapon: 0, shield: 0, armor: 0, ...(l[i] < 400 ? { cargo: 0, speed: 0, fuel: 0 } : {}) }; return o; };
       const j = await act('saveSim', { simId: 0, participants: JSON.stringify({ attacker: { 0: army(0, 0, w, s, a) }, defender: { 0: { ...army(n * 2, 1, dw, ds, da), engineerActive: false, lootFood: false, lootModifier: .5 } } }) }); id = Number(j.simData?.simId); if (!id) throw new Error('il gioco non ha salvato la simulazione');
-      res.id = id; one = row(dom(j.simData.singleSimTemplate || '')); await act('startSim', { simId: id });
+      res.id = id; one = row(dom(j.simData.singleSimTemplate || '')); await act('startSim', { simId: id }).catch(async e => { await act('deleteSim', { simId: id }).catch(() => { res.kept = 1; }); res.id = 0; throw e; });
     }
     let gone = false; const drop = async () => { if (gone) return; gone = true; await act('deleteSim', { simId: id }).catch(() => { res.kept = 1; }); res.id = 0; }; // la prova non deve riempire il tuo elenco
     try {
@@ -237,8 +242,8 @@
       const F = get('combatrounds')?.at?.(-1)?.fleets; last = Array.isArray(F) ? F : null; const c = last ? null : packed(y, 'combatData'); data = Array.isArray(c?.combatRounds) && c.combatRounds.length ? c : null;
     } }
     await drop(); if (!last && !data) { if (!page) throw new Error('l\'esito non è arrivato in tempo'); page.body.prepend(...(one ? [one.cloneNode(true)] : [])); strange(page, 'esitosimulatore', 'esito', body); }
-    if (data) { // la pagina del simulatore tiene la battaglia in una variabile, un giro per volta
-      const R = data.combatRounds, sum = side => { const o = {}; for (const r of R) for (const [id, v] of Object.entries(r[`${side}LossesInThisRoundTotal`] || {})) o[id] = (o[id] || 0) + (Number(v) || 0); return o; }, left = side => Object.values(R.at(-1)[`${side}ShipsTotal`] || {}).reduce((a, v) => a + (Number(v) || 0), 0), a = left('attacker'), z = left('defender');
+    if (data) { // la pagina del simulatore tiene la battaglia in una variabile; le perdite, malgrado il nome, sono già il totale fino a quel giro
+      const R = data.combatRounds, sum = side => { const o = {}; for (const r of R) for (const [id, v] of Object.entries(r[`${side}LossesInThisRoundTotal`] || {})) o[id] = Math.max(o[id] || 0, Number(v) || 0); return o; }, left = side => Object.values(R.at(-1)[`${side}ShipsTotal`] || {}).reduce((a, v) => a + (Number(v) || 0), 0), a = left('attacker'), z = left('defender');
       if (!R.some(r => r.attackerShipsTotal || r.attackerLossesInThisRoundTotal)) strange(page, 'esitosimulatore', 'perdite', body);
       const pairs = o => Object.entries(o).map(([id, v]) => [Number(id), v]).filter(x => x[0] > 0 && x[1] > 0); res.A = pairs(sum('attacker')); res.D = pairs(sum('defender')); res.win = a > 0 && !z ? 'attacker' : z > 0 && !a ? 'defender' : 'draw'; return;
     }
