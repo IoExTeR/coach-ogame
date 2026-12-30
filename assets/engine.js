@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 80; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 81; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -461,6 +461,7 @@ const MEANTIME = 3; // una miniera passa davanti se si ripaga entro tre volte l'
 function nextStep(s) {
   const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s);
   let miss = missing(s, goal.t);
+  if (!s.p.main && s.pool?.res && s.pool.prod && s.pool.res[2] > 24 * s.pool.prod[2]) miss = miss.filter(x => x.id !== 'deut' && x.id !== 'dStore'); // l'impero ha già deuterio per più di un giorno: la colonia pensa prima al resto
   // code occupate: intanto si fa ciò che si può avviare adesso
   if (skip) { const wait = miss.some(x => x.id === 'astro'); miss = miss.filter(x => x.id === 'colonize' ? !wait && !skip.has('colonize') : !skip.has(I[x.id].q) && !skip.has(x.id) && !missing(s, I[x.id].p || {}).length); }
   let st;
@@ -470,7 +471,9 @@ function nextStep(s) {
   const now = goal.urgent || (s.goal === 'guided' ? left / (s.emp || 1 + 0.4 * (s.nPlanets - 1)) <= Math.max((goal.h || s.step || STEP) / s.speed, mine.payback / SLOW) : mine.payback >= left);
   // Riempito il primo raid, i cargo per gli altri posti si alternano alle miniere che si ripagano in fretta: altrimenti l'economia resta ferma per ore.
   const grow = goal.mix && !skip && mine.id !== 'colonize' && mine.payback < MIX && CARGO.reduce((a, id) => a + lvl(s, id) * room(s, id), 0) >= Math.min(s.need.one, 60000);
-  if (!grow && miss.length && (now || miss[0].id === 'colonize')) st = { ...miss[0], why: `Serve per: ${goal.n}` };
+  // Colonia già avviata: una miniera che si ripaga in poche ore viene prima di robot e difese
+  const early = !s.p.main && !goal.urgent && !skip && mine.payback < MIX && lvl(s, 'robot') >= 3 && lvl(s, 'metal') >= 10;
+  if (!grow && !early && miss.length && (now || miss[0].id === 'colonize')) st = { ...miss[0], why: `Serve per: ${goal.n}` };
   else {
     st = { id: mine.id, n: mine.n, why: mine.why ? `${mine.why} si ripaga in ${days(mine.payback)}` : `Si ripaga in ${days(mine.payback)}` };
     if (st.id === 'colonize') return st;
