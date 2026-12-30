@@ -31,7 +31,7 @@
   }
   if (extra[0] === 9 && window.coachSend) { // ordini senza volo: Mercante, missili, falange, portale, gruppi. Una volta sola per chiave.
     window.coachSend = false; const key = String(extra[2]); try { if (sessionStorage.coachOrder === key) { why('ordine già eseguito'); return 'no'; } sessionStorage.coachOrder = key; } catch (e) { return 'no'; }
-    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
+    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
     let left = false; const finish = o => { if (left) return; left = true; try { sessionStorage.coachSpecial = JSON.stringify(o); } catch (e) { /* resta senza esito */ } location.replace(`${location.pathname}?page=ingame&component=overview`); };
     const res = {}; setTimeout(() => finish({ ...res, no: res.no || 'il gioco risponde troppo lentamente' }), 14000); // l'app aspetta 20 secondi
     run(extra.slice(3), res, () => left).then(() => finish(res)).catch(e => finish({ ...res, no: String(e?.message || 'il gioco non ha risposto').slice(0, 120) })); return 'via';
@@ -153,12 +153,12 @@
     if (what & 1) {
       const t = await web('page=ajax&component=traderimportexport', { show: 'importexport', ajax: 1 }), d = dom(t), price = digits(d.querySelector('.js_import_price')), planets = json(t, 'planetResources'), mult = json(t, 'multiplier'), took = d.querySelector('.bargain_overlay'), open = took && !/display:\s*none/.test(took.getAttribute('style') || '');
       let token = json(t, 'token'); const act = async (a, b) => { const x = JSON.parse(await web(`page=ajax&component=traderimportexport&ajax=1&action=${a}&asJson=1`, { ...b, action: a, token, ajax: 1 })); token = x.newAjaxToken || x.newToken || token; if (x.error) throw new Error(String(x.message || 'offerta non accettata')); return x; };
-      if (!token) { if (d.querySelector('#div_traderImportExport')) strange(d, 'mercante'); }
+      if (!token) { if (d.querySelector('#div_traderImportExport')) strange(d, 'mercante'); res.no = `contenitore: ${d.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) || 'pagina vuota'}`; }
       else if (open && took.querySelector('.take')) { await act('takeItem', {}); res.imp = 1; } // già pagato, mai ritirato
       else if (price && planets && mult) {
         res.price = price; const body = price <= hour ? payment(price, planets, mult) : null;
         if (body && !over()) { await act('trade', body); const x = await act('takeItem', {}); res.imp = 1; res.item = String(x.item?.name || '').slice(0, 60); }
-      }
+      } else if (!open) { try { sessionStorage.coachOutline = outline(d.body, 'mercante'); } catch (e) { /* resta senza pagina */ } res.no = `contenitore: ${[!price && 'prezzo', !planets && 'risorse', !mult && 'cambio'].filter(Boolean).join(', ')} non leggibile`; }
     }
     if (what & 2 && !over()) try {
       const t = await web('page=ajax&component=traderauctioneer', { show: 'auctioneer', ajax: 1 }), d = dom(t), next = d.querySelector('#nextAuction'), ref = d.querySelector('.image_140px a[ref]')?.getAttribute('ref'), b = BOOST[ref];
@@ -179,6 +179,14 @@
         const x = JSON.parse(await web(`page=componentOnly&component=itemactions&asJson=1&itemUuid=${u}&action=activate&token=${token}&referrerPage=ingame&cp=${pid}`)); token = x.newAjaxToken || token; if (x.status === 'success') (res.used ||= []).push(String(inv[u].name || 'oggetto').slice(0, 40));
       }
     }
+  }
+  // Forma di vita di un pianeta che non ne ha ancora una: la stessa del pianeta principale, o la prima che il gioco permette. Non cambia mai una forma già scelta e si ferma se si parla di Materia Oscura.
+  async function species([pid, race], res) {
+    const t = await web(`page=ingame&component=lfsettings&cp=${pid}`), d = dom(t), L = [...d.querySelectorAll('.selectLifeform')], mine = L.filter(e => Number(e.dataset.planetid) === pid && Number(e.dataset.lifeformid) > 0 && !e.classList.contains('disabled')), e = mine.find(e => Number(e.dataset.lifeformid) === race) || mine[0];
+    const gone = d.querySelector('#removeLifeform'); if (gone && !gone.classList.contains('disabled')) throw new Error('il pianeta ha già una forma di vita');
+    const url = t.match(/urlSelectLifeform\s*=\s*("[^"]+"|'[^']+')/)?.[1], token = t.match(/["']?token["']?\s*[:=]\s*["'](\w{20,})["']/)?.[1], u = url && new URL(url.slice(1, -1).replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href);
+    if (!e || !token || !u || u.origin !== location.origin || u.pathname !== location.pathname || /materia oscura|dark matter/i.test(e.textContent + (e.getAttribute('title') || '') + (t.match(/LOCA_LIFEFORM_SELECT_QUESTION["']?\s*:\s*"([^"]*)"/)?.[1] || ''))) strange(d, 'specie');
+    const x = JSON.parse(await web(u.search.slice(1), { lifeformId: e.dataset.lifeformid, planetId: pid, token })); if (x.status !== 'success') throw new Error(String(x.errors?.[0]?.message || x.message || 'scelta non accettata')); res.race = Number(e.dataset.lifeformid);
   }
   async function missiles([g, y, z, type, n, prio], res) {
     const d = dom(await web(`page=ajax&component=missileattacklayer&galaxy=${g}&system=${y}&position=${z}&planetType=${type}`)), inp = d.querySelector('input[name="missileCount"]'), token = d.querySelector('input[name="token"]')?.value, max = Number(inp?.dataset.max) || 0;
