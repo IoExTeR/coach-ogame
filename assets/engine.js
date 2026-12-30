@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 101; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 102; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -1189,13 +1189,14 @@ const recallAt = (start, impact, late = 60000) => start + (impact + late - start
 function fleetsave(s, others, hours, u = {}) {
   const ships = flyable(s), a = coord(s.p.coord), need = hours * 3600, hold = Object.entries(ships).reduce((x, [id, n]) => x + n * room(s, id), 0);
   if (!total(ships) || !a) return { ships, hold, list: [] };
-  const list = [];
+  const list = []; let long = null; // il volo più lungo verso un proprio pianeta: se nessuno copre tutta l'attesa, si ripete
   for (const o of others) {
     const b = coord(o.coord); if (!b) continue;
     for (let pct = 10; pct <= 100; pct += 10) {
       const f = flight(s, ships, distance(a, b, u), pct, false, u);
       if (f.sec >= need) list.push({ to: o, pct, kind: 'deploy', ...f, total: f.sec });
-      else if (2 * f.sec >= need) list.push({ to: o, pct, kind: 'transport', ...f, total: 2 * f.sec });
+      if (!long || f.sec > long.sec) long = { to: o, pct, kind: 'transport', ...f, total: 2 * f.sec };
+      if (f.sec < need && 2 * f.sec >= need) list.push({ to: o, pct, kind: 'transport', ...f, total: 2 * f.sec });
     }
   }
   list.sort((x, y) => (x.kind === 'deploy' ? 0 : 1) - (y.kind === 'deploy' ? 0 : 1) || (y.to.moon ? 1 : 0) - (x.to.moon ? 1 : 0) || x.fuel - y.fuel); // una luna di arrivo batte il carburante: la falange non la vede
@@ -1204,12 +1205,13 @@ function fleetsave(s, others, hours, u = {}) {
     const f = flight(s, ships, d ? 2700 + 95 * d : 1020, 10, true, u);
     if (2 * f.sec >= need) far = { d, ...f, total: 2 * f.sec };
   }
-  return { ships, hold, list, far };
+  return { ships, hold, list, far, long };
 }
-// Limiti di una spedizione secondo i punti del primo in classifica.
+// Limiti di una spedizione secondo i punti del primo in classifica. Dalla versione 13.1 la velocità dell'economia vale anche per Collezionista e Generale (cambiamenti ufficiali); l'Esploratore ha in più la metà.
+const since = (v, a, b) => { const m = String(v || '').match(/^(\d+)\.(\d+)/); return !!m && (+m[1] > a || (+m[1] === a && +m[2] >= b)); };
 function expedition(s, u = {}) {
   const top = u.topScore || 0, max = [[1e4, 4e4], [1e5, 5e5], [1e6, 12e5], [5e6, 18e5], [25e6, 24e5], [5e7, 3e6], [75e6, 36e5], [1e8, 42e5]].find(x => top < x[0])?.[1] || 5e6;
-  const path = (s.p.l.pathfinder || 0) > 0, find = max * (s.cls === 'explorer' ? 1.5 * (u.speed || s.speed) : 1) * (path ? 2 : 1), points = max / 200;
+  const path = (s.p.l.pathfinder || 0) > 0, find = max * (s.cls === 'explorer' ? 1.5 * (u.speed || s.speed) : ['collector', 'general'].includes(s.cls) && since(u.ver, 13, 1) ? u.speed || s.speed || 1 : 1) * (path ? 2 : 1), points = max / 200;
   const n = Math.max(Math.ceil(points / 60), Math.ceil(find / room(s, 'largeCargo'))), escort = [...FIGHT].reverse().find(id => id !== 'pathfinder' && s.p.l[id] > 0);
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
@@ -1221,9 +1223,11 @@ function expGain(s, sh, u = {}) {
   const x = expedition(s, u), hold = Object.entries(sh).reduce((a, [id, n]) => a + n * room(s, id), 0), p = Math.min(x.points, explore(sh)), k = x.find / (x.points * 200) * (u.learn?.exp || 1);
   return Math.max(0, Math.min(p * EXPT * k, hold) - .02 * msu(worth(sh)));
 }
-// Flotta di una spedizione: solo i Cargo che contano per i punti o per la stiva, tra quelli dati
+// Flotta di una spedizione: solo i Cargo che contano per i punti o per la stiva, tra quelli dati.
+// Si trovano navi fino a un gradino sopra la più grande mandata: senza Pathfinder una nave dall'Incrociatore in su permette di trovarlo, e poi raddoppia ogni ritrovamento.
 function expFleet(s, cargoId, cargos, u = {}) {
-  const x = expedition(s, u), sh = { probe: 1, ...(s.p.l.pathfinder > 0 ? { pathfinder: 1 } : {}) }, one = explore({ [cargoId]: 1 });
+  const key = ['cruiser', 'battleship', 'battlecruiser', 'bomber'].find(id => s.p.l[id] > 0);
+  const x = expedition(s, u), sh = { probe: 1, ...(s.p.l.pathfinder > 0 ? { pathfinder: 1 } : key ? { [key]: 1 } : {}) }, one = explore({ [cargoId]: 1 });
   sh[cargoId] = Math.max(1, Math.min(cargos, Math.max(Math.ceil((x.points - explore(sh)) / one), Math.ceil(x.find / 4 / room(s, cargoId))))); return sh;
 }
 if (typeof module !== 'undefined') module.exports = { RF, lfWant, lfRace, explore, expGain, expFleet, raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };

@@ -289,6 +289,11 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const m = o => { const z = s({ metal: 18, crystal: 16, deut: 12, solar: 21, lab: 5, rocket: 60, lightLaser: 40, smallCargo: 5, probe: 3 }, { tech: { energy: 3, combustion: 6, laser: 4, impulse: 3, armour: 4, spy: 5, computer: 6, astro: 4 }, ...o }); z.p.main = true; return E.plan(z, 40).some(x => ['astro', 'colonize'].includes(x.id)); };
   assert(!m({ hold: true }) && m({ hold: false }), 'nuovi pianeti solo quando gli altri sono a posto');
 }
+{ // spedizioni: velocità dell'economia per ogni classe dalla 13.1, e una nave che permette di trovare il Pathfinder
+  const s = me({ largeCargo: 20 }), u = v => ({ speed: 10, topScore: 97e6, ver: v }), f = (cls, v) => E.expedition({ ...s, cls }, u(v)).find;
+  assert.deepEqual([f('collector', '13.2.2-r1'), f('general', '13.1.0'), f('collector', '13.0.4'), f('none', '13.2'), f('explorer', '13.0')], [42e6, 42e6, 42e5, 42e5, 63e6]);
+  assert.equal(E.expFleet(me({ largeCargo: 20, cruiser: 3, battleship: 2 }), 'largeCargo', 20, u('13.2')).cruiser, 1);
+}
 { // fuoco rapido come nelle schede del gioco; i bonus per tipo si sommano alle ricerche
   assert.deepEqual([E.RF.bomber.gauss, E.RF.bomber.plasmaCannon, E.RF.deathstar.probe, E.RF.deathstar.crawler, E.RF.reaper.battlecruiser], [5, 5, 250, 250, undefined]);
   const f = { cruiser: 100 }, d = { cruiser: 100 }, up = E.simulate({ units: f, b: { cruiser: [.5, .5, .5] } }, { units: d }, 20), tech = E.simulate({ units: f, w: 5, s: 5, a: 5 }, { units: d }, 20); assert(up.win > .9 && Math.abs((up.lostA.cruiser || 0) - (tech.lostA.cruiser || 0)) < 12, 'bonus');
