@@ -1877,9 +1877,9 @@ function decide() {
     // 8. spedizione: una quota dei cargo, il resto serve ai raid
     const ex = expeditions(s), out15 = Math.max(ev.filter(x => x.m === 15 && x.back).length, st.slots && now - st.slots.at < 120000 ? st.slots.exp : 0), left = ex - out15;
     if (left > 0 && (toSleep > 2.5 || watched()) && (l.largeCargo || l.smallCargo)) {
-      const busy = good.slice(0, free).reduce((a, g) => { for (const [id, n] of Object.entries(g[1].fleet || {})) a[id] = (a[id] || 0) + n; return a; }, {}), idle = Object.fromEntries(FIGHT.map(id => [id, T.length || !need || need.t[id] ? 0 : Math.floor(Math.max(0, (l[id] || 0) - (busy[id] || 0)) / left)])); // solo i tipi di nave che la flotta prevista non usa: in simulazione mandare anche le altre toglie scorte ai raid, che rendono molto di più
-      const id = l.largeCargo ? 'largeCargo' : 'smallCargo', n = Math.max(1, Math.floor(l[id] / (good.length ? left + 1 : left))), sh = expFleet(s, idle, id, n, u), c = coord(s.p.coord), at = expSpot(c, now, u), f = c && flight(s, sh, distance(c, at, u), 100, false, u), got = expGain(s, sh, u);
-      if (f && f.fuel <= s.p.res[2]) add(720, `Spedizione ${out15 + 1} di ${ex}`, `In media porta circa ${num(Math.round(got / 1000) * 1000)}: conta il valore della flotta che mandi. Le navi che servono ai raid restano a casa.`, prep('Prepara la spedizione', fi, at.join(':'), 1, 15, sh, "Controlla Spedizione e un'ora di sosta|Poi premi Invia tu"), undefined, undefined, got, fi);
+      // niente navi da guerra: alzano un po' il ritrovamento ma tolgono scorte ai raid, e in simulazione si perde circa il 10%
+      const id = l.largeCargo ? 'largeCargo' : 'smallCargo', n = Math.max(1, Math.floor(l[id] / (good.length ? left + 1 : left))), sh = expFleet(s, id, n, u), c = coord(s.p.coord), at = expSpot(c, now, u), f = c && flight(s, sh, distance(c, at, u), 100, false, u), got = expGain(s, sh, u);
+      if (f && f.fuel <= s.p.res[2]) add(720, `Spedizione ${out15 + 1} di ${ex}`, `In media porta circa ${num(Math.round(got / 1000) * 1000)}: conta il valore della flotta che mandi. Le navi da guerra restano a casa per i raid.`, prep('Prepara la spedizione', fi, at.join(':'), 1, 15, sh, "Controlla Spedizione e un'ora di sosta|Poi premi Invia tu"), undefined, undefined, got, fi);
     }
     // 9. prossimo bersaglio da spiare
     if (l.probe && (l.smallCargo || l.largeCargo) && st.scan) {
