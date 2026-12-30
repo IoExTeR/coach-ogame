@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 85; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 86; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -485,15 +485,18 @@ const WORTH = 6; // ore risparmiate chieste per ogni ora investita. Coppia scelt
 const NET = 3; // ricerche guardate in avanti per la Rete: a 180 giorni rende l'11% in più a velocità 8, con 6 o 8 arriva troppo presto e si perde
 function quicker(s, st) {
   const prod = msu(production(s)), skip = s.skip, q = I[st.id].q;
-  const hours = (x, jobs) => jobs.reduce((a, [id, n]) => a + Math.max(duration(x, id, n), msu(cost(id, n)) / prod), 0);
+  // ciò che è già a terra e il bottino all'ora contano come la produzione: chi ha materiale fermo aspetta la coda, non le miniere
+  const income = prod + (s.raid || 0);
+  const hours = (x, jobs, stock) => jobs.reduce((a, [id, n]) => { const c = msu(cost(id, n)), have = Math.min(stock, c); stock -= have; return a + Math.max(duration(x, id, n), (c - have) / income); }, 0);
   const next = q === 'r' ? Array.from({ length: AHEAD }, (_, k) => [st.id, st.n + (k >> 2)]) : q === 's' ? Array.from({ length: AHEAD }, () => [st.id, Math.max(1, Math.min(st.n, 4 * prod / msu(cost(st.id, 1))))]) : Array.from({ length: AHEAD }, (_, k) => [MINES[k % 3], lvl(s, MINES[k % 3]) + 1 + (k / 3 | 0)]);
-  const base = hours(s, next); let best = null;
+  const sum = next.reduce((a, [id, n]) => a.map((v, i) => v + cost(id, n)[i]), [0, 0, 0]), stock = msu(sum.map((v, i) => Math.min(v, s.p.res[i] || 0)));
+  const base = hours(s, next, stock); let best = null;
   for (const id of q === 'r' ? ['lab', 'network'] : q === 's' ? ['shipyard', 'nanite'] : ['robot', 'nanite']) {
     if (id === 'network' && !(s.p.main && s.labs?.filter(Boolean).length > lvl(s, 'network'))) continue;
-    const chain = missing(s, { [id]: lvl(s, id) + 1 }); let x = s, b = 0, r = 0; if (!s.p.main && chain.some(y => I[y.id].q === 'r')) continue; // le ricerche le decide il pianeta principale
-    for (const y of chain) { const h = Math.max(duration(x, y.id, y.n), msu(cost(y.id, y.n)) / prod); if (I[y.id].q === 'r') r += h; else b += h; x = withLevel(x, y.id, y.n); }
-    const few = id === 'network' ? next.slice(0, NET) : next, cut = id === 'network' ? hours(s, next.slice(NET)) : 0; // la Rete costa molto: deve rendere presto
-    const all = WORTH * Math.max(b, r) + hours(x, few) + cut, first = chain.find(y => !(skip && (skip.has(I[y.id].q) || skip.has(y.id))) && !missing(s, I[y.id].p || {}).length);
+    const chain = missing(s, { [id]: lvl(s, id) + 1 }); let x = s, b = 0, r = 0, left = stock; if (!s.p.main && chain.some(y => I[y.id].q === 'r')) continue; // le ricerche le decide il pianeta principale
+    for (const y of chain) { const c = msu(cost(y.id, y.n)), h = Math.max(duration(x, y.id, y.n), c / income); left = Math.max(0, left - c); if (I[y.id].q === 'r') r += h; else b += h; x = withLevel(x, y.id, y.n); }
+    const few = id === 'network' ? next.slice(0, NET) : next, cut = id === 'network' ? hours(s, next.slice(NET), 0) : 0; // la Rete costa molto: deve rendere presto
+    const all = WORTH * Math.max(b, r) + hours(x, few, left) + cut, first = chain.find(y => !(skip && (skip.has(I[y.id].q) || skip.has(y.id))) && !missing(s, I[y.id].p || {}).length);
     if (first && all < (best ? best.all : base)) best = { all, first, id };
   }
   return best && { id: best.first.id, n: best.first.n, why: best.id === 'network' ? 'Unisce i laboratori dei tuoi pianeti: ogni ricerca dura meno' : best.id === 'lab' ? 'Accorcia tutte le ricerche successive' : best.id === 'shipyard' ? 'Accorcia navi e difese successive' : best.first.id === best.id ? 'Accorcia tutte le costruzioni successive' : `Serve per ${I[best.id].n}: accorcia tutte le costruzioni` };

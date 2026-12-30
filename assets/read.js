@@ -96,20 +96,23 @@
   // Nome del pianeta: la stessa finestra "Abbandona/Rinomina" del gioco. Parte solo il modulo del nome, mai quello che abbandona.
   async function rename(k, pid) {
     const HEROES = ['Meliodas', 'Diane', 'Ban', 'Hawk', 'Gilthunder', 'Howzer', 'Escanor', 'Merlin', 'Gowther', 'Elizabeth', 'Arthur', 'King', 'Jericho', 'Elaine', 'Boar Hat', 'Tristan', 'Lancelot', 'Percival', 'Zeldris'], name = HEROES[k], id = () => Number(document.querySelector('meta[name="ogame-planet-id"]')?.content); if (!name || !(pid > 0) || id() !== pid) throw new Error('non è il pianeta da rinominare');
+    // Il gioco non dice sempre lo stesso sì o lo stesso no: conta il nome che il pianeta ha davvero dopo l'invio. Se resta quello di prima si riporta la sua risposta, senza codici.
+    const back = () => location.replace(`${location.pathname}?page=ingame&component=overview&cp=${pid}`);
+    const renamed = async () => { try { return dom(await web(`page=ingame&component=overview&cp=${pid}`)).querySelector(`#planet-${pid} .planet-name`)?.textContent.trim() === name; } catch (e) { return false; } };
+    const said = x => { const t = x && (x.errorbox?.text || x.errors?.[0]?.message || (typeof x.errors?.[0] === 'string' && x.errors[0]) || (typeof x.errors === 'string' && x.errors) || x.error?.message || x.error || x.message); return (typeof t === 'string' && t.replace(/<[^>]+>/g, ' ').trim()) || `nome non accettato, risposta ${JSON.stringify(x ?? 'vuota').replace(/<[^>]+>/g, ' ').replace(/[0-9a-f]{16,}/gi, '#')}`.slice(0, 150); };
     // Prima la strada del dito: si apre la finestra del gioco, si scrive il nome e si invia il suo modulo. Indirizzo e codice li mette il gioco, quindi vale per ogni versione.
     if (typeof window.openPlanetRenameGiveupBox === 'function') {
       try { window.openPlanetRenameGiveupBox(); } catch (e) { /* si passa all'altra strada */ }
       let form = null; for (let i = 0; i < 24 && !form; i++) { await new Promise(ok => setTimeout(ok, 250)); const f = document.querySelector('form#planetMaintenance'); if (f && f.querySelector('input[name="newPlanetName"]') && !f.querySelector('[name="abandon"], [name="password"]')) form = f; }
       if (form) {
-        const answer = window.planetRenamed; let told = false;
+        const before = window.planetRenamed; let told = false;
         window.planetRenamed = data => { // il gioco ricarica la pagina anche dopo un rifiuto: qui si legge prima la risposta
-          told = true; let x = data; try { if (typeof x === 'string') x = JSON.parse(x); } catch (e) { x = null; }
-          if (x && (x.status === false || x.status === 'failure' || x.errorbox?.failed || x.errors?.length)) return why(String(x.errorbox?.text || x.errors?.[0]?.message || 'nome non accettato'));
-          if (typeof answer === 'function') { try { answer(data); return; } catch (e) { /* ricarico io */ } }
-          location.replace(`${location.pathname}?page=ingame&component=overview&cp=${pid}`);
+          told = true; let x = data; try { if (typeof x === 'string') x = JSON.parse(x); } catch (e) { x = String(data).slice(0, 80); }
+          const no = !x || typeof x !== 'object' || x.status === false || x.status === 'failure' || x.status === 'error' || x.errorbox?.failed || x.errors?.length;
+          if (!no) return back(); renamed().then(ok => ok ? back() : why(said(x)));
         };
         for (const f of form.querySelectorAll('#planetName, input[name="newPlanetName"]')) f.value = name;
-        if (typeof form.onsubmit === 'function' || window.jQuery) { form.addEventListener('submit', e => e.preventDefault()); form.requestSubmit(); await new Promise(ok => setTimeout(ok, 6000)); if (told) return; window.planetRenamed = answer; }
+        if (typeof form.onsubmit === 'function' || window.jQuery) { form.addEventListener('submit', e => e.preventDefault()); form.requestSubmit(); await new Promise(ok => setTimeout(ok, 6000)); if (told) return; window.planetRenamed = before; }
       }
     }
     const here = u => { try { const x = new URL(u.replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href); return x.origin === location.origin && x.pathname === location.pathname ? x.search.slice(1) : ''; } catch (e) { return ''; } };
@@ -122,9 +125,9 @@
     };
     // prima l'indirizzo scritto nella finestra, poi quello storico, poi quello nuovo: un rifiuto dell'uno non ferma gli altri
     const good = x => !!x && (x.status === true || x.status === 1 || x.status === 'success' || x.success === true || x.newName === name); let x = null, no = '';
-    for (const to of ['', 'page=planetRename', 'page=ingame&component=overview&action=planetRename&ajax=1&asJson=1']) { x = await send(to); if (good(x)) break; no ||= x && String(x.errorbox?.text || x.errors?.[0]?.message || x.error || x.message || 'nome non accettato'); }
-    if (!good(x)) throw new Error(no || 'il gioco non ha risposto al cambio di nome');
-    location.replace(`${location.pathname}?page=ingame&component=overview&cp=${pid}`);
+    for (const to of ['', 'page=planetRename', 'page=ingame&component=overview&action=planetRename&ajax=1&asJson=1']) { x = await send(to); if (good(x)) break; no ||= x && said(x); }
+    if (!good(x) && !await renamed()) throw new Error(no || 'il gioco non ha risposto al cambio di nome');
+    back();
   }
   function web(q, body) { return fetch(`${location.pathname}?${q}`, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(body ? { method: 'POST', body: new URLSearchParams(body) } : {}) }).then(x => x.text()); }
   function dom(t) { return new DOMParser().parseFromString(t, 'text/html'); }

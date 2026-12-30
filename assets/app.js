@@ -77,12 +77,13 @@ function tuneLabs() {
 let crews = {}, urges = {}, counted = 0, waiting = []; // counted = pianeti già nel bilancio: uno appena atterrato frena subito il prossimo
 // waiting = colonie da sistemare prima di aprirne un'altra
 const canBuild = i => { const y = st.planets[i].l.shipyard || 0, c = st.tech.combustion || 0; return (c >= 6 ? y >= 4 : c >= 2 && y >= 2) && does('s'); };
+const builds = k => !autoOn() || !!st.pilot?.[k]?.m; // su Manuale il coach non le costruisce: aspettarle fermerebbe i pianeti per sempre
 function ledger() {
   const h = home(), M = st.planets[h]?.l || {};
   return st.planets.map((p, i) => {
     if (!p.seen?.metal || p.drop || doomed(i)) return { i, skip: true };
     const s = sim(i), w = wall(s), want = i === h ? 0 : crewWant(i), lack = i === h ? 0 : crewLack(i), up = i === h || grownUp(s, M), L = [];
-    if (!up) L.push('miniere'); if (lack > .3 * want) L.push('Cargo'); if (i !== h && w.part < .6) L.push('difese');
+    if (!up) L.push('miniere'); if (lack > .3 * want && builds('s')) L.push('Cargo'); if (i !== h && w.part < .6 && builds('d')) L.push('difese');
     return { i, want, lack, extra: i === h ? 0 : crewExtra(i), wall: w, up, L };
   });
 }
@@ -96,7 +97,7 @@ function balance() {
   const B = ledger(); for (const x of B) if (!x.skip && x.i !== h) next[st.planets[x.i].pid] = { want: x.want, lack: x.lack, hold: CARGO.reduce((a, id) => a + room(sim(x.i), id) * (st.planets[x.i].l[id] || 0), 0) }; crews = next;
   urges = {}; st.planets.forEach((p, i) => { if (p.seen?.metal) urges[p.pid] = urge(sim(i)); }); // ore in cui si ripaga la spesa migliore di ogni pianeta: chi ha il numero più basso riceve per primo
   counted = st.planets.length; waiting = B.filter(x => x.i !== h && (x.skip ? !st.planets[x.i].drop && !doomed(x.i) : x.L.length)).map(x => ({ n: st.planets[x.i].name, l: x.skip ? ['da leggere'] : x.L }));
-  if (st.planets.length > 2 && army().part < .4) waiting.push({ n: st.planets[h].name, l: ['flotta'] }); // con tre pianeti la flotta deve tenere il passo
+  if (st.planets.length > 2 && builds('s') && army().part < .4) waiting.push({ n: st.planets[h].name, l: ['flotta'] }); // con tre pianeti la flotta deve tenere il passo
 }
 function tune(force) {
   if (!st.scan || !st.planets.length || (!force && Date.now() - tuned < 600000)) return; tuned = Date.now(); tuneLabs(); balance();
@@ -145,7 +146,9 @@ function enough(i) {
   return need.loads.length && hold >= need.loads.slice(0, Math.max(1, (st.free ?? 1) - 1)).reduce((a, b) => a + b, 0) ? { ...need, now: need.now.filter(id => !CARGO.includes(id)), t: Object.fromEntries(Object.entries(need.t).map(([id, n]) => [id, CARGO.includes(id) ? Math.min(n, s.p.l[id] || 0) : n])) } : need;
 }
 const settling = () => (st.events || []).some(x => !x.foe && !x.back && x.m === 7 && x.at > Date.now()) ? 1 : 0; // la Colonizzatrice in volo è già un pianeta: non se ne costruisce né se ne manda un'altra
-const sim = (i, extra) => ({ crew: crews[st.planets[i].pid], hold: i === home() && (waiting.length > 0 || settling() > 0 || counted < st.planets.length), step: autoOn() && !st.pilot?.b?.m ? 12 : 0, ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? wanted() : null, spyAim: i === home() ? spyAim : 0, blind: i === home() ? blind : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length + settling(), tech: st.tech, p: { ...st.planets[i], main: i === home(), ...(settling() && st.planets[i].l.colony ? { l: { ...st.planets[i].l, colony: st.planets[i].l.colony - 1 } } : {}) }, ...extra });
+// bottino all'ora, media di un giorno intero: arriva dove sta la flotta
+const lootRate = () => (st.fights || []).reduce((a, f) => a + (f.me === 'A' && f.loot > 0 && Date.now() - f.t < 24 * H ? f.loot : 0), 0) / 24;
+const sim = (i, extra) => ({ raid: i === mainFleet() ? lootRate() : 0, crew: crews[st.planets[i].pid], hold: i === home() && (waiting.length > 0 || settling() > 0 || counted < st.planets.length), step: autoOn() && !st.pilot?.b?.m ? 12 : 0, ally: !!st.allyOn, wreck: !!st.planets[i].wreck, lost: lostSats(st.planets[i]), missiles: missilesAt(i), bunker: i === bunkerAt(), pool: st.planets.length > 1 ? wealth() : null, link: links[st.planets[i].pid] || 0, labs: st.planets.filter((_, k) => k !== i).map(p => p.l.lab || 0), guard: guards[st.planets[i].pid], need: need && i === home() ? wanted() : null, spyAim: i === home() ? spyAim : 0, blind: i === home() ? blind : 0,  threat: threatened(i),  emp: st.planets.reduce((a, _, k) => a + mine(k), 0) / mine(i),  speed: st.speed, rspeed: st.rspeed, cls: st.cls, goal: st.goal, nPlanets: st.planets.length + settling(), tech: st.tech, p: { ...st.planets[i], main: i === home(), ...(settling() && st.planets[i].l.colony ? { l: { ...st.planets[i].l, colony: st.planets[i].l.colony - 1 } } : {}) }, ...extra });
 function accrue(i) { // aggiorna le risorse stimate con la produzione
   const p = st.planets[i], now = Date.now(), h = Math.max(0, now - p.at) / H, pr = production(sim(i)), cap = STORES.map(x => capacity(p.l[x]));
   p.res = p.res.map((x, k) => Math.max(0, x >= cap[k] ? x : Math.min(cap[k], x + pr[k] * h))); p.at = now;
@@ -1240,7 +1243,7 @@ function lanes() {
   // perché una coda è ferma: la prossima voce del piano, cosa le manca e quando parte
   const waits = (q, i) => {
     const u = unread(i), p = st.planets[i]; if (u.length) return `prima leggo ${u.join(', ')}, al prossimo giro`;
-    const P = planFor(i, 20), all = P.filter(y => I[y.id]?.q === q), x = all.find(y => !held(`${p.pid}.${y.id}`)) || all[0], f = P.slice(0, x ? P.indexOf(x) : 4).filter(y => I[y.id] && I[y.id].q !== q).sort((a, b) => msu(b.cost) - msu(a.cost))[0]; // il motivo vero è la spesa più grande che viene prima
+    const P = planFor(i, 20), all = P.filter(y => I[y.id]?.q === q), now1 = startable(sim(i), P.filter(y => auto(y) && !held(`${p.pid}.${y.id}`)), busyOn(i))[q], x = (now1 && all.find(y => y.id === now1.id)) || all.find(y => !held(`${p.pid}.${y.id}`)) || all[0], f = P.slice(0, x ? P.indexOf(x) : 4).filter(y => I[y.id] && I[y.id].q !== q).sort((a, b) => msu(b.cost) - msu(a.cost))[0]; // il motivo vero è la spesa più grande che viene prima
     if (!x) return f ? `libera: prima il piano mette ${label(f)}` : 'libera';
     const miss = x.cost.map((c, k) => [c - p.res[k], ['metallo', 'cristallo', 'deuterio'][k]]).filter(y => y[0] > 0), who = part(x.id), off = autoOn() && !does(who), no = `${p.pid}.${x.id}`;
     return `libera. Prossima: <b>${label(x)}</b>, ${off ? `ma ${JOBS[who][0]} adesso è su Manuale o fuori fascia` : held(no) ? `il gioco non l'ha accettata, riprovo alle ${clock(st.pilotSkip[no]).slice(0, 5)}` : miss.length ? `mancano ${miss.map(y => `${num(y[0])} ${y[1]}`).join(' e ')}, verso le ${clock(now + x.start * H).slice(0, 5)}` : startable(sim(i), P.filter(y => auto(y) && !held(`${p.pid}.${y.id}`)), busyOn(i))[q]?.id === x.id ? 'parte al prossimo giro' : x.start > .1 && f ? `verso le ${clock(now + x.start * H).slice(0, 5)}: prima ${label(f)}, che fa crescere di più` : 'parte al prossimo giro'}`;
@@ -1368,9 +1371,9 @@ function fromGame(json) {
   }
   if (!st.diaryOld) { st.diaryOld = 1; for (const x of st.foes || []) if (x.at < now && !x.gone) flown({ ...x, foe: true }); for (const x of st.hits || []) if (x.at < now) flown({ m: 1, to: x.to, at: x.at }); } // attacchi e spiate dei giorni prima che il Diario esistesse
   st.foes = (st.foes || []).filter(x => now - x.at < 72 * H);
-  if (!(st.fixed >= 85)) for (const k of Object.keys(st.pilotSkip || {})) if (k.startsWith('nn')) delete st.pilotSkip[k]; // modo nuovo di cambiare nome: si riprova subito
-  if (st.fixed >= 80 && st.fixed < 85) st.fixed = 85;
-  if (!(st.fixed >= 80)) { st.fixed = 85; for (const p of st.planets) p.seen = {}; } // gli schieramenti già arrivati non erano contati: si rileggono tutte le pagine una volta
+  if (!(st.fixed >= 86)) for (const k of Object.keys(st.pilotSkip || {})) if (k.startsWith('nn')) delete st.pilotSkip[k]; // modo nuovo di cambiare nome: si riprova subito
+  if (st.fixed >= 80 && st.fixed < 86) st.fixed = 86;
+  if (!(st.fixed >= 80)) { st.fixed = 86; for (const p of st.planets) p.seen = {}; } // gli schieramenti già arrivati non erano contati: si rileggono tutte le pagine una volta
   if (st.pilot?.pvp?.m && !st.pilot.back) st.pilot.back = st.rest ? { ...dayBand(), m: 2 } : { m: 1 }; // chi affronta già gli attivi ha anche il contrattacco
   if (st.pilot?.pvp?.m) for (const k of ['amb', 'acs']) st.pilot[k] ||= { ...st.pilot.pvp };
   const post = (d.chat || []).filter(x => !(st.inbox ||= []).some(y => y.id === x.id)); if (post.length) { for (const x of post) note('m', x.who ? `${x.who}: ${x.t}` : 'Nuovi messaggi nella chat del gioco'); for (const x of post) heard(x); st.inbox = [...post.map(x => ({ ...x, at: now + 3000 })), ...st.inbox].slice(0, 30); lastSig = ''; } // lastSig: salva subito, così parte la notifica

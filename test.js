@@ -274,6 +274,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   { // il pianeta che aspetta non ferma il resto, e la flotta chiesta per ripartire è quella che il cervello costruisce davvero
     const z = s({ metal: 18, crystal: 16, deut: 12, solar: 21, lab: 6, shipyard: 6, robot: 6, rocket: 20, lightLaser: 10, smallCargo: 5, largeCargo: 12, recycler: 4, probe: 8 }, { tech: { energy: 6, laser: 6, ion: 2, spy: 8, computer: 9, combustion: 7, impulse: 4, weapon: 3, shield: 3, armour: 4, astro: 4 }, pool: { prod: [9e6, 5e6, 2e6], res: [1e5, 1e5, 1e5] } }); z.p.main = true; z.need = E.fleetNeed(z, { army: true });
     assert(E.offers(z).sort((a, b) => a.pay - b.pay)[0].t.planets && !E.currentGoal(z).t.planets && Object.keys(E.currentGoal(z).t).length, 'la tappa ferma lascia il posto alle altre');
+    { // la coda delle costruzioni e' il freno quando a terra c'e' materiale o arriva bottino: prima la Fabbrica dei robot; a mani vuote no
+      const q = o => { const y = s({ metal: 14, crystal: 17, deut: 9, solar: 17, robot: 2, mStore: 6, cStore: 5, dStore: 3 }, { goal: 'guided', nPlanets: 3, tech: { energy: 4, computer: 8, astro: 4 }, ...o }); y.p.main = true; y.p.res = o.res; return E.quicker(y, { id: 'metal', n: 15 }); };
+      assert(q({ res: [2e5, 1e5, 1e5] })?.id === 'robot' && q({ res: [0, 0, 0], raid: 4e5 })?.id === 'robot' && !q({ res: [0, 0, 0] }));
+    }
     for (const n of [2, 3, 5, 9]) assert(Math.abs(E.fleetShare({ nPlanets: n }) - Math.min(1, (n - 1) / 6)) < 1e-9);
   }
   const m = o => { const z = s({ metal: 18, crystal: 16, deut: 12, solar: 21, lab: 5, rocket: 60, lightLaser: 40, smallCargo: 5, probe: 3 }, { tech: { energy: 3, combustion: 6, laser: 4, impulse: 3, armour: 4, spy: 5, computer: 6, astro: 4 }, ...o }); z.p.main = true; return E.plan(z, 40).some(x => ['astro', 'colonize'].includes(x.id)); };
