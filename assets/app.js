@@ -617,12 +617,15 @@ function arenaWork() { // una volta per versione del gioco, quando non c'è altr
   const i = trialNext(); if (i < 0 || !does('raid') || !canRaid() || held('arena' + VERSION) || threats().some(assault)) return null; hold('arena' + VERSION, 30); return special('arena', st.planets[home()].pid, trialArgs(i), { t: `Simulatore del gioco: ${TRIALS[i][0]}`, i });
 }
 function arenaDone(x, y, no, now) {
-  const a = st.arena ||= {}, i = x.i, [, A, D] = TRIALS[i]; a.at = now; a.no = no; a.wait = !no && y.wait && y.id ? [i, y.id] : null; if (no) hold('arena' + VERSION, 1440); if (no || a.wait || !y.A) return pilotNote(`${x.t}: ${no || 'il calcolo è in corso, leggo l\'esito al prossimo giro'}.`);
+  const a = st.arena ||= {}, i = x.i, [, A, D] = TRIALS[i]; a.at = now; a.no = no; a.wait = !no && y.wait && y.id ? [i, y.id] : null; if (no) hold('arena' + VERSION, 1440); else if (a.wait) hold('arena' + VERSION, 2); if (no || a.wait || !y.A) return pilotNote(`${x.t}: ${no || 'il calcolo è in corso, leggo l\'esito al prossimo giro'}.`);
   const T = { w: 12, s: 12, a: 12 }, b = simulate({ units: A, ...T }, { units: D, ...T }, 10), of = Object.fromEntries(y.A.map(([k, n]) => [CODE[k], n]).filter(z => z[0])); a.r = { ...(a.r || {}), [i]: { v: st.game || '', game: Math.round(msu(worth(of))), mine: Math.round(msu(worth(b.lostA))), win: y.win } }; pilotNote(`${x.t}: perdite ${num(a.r[i].game)}, il coach ne calcola ${num(a.r[i].mine)}.`);
 }
-function arenaCard() {
+const arenaCard = () => `<h2>Prova sul simulatore del gioco</h2><section class="card" id="arena">${arenaBody()}</section>`;
+function arenaBody() { // si aggiorna da sola mentre la prova va avanti
   const a = st.arena || {}, L = TRIALS.map((t, i) => [t[0], a.r?.[i], i]).filter(x => x[1]), i = trialNext(), off = x => Math.round((x.mine / Math.max(1, x.game) - 1) * 100);
-  return `<h2>Prova sul simulatore del gioco</h2><section class="card"><p class="mut">Battaglie finte: nessuna nave si muove. Servono a controllare i conti del coach.</p>${L.map(([t, x]) => `<div class="row"><div>Contro ${t}<div class="mut">gioco ${num(x.game)}, coach ${num(x.mine)}</div></div><b>${off(x) > 0 ? '+' : ''}${off(x)}%</b></div>`).join('')}${a.no ? `<p>Ultima prova non riuscita: ${esc(a.no)}. Con "Manda la situazione a Claude" la pagina arriva insieme al resto.</p>` : ''}${i >= 0 && st.planets.length ? orderBtn(a.wait ? 'Leggi l\'esito' : 'Prova adesso', 'arena', st.planets[home()].pid, trialArgs(i), { t: `Simulatore del gioco: ${TRIALS[i][0]}`, i }, 'Apre il simulatore di combattimento del gioco. Nessuna nave parte.') : ''}</section>`;
+  const o = st.order?.k === 'arena' && Date.now() - st.order.at < 10 * MINUTE ? st.order : null, run = tour?.pend?.sp === 'arena', busy = o || run, ok = a.at && !a.no && !a.wait;
+  const now = run ? `<p><b>2 di 2. Prova in corso</b><br>Il gioco sta calcolando la battaglia: di solito meno di 20 secondi. Il risultato compare qui.</p>` : o ? `<p><b>1 di 2. Richiesta ricevuta alle ${clock(o.at)}</b><br>Il coach finisce la mossa che sta facendo e poi parte. Non serve premere di nuovo: puoi anche cambiare schermata.</p>` : a.at ? `<p><b>${ok ? '<span class="ok">Prova riuscita</span>' : a.wait ? 'Il gioco sta ancora calcolando' : 'Prova non riuscita'}</b>, ${when(a.at)}.${a.wait ? ' Il coach torna a leggere l\'esito tra un paio di minuti.' : a.no ? `<br>${esc(a.no)}. Non serve riprovare: mandami la situazione con il pulsante qui sotto, la pagina arriva insieme al resto.` : ''}</p>${a.no && native?.share ? '<button class="act" data-do="diag">Manda la situazione a Claude</button>' : ''}` : '';
+  return `<p class="mut">Battaglie finte: nessuna nave si muove. Servono a controllare i conti del coach.</p>${now}${L.map(([t, x]) => `<div class="row"><div>Contro ${t}<div class="mut">gioco ${num(x.game)}, coach ${num(x.mine)}</div></div><b>${off(x) > 0 ? '+' : ''}${off(x)}%</b></div>`).join('')}${i >= 0 && st.planets.length && !busy ? orderBtn(a.wait ? 'Leggi l\'esito' : a.no ? 'Riprova' : L.length ? 'Prova la prossima' : 'Prova adesso', 'arena', st.planets[home()].pid, trialArgs(i), { t: `Simulatore del gioco: ${TRIALS[i][0]}`, i }, 'Apre il simulatore di combattimento del gioco. Nessuna nave parte.') : i < 0 && !busy ? '<p class="mut">Tutte e tre le prove sono fatte.</p>' : ''}`;
 }
 // Forme di vita e luna hanno pagine e code proprie: si apre la pagina una volta per rileggerla, poi si avvia la voce.
 function side() {
@@ -1162,7 +1165,7 @@ function head() {
   const f = threats().find(assault), n = yours().length, on = autoOn(), t = pilotInfo()?.running;
   $('#top').hidden = false; $('#top').innerHTML = `<button data-do="tab" data-t="${f ? 'war' : 'auto'}"><i class="dot ${f ? 'bad' : !on ? '' : resting() ? 'wait' : 'on'}"></i><b>${f ? `${{ 10: 'Missili su di te', 9: 'Attaccano la luna' }[f.m] || 'Ti attaccano'} alle ${clock(f.at).slice(0, 5)}` : st.pilotPause ? 'Automatico in pausa' : !on ? 'Giochi tu' : resting() ? 'Automatico a riposo' : 'Automatico acceso'}</b><span>${f ? (does('save') ? 'ci pensa lui' : 'tocca a te') : on ? (t ? 'al lavoro' : resting() ? `fino alle ${wakeAt()}` : (st.due || 0) > Date.now() ? `giro alle ${clock(st.due).slice(0, 5)}` : 'a momenti') : n ? `${n} cose da fare` : ''}</span></button>`;
 }
-const showPilot = () => { if (!document.hidden && st.auto) head(); const e = $('#pstate'); if (e && !document.hidden) e.innerHTML = pilotNow(); };
+const showPilot = () => { if (!document.hidden && st.auto) head(); const e = $('#pstate'); if (e && !document.hidden) e.innerHTML = pilotNow(); const a = $('#arena'); if (a && !document.hidden) { const h = arenaBody(); if (a.dataset.h !== h) { a.dataset.h = h; a.innerHTML = h; } } };
 // Dopo una spiata nemica di solito arriva l'attacco: per 20 minuti si guarda spesso.
 const wary = now => does('save') && (st.fast || (st.foes || []).some(x => x.m === 6 && x.at < now + 60 * MINUTE && (x.at > now - 20 * MINUTE || (x.at > now - 90 * MINUTE && returning(x.to).length)))); // con la flotta fuori si guarda spesso finché rientra: all'andata si può ancora richiamare
 // Controllo generale: apre le pagine che servono, senza avviare né inviare nulla, e dice cosa riesce a leggere.
@@ -2361,7 +2364,7 @@ const DO = {
   tab(d) { tab = d.t; draw(); scrollTo(0, 0); },
   order(d) {
     const o = JSON.parse(d.o); if (o.pend.mate) o.args.push(+$('#mate')?.value || 0);
-    const go = () => { st.order = { ...o, at: Date.now() }; save(); native.pilotNow(); hint = { t: o.pend.t, s: 'Lo sto facendo: l\'esito è in Automatico, Cosa ha fatto', until: Date.now() + 20000 }; bar(); };
+    const go = () => { st.order = { ...o, at: Date.now() }; save(); native.pilotNow(); hint = { t: o.pend.t, s: 'Lo sto facendo: l\'esito è in Automatico, Cosa ha fatto', until: Date.now() + 20000 }; bar(); showPilot(); };
     if (d.w) ask(esc(o.pend.t), `<p>${esc(d.w)}</p>`, 'Conferma', go); else go();
   },
   update() { native.update(); },
