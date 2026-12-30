@@ -20,7 +20,7 @@ for (const speed of [1, 5]) for (const cls of ['none', 'collector']) {
     if (E.I[st.id]) {
       assert.equal(E.missing(s, E.I[st.id].p || {}).length, 0, 'prerequisiti ' + st.id);
       const cap = ['mStore', 'cStore', 'dStore'].map(x => E.capacity(s.p.l[x]));
-      assert(st.cost.every((c, i) => c <= cap[i]), 'deposito ' + st.id);
+      assert(st.cost.every((c, i) => c <= cap[i] || i === 2), 'deposito ' + st.id); // il deuterio oltre il deposito si può spendere
       if (n < 12 && speed === 1 && cls === 'none') console.log('  ', E.I[st.id].n, st.n, st.why);
     }
     const pr = E.production(s);

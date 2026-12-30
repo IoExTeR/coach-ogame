@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 79; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 80; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -193,12 +193,14 @@ function prices(s) {
   const hours = want.map((x, i) => Math.max(0, x - res[i] * .5) / prod[i] + x * .02 / prod[i]), mean = Math.max(1e-9, (hours[0] + hours[1] + hours[2]) / 3);
   return base.map((b, i) => b * Math.min(3, Math.max(.25, hours[i] / mean)) ** PULL);
 }
+// Deposito pieno: quella miniera non produce più niente, alzarla è una spesa persa finché non si svuota
+const brim = (s, k) => (s.p.res?.[k] || 0) >= caps(s)[k];
 function bestMine(s) {
   const w = prices(s), v = c => c[0] * w[0] + c[1] * w[1] + c[2] * w[2];
   const now = v(production(s, true)), e = energy(s), per = energyStep(s, v).per;
   const out = MINES.map(id => {
     const n = lvl(s, id) + 1, a = withLevel(s, id, n), short = Math.max(0, energy(a).used - e.used);
-    return { id, n, payback: (v(cost(id, n)) + short * per) / (v(production(a, true)) - now) };
+    return { id, n, payback: brim(s, MINES.indexOf(id)) ? 1e6 : (v(cost(id, n)) + short * per) / (v(production(a, true)) - now) };
   });
   const free = maxCrawlers(s) - (s.p.l.crawler || 0), sum = m => m.reduce((a, x) => a + (I[x.id] ? v(cost(x.id, x.n)) : 0), 0);
   if (free > 0) { // i Crawler si valutano anche quando mancano i requisiti: in simulazione rendono quasi un quinto in più a partita avanzata
@@ -303,7 +305,7 @@ function scoutTech(s) {
 }
 // Più bersagli che posti in volo: ogni livello di Tecnologia informatica è un raid in più, sempre in volo.
 function slotTech(s) {
-  const n = lvl(s, 'computer') + 1; if (!(s.need?.slots > n) || n > 10 || missing(s, I.computer.p).length || msu(cost('computer', n)) > AFFORD * 2 / (s.speed || 1) * msu(production(s))) return null; // oltre, un posto in più rende meno di una colonia: in simulazione a velocità 10 i pianeti arrivano prima e il bottino non cala
+  const n = lvl(s, 'computer') + 1; if (!(s.need?.slots > n) || n > 10 || missing(s, I.computer.p).length || msu(cost('computer', n).map((x, i) => Math.max(0, x - Math.max(0, (s.p.res?.[i] || 0) - caps(s)[i] * .5)))) > AFFORD * 2 / (s.speed || 1) * msu(production(s))) return null; // oltre, un posto in più rende meno di una colonia: in simulazione a velocità 10 i pianeti arrivano prima e il bottino non cala
   return { n: 'Più flotte in volo', why: `Ci sono più bersagli da raccogliere che posti in volo: ne servono ${s.need.slots}. Ogni livello ne aggiunge uno.`, h: AFFORD * 2 * s.speed, t: { computer: n } };
 }
 // Quante navi da guerra ripagano se stesse contando TUTTI i bersagli che aprono, non uno solo. L = [{ at, need: [{ id, n, gain, lost }] }], trips = attacchi al giorno possibili.
@@ -496,7 +498,7 @@ function nextStep(s) {
   let c = cost(st.id, st.n);
   const cap = caps(s);
   // Deposito solo se il costo non ci sta, oppure se si riempie in 8 ore e costa meno della mossa in programma: prima vengono le miniere.
-  const full = c.findIndex((x, i) => x > cap[i] || (!goal.urgent && prod[i] * 8 > cap[i] && msu(cost(STORES[i], lvl(s, STORES[i]) + 1)) < msu(c)));
+  const full = c.findIndex((x, i) => x > (i === 2 ? Math.max(cap[2], s.p.res[2] || 0) : cap[i]) || (!goal.urgent && prod[i] * 8 > cap[i] && msu(cost(STORES[i], lvl(s, STORES[i]) + 1)) < msu(c)));
   if (full >= 0) {
     st = { id: STORES[full], n: lvl(s, STORES[full]) + 1, why: 'Il deposito attuale è troppo piccolo' };
     c = cost(st.id, st.n);
@@ -509,7 +511,7 @@ const SLACK = 1.6; // con 1,6 produzione pari o più alta che con 0 e 1,1 in tre
 function scarce(s, prod) {
   if (!s.p.main || s.goal !== 'guided' || s.nPlanets >= 15) return null;
   const need = missing(s, { planets: s.nPlanets + 1 }).reduce((a, x) => I[x.id] ? a.map((v, i) => v + cost(x.id, x.n)[i]) : a, [0, 0, 0]), wait = need.map((v, i) => Math.max(0, v - s.p.res[i]) / Math.max(1, prod[i])), k = wait.indexOf(Math.max(...wait)), id = MINES[k], n = lvl(s, id) + 1, a = withLevel(s, id, n), e = energy(a), c = cost(id, n);
-  if (e.made < e.used || c.some((x, i) => x > caps(s)[i])) return null;
+  if (brim(s, k) || e.made < e.used || c.some((x, i) => x > caps(s)[i])) return null;
   return c[k] / (production(a)[k] - prod[k]) <= wait[k] * SLACK ? { id, n, why: `È la risorsa che frena il prossimo pianeta: si ripaga prima di arrivarci` } : null;
 }
 // Se la mossa aspetta una sola risorsa, alzare prima quella miniera può farla arrivare prima.
