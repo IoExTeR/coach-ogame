@@ -502,7 +502,7 @@ const hop = at => 2 * (flight(seat(mainFleet()), { probe: 1 }, distance(coord(se
 const RICH = 765; // una spiata a chi ha molto più bottino dei bersagli già pronti
 function pilotFly(urgent) {
   for (const x of decide()) {
-    const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent === 'raid' ? k !== 'raid' : urgent && k !== 'back' && !x.t.startsWith('Salva'))) continue;
+    const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent === 'raid' ? k !== 'raid' && !(x.v === 765 && x.t.startsWith('Metti Cargo')) : urgent && k !== 'back' && !x.t.startsWith('Salva'))) continue;
     let way = null;
     let q = queryOf(x); if (!/&mission=/.test(q)) continue;
     if (k === 'save' && x.at && does('back') && st.chaseTo > Date.now() && threats().every(t => !assault(t) || t.to !== x.at || t.at - Date.now() > 8 * MINUTE)) continue; // manca il rapporto per il contrattacco: la flotta ha ancora tempo
@@ -955,7 +955,8 @@ function heroes() {
   st.planets.forEach((p, i) => { if (p.hero >= 0 || p.drop) return; const at = coord(p.coord), k = HEROES.findIndex(x => x[0] === p.name); p.hero = k >= 0 && !used.includes(k) ? k : i === home() && !used.includes(0) ? 0 : heroFor(at && at[0] !== coord(st.planets[home()].coord)?.[0] ? 'bunker' : at && roleAt(at[2]), used); used.push(p.hero); });
 }
 function nameWork() {
-  if (st.heroes === false || tour.quick || threats().some(assault) || st.planets.some((_, i) => exposed(i))) return null; heroes();
+  if (st.heroes === false || tour.quick || threats().some(assault)) return null; heroes();
+  for (const p of st.planets) if (p.named && p.hero >= 0 && (st.oldNames || []).includes(p.name)) p.named = 0; // il gioco mostra ancora il nome di prima: si riprova
   for (const p of st.planets) {
     const h = HEROES[p.hero], at = p.pid + 'overview', k = 'nm' + p.pid; if (!h || p.named || p.drop || p.name === h[0] || !(+p.pid < 2 ** 31) || held(k)) continue;
     if (tour.here !== at || (tour.at !== undefined && tour.at !== at)) { if (tour.seen[k]) continue; tour.seen[k] = 1; tour.here = at; return { go: 'overview', cp: +p.pid }; }
@@ -1107,7 +1108,7 @@ function pilotTurn(first, done) {
     if (Object.keys(tour.seen).length) { const y = yard() || prizeWork(); if (y) return y; }
     if (!tour.quick && does('raid') && tour.seen[st.planets[home()].pid + 'overview'] && !threats().some(assault)) { // i raid prima delle costruzioni: il carburante c'è ancora
       if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: +st.planets[home()].pid }; }
-      if (tour.made < 12 && decide().some(x => /^(Attacca|Ondata)/.test(x.t))) { const f = fly('raid'); if (f) return f; }
+      if (tour.made < 12 && decide().some(x => /^(Attacca|Ondata|Metti Cargo)/.test(x.t))) { const f = fly('raid'); if (f) return f; }
     }
     const brief = tour.quick && !threats().some(assault); // giro veloce per una spiata: solo i pianeti con risorse esposte
     for (const [i, p] of st.planets.entries()) {
@@ -1122,6 +1123,7 @@ function pilotTurn(first, done) {
       tour.pend = { ...x, pid: p.pid, name: p.name };
       return { t: TID[x.id], n: ship ? x.n : 1, l: ship ? 0 : x.n };
     }
+    const N = !brief && nameWork(); if (N) return N; // una volta sola per pianeta, dopo le costruzioni
     const S = !brief && side(); if (S) return S;
     if ((!brief || st.chaseTo > Date.now()) && ['spy', 'raid', 'pvp', 'back'].some(k => does(k))) { const h = +st.planets[home()].pid; if (!tour.seen.messages) { tour.seen.messages = 1; tour.here = ''; return { go: 'messages', cp: h }; } } // i rapporti arrivati dall'ultimo giro
     if (!brief && unlearnt(Date.now()) && !held('fights') && !tour.seen.fights) { tour.seen.fights = 1; tour.here = ''; hold('fights', 45); return { fly: `&cp=${int(st.planets[home()].pid)}&type=7&type=12&type=0&type=21&type=${Date.now() % 1e9}&type=1&mission=3` }; } // com'è andata davvero: rapporti di battaglia
@@ -1134,7 +1136,6 @@ function pilotTurn(first, done) {
       const x = tour.eyes.shift(); if (x) { const [g, y] = x.split(':'); tour.here = ''; return { go: 'galaxy', cp: +st.planets[h].pid, g: +g, s: +y }; }
     }
     const f = !brief && fly(false); if (f) return f; // i voli per ultimi: portano via quello che resta
-    const N = !brief && nameWork(); if (N) return N; // i nomi dopo tutto il resto
     // su un pianeta giovane le prime costruzioni durano pochi secondi: si resta finché finiscono e si avvia la prossima, invece di farne una a giro
     if (!brief && Date.now() - (st.began || 0) < 1.5 * MINUTE && (tour.stay || 0) < 14 && deadline(Date.now()) > Date.now() + 2 * MINUTE) for (const [i, p] of st.planets.entries()) {
       const j = st.jobs.find(j => j.q === 'b' && j.pi === i && j.end > Date.now()); if (!j || j.end - Date.now() > 40000 || unread(i).length || doomed(i) || !does('b')) continue;
@@ -1635,9 +1636,9 @@ function crewLack(i) {
   const s = seat(i), hour = production(sim(i)).reduce((a, b) => a + Math.max(0, b), 0), want = Math.max(3 * hour, Math.min(p.res.reduce((a, b) => a + b, 0), 6 * hour)), way = (st.events || []).filter(e => !e.foe && ((!e.back && e.m === 4 && e.to === p.coord) || (e.back && e.from === p.coord))); // anche i suoi, che stanno rientrando
   const have = CARGO.reduce((a, id) => a + room(s, id) * ((s.p.l[id] || 0) + way.reduce((n, e) => n + (Object.entries(e.ships || {}).find(x => NAMES[x[0].toLowerCase()] === id)?.[1] || 0), 0)), 0); return have >= want * .7 ? 0 : want - have;
 }
-function crewOf(lack) { // quali e quanti dal pianeta madre: al massimo un quarto dei suoi, contando quelli che stanno rientrando, e mai più di metà di quelli a terra
-  const S = seat(home()), all = x => (S.p.l[x] || 0) + (st.events || []).filter(e => !e.foe && e.back && e.from === S.p.coord).reduce((n, e) => n + (Object.entries(e.ships || {}).find(y => NAMES[y[0].toLowerCase()] === x)?.[1] || 0), 0), id = all('smallCargo') >= 8 ? 'smallCargo' : 'largeCargo';
-  return [id, Math.max(0, Math.min(Math.ceil(lack / room(S, id)), Math.ceil(all(id) / 4), Math.floor((S.p.l[id] || 0) / 2)))];
+function crewOf(lack) { // quali e quanti dal pianeta madre: al massimo un quarto dei suoi, contando quelli che stanno rientrando. Il tipo che copre di più con quelli a terra adesso
+  const S = seat(home()), all = x => (S.p.l[x] || 0) + (st.events || []).filter(e => !e.foe && e.back && e.from === S.p.coord).reduce((n, e) => n + (Object.entries(e.ships || {}).find(y => NAMES[y[0].toLowerCase()] === x)?.[1] || 0), 0);
+  return CARGO.map(id => [id, Math.max(0, Math.min(Math.ceil(lack / room(S, id)), Math.ceil(all(id) / 4), S.p.l[id] || 0))]).sort((a, b) => b[1] * room(S, b[0]) - a[1] * room(S, a[0]))[0];
 }
 function haul(i, load) {
   const s = seat(i), need = load.reduce((a, b) => a + b, 0) * 1.02, big = Math.min(s.p.l.largeCargo || 0, Math.ceil(need / room(s, 'largeCargo'))), rest = need - big * room(s, 'largeCargo'), small = rest > 0 ? Math.ceil(rest / room(s, 'smallCargo')) : 0;
@@ -1798,7 +1799,7 @@ function decide() {
       }
       { // niente da mandare, ma senza Cargo resterebbe indifesa: glieli do dal pianeta madre, al massimo un quarto dei suoi
         const lack = i !== h && !to(p.coord, 4) ? crewLack(i) : 0, S = seat(h), [id, n] = crewOf(lack), f = n > 0 && flight(S, { [id]: n }, distance(coord(S.p.coord), coord(p.coord), u), 100, false, u);
-        if (f && f.fuel <= S.p.res[2]) { add(648, `Metti Cargo su ${p.name}`, `${shipText({ [id]: n })} restano di stanza: se la attaccano portano via le sue risorse, e può mandare da sola quello che le avanza.`, prep('Prepara lo schieramento', h, p.coord, 1, 4, { [id]: n }, 'Controlla Schieramento|Poi premi Invia tu', { res: [0, 0, 0] })); return; }
+        if (f && f.fuel <= S.p.res[2]) { add(lack > 2 * hour ? 765 : 648, `Metti Cargo su ${p.name}`, `${shipText({ [id]: n })} restano di stanza: se la attaccano portano via le sue risorse, e può mandare da sola quello che le avanza.`, prep('Prepara lo schieramento', h, p.coord, 1, 4, { [id]: n }, 'Controlla Schieramento|Poi premi Invia tu', { res: [0, 0, 0] })); return; }
       }
       const bk = bunkerAt(), hub = bk >= 0 && bk !== i && targeted(h).length && !targeted(bk).length ? bk : h; // centro sotto tiro: si raccoglie nel bunker
       if (i === h || young || gave || !quietly || sent(i)) return;
@@ -2194,7 +2195,7 @@ const DO = {
     // perché ogni coda è libera o ferma, e i voli: numeri e tipi di missione, senza nomi né coordinate
     const now = Date.now(), min = t => Math.round((t - now) / 60000), piani = st.planets.map((_, i) => { if (unread(i).length) return { mancano: unread(i) }; const s = sim(i), P = planFor(i, 20), go = startable(s, P.filter(auto), busyOn(i), i === home(), auto), g = currentGoal(s); return { meta: [g.n, g.t], piano: P.map(x => [x.id, x.n, +x.start.toFixed(2), ...x.cost.map(Math.round)]), parte: Object.values(go).map(x => [x.id, x.n]), energia: energy(s), ripaga: bestMine(s) }; });
     const seen = [], tag = at => { const k = seen.indexOf(at); return k < 0 ? seen.push(at) - 1 : k; }; // stesso numero = stesso bersaglio
-    const extra = { ora: now, piani, code: $('#live') ? clean($('#live').innerText) : clean(lanes().replace(/<[^>]+>/g, ' ')), navi: need && { t: need.t, now: need.now, hunt: need.hunt, loads: need.loads, slots: need.slots }, posti: [slotsFree, slotsMax], ispettore: (st.audit?.l || []).map(x => [clean(x.t), min(x.at)]), corretti: (st.cures || []).map(x => [clean(x.t), min(x.at)]), rifiuti: Object.entries(st.pilotSkip || {}).filter(x => x[1] > now).map(x => [x[0].replace(/^\d+\./, '').replace(/\d+:\d+:\d+/g, 'x:x:x'), min(x[1])]).filter(x => /^(f\.[A-Z][a-z]+ x:x:x|\w+)$/.test(x[0])),
+    const extra = { ora: now, piani, code: $('#live') ? clean($('#live').innerText) : clean(lanes().replace(/<[^>]+>/g, ' ')), navi: need && { t: need.t, now: need.now, hunt: need.hunt, loads: need.loads, slots: need.slots }, posti: [slotsFree, slotsMax], nomi: [st.heroes === false ? 0 : 1, ...st.planets.map(p => p.named ? 'fatto' : held('nm' + p.pid) ? 'rifiutato' : 'da fare')], ispettore: (st.audit?.l || []).map(x => [clean(x.t), min(x.at)]), corretti: (st.cures || []).map(x => [clean(x.t), min(x.at)]), rifiuti: Object.entries(st.pilotSkip || {}).filter(x => x[1] > now).map(x => [x[0].replace(/^\d+\./, '').replace(/\d+:\d+:\d+/g, 'x:x:x'), min(x[1])]).filter(x => /^(f\.[A-Z][a-z]+ x:x:x|\w+)$/.test(x[0])),
       voli: (st.events || []).map(x => [x.m, x.foe ? 1 : 0, x.back ? 1 : 0, min(x.at), x.ships]), spiate: (st.reports || []).slice(0, 40).map(r => [min(r.time), r.idle ? 1 : 0, r.pct, ...(r.res || []), total(known(r.fleet || {})), total(known(r.def || {})), r.hidFleet ? 1 : 0, r.hidDef ? 1 : 0, r.activity, r.time > 0 && r.res ? verdict(r, mainFleet()).v : '', tag(r.at)]), battaglie: (st.fights || []).slice(0, 40).map(x => [x.me, min(x.t), x.win, x.loot, x.hope || 0, x.lost, tag(x.at)]) };
     native.share(JSON.stringify({ versione: VERSION, ...extra, ...Object.fromEntries(keep.map(k => [k, st[k]])), pilotLog: (st.pilotLog || []).filter(x => !/^Messaggio a | di /.test(x.t.replace(/Miniera di|Deposito di|Sintetizzatore di|Serbatoio di|Laboratorio di|Rete di/g, ''))).map(x => ({ ...x, t: clean(x.t) })), planets: st.planets.map(({ l, res, prod, temp, fields, seen }) => ({ l, res, prod, temp, fields, seen })) }));
   },
