@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 94; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 95; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -284,8 +284,10 @@ function fleetNeed(s, w) {
   t.largeCargo = n; why.push(['largeCargo', n, night > trips + exp ? 'per portare via le risorse di notte' : 'per attaccare: ' + [trips ? `${w.raids.length} raid` : '', exp ? `${w.exp} ${w.exp > 1 ? 'spedizioni' : 'spedizione'}` : ''].filter(Boolean).join(' e ') + ' insieme' + (w.guard ? ', più quelli da lasciare sulle colonie' : '')]);
   // all'inizio il Cargo pesante non c'è ancora: i raid di oggi li fanno i leggeri
   const young = trips && missing(s, I.largeCargo.p).length > 0; if (young) { const m = Math.max(5, Math.min(60, Math.ceil(trips / room(s, 'smallCargo')), Math.floor(day * .75 / msu(cost('smallCargo', 1))))); t.smallCargo = m; why.push(['smallCargo', m, 'per i raid di adesso, in attesa dei Cargo pesanti']); }
-  const rec = Math.max(1, Math.min(step(Math.max(1, (w.debris || 0) / room(s, 'recycler'))), Math.floor(day / 4 / msu(cost('recycler', 1)))), Math.min(30, Math.floor(day * .08 / msu(cost('recycler', 1))))); // crescono con l'impero: raccolgono dopo ogni attacco, proprio o altrui
-  t.recycler = rec; why.push(['recycler', rec, w.debris ? 'per i detriti visti in Galassia' : rec > 1 ? 'crescono con la produzione: ripuliscono dopo ogni battaglia' : 'una basta finché non ci sono detriti']);
+  // Una battaglia contro una flotta da circa metà della propria lascia detriti da entrambe le parti: devono starci in un viaggio, contando solo le navi da guerra che ci sono già.
+  const wreck = FIGHT.reduce((a, id) => { const c = cost(id, 1); return a + lvl(s, id) * (c[0] + c[1]); }, 0) * .7 * (w.df ?? .3), field = Math.max(w.debris || 0, wreck);
+  const rec = Math.max(1, Math.min(step(Math.max(1, field / room(s, 'recycler'))), Math.floor(day / 4 / msu(cost('recycler', 1)))), Math.min(30, Math.floor(day * .08 / msu(cost('recycler', 1))))); // crescono con l'impero: raccolgono dopo ogni attacco, proprio o altrui
+  t.recycler = rec; why.push(['recycler', rec, wreck > (w.debris || 0) && rec > 30 ? 'per raccogliere in un viaggio i detriti di una battaglia' : w.debris ? 'per i detriti visti in Galassia' : rec > 1 ? 'crescono con la produzione: ripuliscono dopo ogni battaglia' : 'una basta finché non ci sono detriti']);
   // Flotta madre: il suo valore segue la produzione dell'impero. Con due pianeti vale un paio d'ore, con nove circa 17.
   if (w.army && s.nPlanets >= 2) {
     // quote di valore scelte provando le flotte nel simulatore contro cinque tipi di nemico: leggeri come scudo, Incrociatori come massa, Bombardieri per le difese

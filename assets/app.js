@@ -128,7 +128,7 @@ function tune(force) {
   // conta quello che aprono tutti insieme; adesso servono risorse, quindi si accetta anche chi si ripaga in due giorni
   const w = warPack(packs, 3 * slots); if (w && w.pay < Math.max(mine * 1.5, 48)) war = { id: w.id, n: (s.p.l[w.id] || 0) + w.n, pay: w.pay, t: `per ${w.open.length === 1 ? w.open[0] : `${w.open.length} bersagli con difese`}, si ripagano in ${days(w.pay)}` };
   const crowd = wants('raid') ? targets(s, st.scan, u, new Set(), 12).filter(x => x.risk === 0 && x.sec < 3 * 3600).length : 0;
-  need = fleetNeed(s, { slots: crowd ? Math.min(11, crowd + ex + 2) : 0, army: true, raids, exp: ex, each: Math.min(expedition(s, u).find, Math.max(2 * room(s, 'largeCargo'), 50 * explore(Object.fromEntries(FIGHT.map(id => [id, s.p.l[id] || 0]))) / Math.max(1, ex))), debris, war, guard: st.planets.reduce((a, _, i) => a + (canBuild(i) ? 0 : crewLack(i)), 0) }); // chi ha il Cantiere i Cargo se li fa da solo
+  need = fleetNeed(s, { slots: crowd ? Math.min(11, crowd + ex + 2) : 0, army: true, df: st.server?.debrisFactor, raids, exp: ex, each: Math.min(expedition(s, u).find, Math.max(2 * room(s, 'largeCargo'), 50 * explore(Object.fromEntries(FIGHT.map(id => [id, s.p.l[id] || 0]))) / Math.max(1, ex))), debris, war, guard: st.planets.reduce((a, _, i) => a + (canBuild(i) ? 0 : crewLack(i)), 0) }); // chi ha il Cantiere i Cargo se li fa da solo
   balance(); // adesso si conoscono anche i vicini pericolosi
 }
 const wealth = () => ({ prod: st.planets.map(p => production({ speed: st.speed, cls: st.cls, tech: st.tech, p })).reduce((a, b) => a.map((x, k) => x + b[k]), [0, 0, 0]), res: st.planets.reduce((a, p) => a.map((x, k) => x + p.res[k]), [0, 0, 0]) }); // tutto l'impero
