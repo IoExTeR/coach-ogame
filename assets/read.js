@@ -31,7 +31,7 @@
   }
   if (extra[0] === 9 && window.coachSend) { // ordini senza volo: Mercante, missili, falange, portale, gruppi. Una volta sola per chiave.
     window.coachSend = false; const key = String(extra[2]); try { if (sessionStorage.coachOrder === key) { why('ordine già eseguito'); return 'no'; } sessionStorage.coachOrder = key; } catch (e) { return 'no'; }
-    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
+    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick, 10: arena }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
     let left = false; const finish = o => { if (left) return; left = true; try { sessionStorage.coachSpecial = JSON.stringify(o); } catch (e) { /* resta senza esito */ } location.replace(`${location.pathname}?page=ingame&component=overview`); };
     const res = {}; setTimeout(() => finish({ ...res, no: res.no || 'il gioco risponde troppo lentamente' }), 14000); // l'app aspetta 20 secondi
     run(extra.slice(3), res, () => left).then(() => finish(res)).catch(e => finish({ ...res, no: String(e?.message || 'il gioco non ha risposto').slice(0, 120) })); return 'via';
@@ -196,6 +196,27 @@
     const j = JSON.parse(await web('page=ingame&component=galaxy&action=fetchGalaxyContent&ajax=1&asJson=1', { galaxy: g, system: y })), L = (j.system?.galaxyContent || []).map(r => [r.position, (r.availableMissions || []).find(m => Number(m.missionType) === 18)]).filter(x => x[1]); let token = j.newAjaxToken || j.token; res.sent = [];
     const ok = L.filter(x => x[1].canSend === true); res.free = ok.length; res.count = String(L[0]?.[1].discoveryCount || '').replace(/[^\d/]/g, ''); if (!ok.length) { res.why = String(L[0]?.[1].canSend || 'nessuna posizione').replace(/<[^>]+>/g, ' ').slice(0, 100); return; } if (!token) throw new Error('chiave della Galassia assente');
     for (const [p] of ok.slice(0, n)) { if (over()) return; const x = JSON.parse(await web('page=ingame&component=fleetdispatch&action=sendDiscoveryFleet&ajax=1&asJson=1', { galaxy: g, system: y, position: p, token })); token = x.newAjaxToken || token; if (!x.response?.success) { res.why = String(x.response?.message || 'non accettata').replace(/<[^>]+>/g, ' ').slice(0, 100); return; } res.sent.push(p); if (x.response.discovery?.canSendDiscovery !== undefined && x.response.discovery.canSendDiscovery !== true) { res.why = String(x.response.discovery.canSendDiscovery).slice(0, 100); return; } }
+  }
+  // Simulatore di combattimento del gioco: prepara una battaglia finta, la avvia, legge l'esito e la cancella. Nessuna nave si muove.
+  // argomenti: simulazione già salvata (0 = nuova), ricerche mie e sue, quante mie navi, poi coppie codice e quantità
+  async function arena([old, w, s, a, dw, ds, da, n, ...l], res, over) {
+    const Q = 'page=standalone&component=combatsim', t = await web(Q), back = link(t, 'simBackendUrl'); let token = ticket(t), id = old, d = dom(t); if (!back || !token) strange(d, 'simulatore');
+    const go = d.querySelector('#simulateCombatPlanning'); if (!go || paid((go.closest('gradient-button') || go).outerHTML)) strange(d, 'simulatore');
+    const act = async (k, body) => { const j = JSON.parse(await web(`${back}&action=${k}`, { token, ...body })); token = j.newAjaxToken || token; if (j.status === 'failure') throw new Error(String(j.errors?.[0]?.message || 'simulazione non accettata')); return j; };
+    const row = x => x.querySelector(`single-simulation[data-simulation-id="${id}"]`); let one = row(d);
+    if (old && !one) throw new Error('la simulazione non è più nel tuo elenco');
+    if (!old) {
+      const army = (from, to, W, S, A) => { const o = { resources: { metal: 0, crystal: 0, deuterium: 0 }, researches: { 109: W, 110: S, 111: A }, ships: {}, defenses: {}, missiles: {}, bonuses: { denCapacity: { metal: 0, crystal: 0, deuterium: 0 }, lifeformProtection: 0, moonChanceIncrease: 0, recycleAttackerFleet: 0, spaceDockExtender: 0 }, fleetspeed: 10, allianceClassId: 0, characterClassId: 0, coords: { galaxy: 1, system: 1, position: to ? 9 : 8 } }; for (let i = from; i < l.length && (to || i < n * 2); i += 2) o[l[i] < 400 ? 'ships' : 'defenses'][l[i]] = { amount: l[i + 1], weapon: 0, shield: 0, armor: 0, ...(l[i] < 400 ? { cargo: 0, speed: 0, fuel: 0 } : {}) }; return o; };
+      const j = await act('saveSim', { simId: 0, participants: JSON.stringify({ attacker: { 0: army(0, 0, w, s, a) }, defender: { 0: { ...army(n * 2, 1, dw, ds, da), engineerActive: false, lootFood: false, lootModifier: .5 } } }) }); id = Number(j.simData?.simId); if (!id) throw new Error('il gioco non ha salvato la simulazione');
+      res.id = id; one = row(dom(j.simData.singleSimTemplate || '')); await act('startSim', { simId: id });
+    }
+    let done = false; for (let i = 0; i < 5 && !done && !over(); i++) { await new Promise(r => setTimeout(r, 1500)); d = dom(await web(Q)); one = row(d) || one; done = !!row(d)?.querySelector('.status.done'); } if (over()) return;
+    token = ticket(d.documentElement.innerHTML) || token; res.id = id; if (!done) { res.wait = 1; return; }
+    const u = one?.querySelector('sim-actions [data-target], button.overlay[data-target]')?.dataset.target, x = u && new URL(u, location.href); if (!x || x.origin !== location.origin || x.pathname !== location.pathname) strange(d, 'simulatore');
+    const page = dom(await web(x.search.slice(1))), raw = page.querySelector('[data-raw-combatrounds]'), get = k => { try { return JSON.parse(raw?.getAttribute(`data-raw-${k}`) || 'null'); } catch (e) { return null; } }, last = get('combatrounds')?.at?.(-1)?.fleets;
+    await act('deleteSim', { simId: id }).catch(() => { res.kept = 1; }); res.id = 0; // la prova non deve riempire il tuo elenco
+    if (!Array.isArray(last)) strange(page, 'esitosimulatore');
+    const lost = side => last.filter(f => f.side === side).flatMap(f => f.technologies || []).map(y => [Number(y.technologyId), Number(y.destroyedTotal) || 0]); res.A = lost('attacker'); res.D = lost('defender'); res.win = get('result')?.winner || '';
   }
   // Ricerca per un posto libero: quella voluta se i manufatti bastano, altrimenti quella della specie del pianeta. Mai a caso.
   async function slotPick([pid, slot, want], res) {
