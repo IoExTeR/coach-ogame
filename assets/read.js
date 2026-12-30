@@ -137,7 +137,8 @@
   function payment(price, planets, mult) {
     const body = { 'bid[honor]': 0 }; let left = price;
     for (const id of Object.keys(planets)) for (const k of ['metal', 'crystal', 'deuterium']) body[`bid[planets][${id}][${k}]`] = 0;
-    for (const k of ['crystal', 'metal', 'deuterium']) for (const [id, p] of Object.entries(planets).sort((a, b) => (b[1].input?.[k] || 0) - (a[1].input?.[k] || 0))) {
+    const all = k => Object.values(planets).reduce((a, p) => a + (Number(p.input?.[k]) || 0) * mult[k], 0); // si paga con ciò che abbonda
+    for (const k of ['metal', 'crystal', 'deuterium'].sort((a, b) => all(b) - all(a))) for (const [id, p] of Object.entries(planets).sort((a, b) => (b[1].input?.[k] || 0) - (a[1].input?.[k] || 0))) {
       if (left <= 0) break; const n = Math.min(Math.ceil(left / mult[k]), Math.floor((Number(p.input?.[k]) || 0) / 2)); if (n > 0) { body[`bid[planets][${id}][${k}]`] = n; left -= n * mult[k]; }
     }
     return left > 0 ? null : body;
@@ -315,7 +316,7 @@
   if (window.coachPilot && !window.coachSend) { try { if (Date.now() < Number(sessionStorage.coachRest)) return 'wait'; sessionStorage.removeItem('coachRest'); } catch (e) { /* senza memoria: nessuna pausa */ } }
   if (window.coachPilot && (comp === 'messages' || comp === 'galaxy') && (window.coachWait = (window.coachWait || 0) + 1) < 9) {
     if (comp === 'messages') {
-      const tab = goal && Number(goal[2]) === 21 ? 21 : 20, t = document.querySelector(`.innerTabItem[data-subtab-id="${tab}"]`); // 20 Spionaggio, 21 Battaglie
+      const tab = goal && [21, 22].includes(Number(goal[2])) ? Number(goal[2]) : 20, t = document.querySelector(`.innerTabItem[data-subtab-id="${tab}"]`); // 20 Spionaggio, 21 Battaglie, 22 Spedizioni
       if (t && !t.classList.contains('active')) { if (!window.coachTab && typeof ogame !== 'undefined') { window.coachTab = true; ogame.messages.loadSubTab(tab); } return 'wait'; }
       if (!document.querySelector('.rawMessageData') && window.coachWait < 4) return 'wait';
     } else if (Number(document.getElementById('system_input')?.value) !== Number(args.get('system')) || ![...document.querySelectorAll('[id^="galaxyRow"] .cellPlanet')].some(r => r.childElementCount)) return 'wait';
@@ -344,6 +345,11 @@
 
   // rapporti di battaglia: navi prima e perse di ogni parte, ricerche, bottino, detriti e luna. Le quantità vengono dai round, gli altri campi non le riportano giuste.
   const total = o => Object.values(o).reduce((a, b) => a + b, 0);
+  // spedizioni: risorse e navi trovate. Anche chi torna a mani vuote conta nella media
+  if (document.querySelector('.innerTabItem.active')?.dataset.subtabId === '22' || document.querySelector('.rawMessageData[data-raw-expeditionresult]')) out.finds = [...document.querySelectorAll('.rawMessageData[data-raw-expeditionresult], .rawMessageData[data-raw-resourcesgained]')].slice(0, 40).map(e => {
+    const g = k => e.getAttribute('data-raw-' + k), r = parse(g('resourcesgained')), v = k => Math.max(0, Number(r?.[k]) || 0), t = Number(g('timestamp')) * 1000, sh = parse(g('technologiesgained'));
+    return { id: e.closest('[data-msg-id]')?.dataset.msgId || '', t, res: [v('metal'), v('crystal'), v('deuterium')], dm: v('darkMatter'), ships: Object.fromEntries(Object.entries(sh || {}).filter(([k, x]) => IDS[k] && Number(x?.amount ?? x) > 0).map(([k, x]) => [IDS[k], Number(x?.amount ?? x)])) };
+  }).filter(x => x.id && x.t > 0);
   out.fights = [...document.querySelectorAll('.rawMessageData[data-raw-combatrounds]')].slice(0, 15).map(e => {
     const g = k => e.getAttribute('data-raw-' + k), res = parse(g('result')), fl = parse(g('fleets')), rounds = parse(g('combatrounds')), place = parse(g('defenderspaceobject')), me = Number(meta('player-id')), at = g('coords') || ''; if (!g('hashcode') || !Array.isArray(fl) || !/^\d+:\d+:\d+$/.test(at)) return null;
     const last = (Array.isArray(rounds) && rounds.at(-1)?.fleets) || [], side = s => { const F = fl.filter(x => x.side === s), had = {}, lost = {}, t = F[0]?.combatResearchPercentage || [], lv = id => Math.round((Number(t.find(x => x.id === id)?.percentage) || 0) / 10);

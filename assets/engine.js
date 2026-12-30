@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 90; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 91; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -1204,4 +1204,18 @@ function expedition(s, u = {}) {
   return { find, points, cargo: n, small: Math.max(Math.ceil(points / 20), Math.ceil(find / room(s, 'smallCargo'))), path, escort };
 }
 
-if (typeof module !== 'undefined') module.exports = { raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+// Quanto porta davvero una spedizione: conta il valore della flotta mandata (punti = struttura x 5 / 1000, fino al tetto dell'universo), non la stiva.
+// Una su tre trova risorse, di solito 10-50 per punto; una su cinque trova navi. In media circa 14 per punto, meno il 2% della flotta che si perde. Regole della comunità: i rapporti letti correggono il numero.
+const EXPT = 14, explore = sh => Object.entries(sh).reduce((a, [id, n]) => { const c = cost(id, 1); return a + n * (c[0] + c[1]) * 5 / 1000; }, 0);
+function expGain(s, sh, u = {}) {
+  const x = expedition(s, u), hold = Object.entries(sh).reduce((a, [id, n]) => a + n * room(s, id), 0), p = Math.min(x.points, explore(sh)), k = x.find / (x.points * 200) * (u.learn?.exp || 1);
+  return Math.max(0, Math.min(p * EXPT * k, hold) - .02 * msu(worth(sh)));
+}
+// Flotta di una spedizione: i Cargo dati più le navi da guerra ferme, dalle meno care, finché i punti contano. cargo = quanti ne servono per portare a casa un buon ritrovamento
+function expFleet(s, idle, cargoId, cargos, u = {}) {
+  const x = expedition(s, u), sh = { probe: 1 }; let p = 0;
+  for (const id of ['pathfinder', 'lightFighter', 'heavyFighter', 'cruiser', 'battleship']) { const n = Math.min(id === 'pathfinder' ? 1 : Infinity, idle[id] || 0, Math.ceil((x.points - p) / explore({ [id]: 1 }))); if (n > 0) { sh[id] = n; p += explore({ [id]: n }); } }
+  const n = Math.min(cargos, Math.max(1, Math.ceil(50 * Math.min(x.points, p + explore({ [cargoId]: cargos })) * x.find / (x.points * 200) / room(s, cargoId)), Math.ceil((x.points - p) / explore({ [cargoId]: 1 })))); if (n > 0) sh[cargoId] = n;
+  return sh;
+}
+if (typeof module !== 'undefined') module.exports = { explore, expGain, expFleet, raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
