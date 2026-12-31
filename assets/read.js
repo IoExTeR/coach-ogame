@@ -392,8 +392,8 @@
     const b = n === 1 && li.querySelector('button.upgrade'); if (!b || b.disabled) { why('pulsante Migliora assente'); return 'no'; }
     answer(); b.click(); return 'via';
   }
-  phone(); ads();
   const meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
+  phone(); ads();
   if (!meta('planet-id')) return null;
   // La pagina si aggiorna da sola quando il giocatore torna nell'app (la lettura, ogni 3 s, si era fermata) o quando finisce una coda. Mai a tempo.
   const seen = window.coachSeen, away = seen ? Date.now() - seen : 0;
@@ -757,6 +757,9 @@
     const crew = [...document.querySelectorAll('#characterclass a, #officers a')]; if (crew.length) { const d = part('Classe e ufficiali', 'many'); for (const a of crew) key(d, a, tip(a) || 'Ufficiali'); }
     const last = part('Aspetto', 'many'); key(last, sw, 'Vista desktop');
     page.append(top, sub);
+    if (typeof orionHasLocalScanner !== 'undefined' && orionHasLocalScanner === false) { // regola del gioco: senza Scanner sul pianeta la voce apre soltanto il litio
+      const n = el('p', 'coachNote'); n.textContent = `Qui vedi solo il litio perché ${meta('planet-name') || 'questo pianeta'} non ha ancora lo Scanner di anomalie. Costruiscilo in Strutture, oppure tocca in alto un pianeta che ce l'ha: si aprono anche Scanner, Missioni e Centro di controllo.`; document.getElementById('middle').prepend(n);
+    }
     const on = strip.querySelector('.on'); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - 220;
     const work = () => { try { for (const f of count) f(); sheets(); readable(document.getElementById('middle')); } catch (e) { /* solo aspetto: la pagina resta usabile */ } }; work();
     if (window.coachPilot) return;
@@ -1004,6 +1007,7 @@ body { overflow-x: clip !important; }
 .detail_msg, .detail_msg :is(div, span, a, p, td, li, group-title-label) { font-size: 17px !important; line-height: 24px !important; }
 #planetdata, #planetdata td, #planetdata span, #planetdata a { font-size: 15px !important; }
 #headerBarLinks { display: none !important; }
+#coachNote { margin: 6px; padding: 10px 14px; border-left: 5px solid #ff9600; border-radius: 8px; background: #14202e; color: #dce8f5; font: 18px/1.4 sans-serif; }
 :is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies li.technology .icon { order: 0 !important; margin: 0 !important; } :is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies li.technology::after { order: 1 !important; }
 #coachView { clear: both; display: block; width: 650px; margin: 10px; min-height: 48px; font: 18px sans-serif; color: #cfe0f2; background: #1b2c40; border: 1px solid #3a5674; border-radius: 10px; }`;
     }
