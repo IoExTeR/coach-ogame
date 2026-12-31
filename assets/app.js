@@ -92,12 +92,15 @@ function army() {
   const s = { ...sim(home()), need: null }, val = f => msu(worth(Object.fromEntries(FIGHT.map(id => [id, f(id)])))), want = val(id => missing(s, I[id].p || {}).length ? 0 : (need?.t[id] || 0) * fleetShare(s)), have = val(id => st.planets.reduce((a, p) => a + (p.l[id] || 0) + (p.moon?.l?.[id] || 0), 0));
   return { want, have, part: want ? Math.min(1, have / want) : 1 };
 }
+// Ogni colonia frena la prossima una volta sola: finché non è a posto, e comunque per un giorno a velocità 10. La misura delle difese sale con miniere, armi sbloccate e vicini: riaprendo l'attesa ogni volta, il pianeta nuovo non arriverebbe mai.
+const FRESH = 240 * H, unripe = p => !p.ready && Date.now() - (p.born || 0) < FRESH / (st.speed || 1);
 function balance() {
   const h = home(); if (!st.planets[h]?.seen?.metal) return; const next = {};
   const B = ledger(); for (const x of B) if (!x.skip && x.i !== h) next[st.planets[x.i].pid] = { want: x.want, lack: x.lack, hold: CARGO.reduce((a, id) => a + room(sim(x.i), id) * (st.planets[x.i].l[id] || 0), 0) }; crews = next;
   urges = {}; st.planets.forEach((p, i) => { if (p.seen?.metal) urges[p.pid] = urge(sim(i)); }); // ore in cui si ripaga la spesa migliore di ogni pianeta: chi ha il numero più basso riceve per primo
-  counted = st.planets.length; waiting = B.filter(x => x.i !== h && (x.skip ? !st.planets[x.i].drop && !doomed(x.i) : x.L.length)).map(x => ({ n: st.planets[x.i].name, l: x.skip ? ['da leggere'] : x.L }));
-  if (st.planets.length > 2 && builds('s') && army().part < .4) waiting.push({ n: st.planets[h].name, l: ['flotta'] }); // con tre pianeti la flotta deve tenere il passo
+  for (const x of B) if (!x.skip && x.i !== h && !x.L.length) st.planets[x.i].ready = true;
+  counted = st.planets.length; waiting = B.filter(x => x.i !== h && (x.skip ? !st.planets[x.i].drop && !doomed(x.i) : x.L.length && unripe(st.planets[x.i]))).map(x => ({ n: st.planets[x.i].name, l: x.skip ? ['da leggere'] : x.L }));
+  if (st.planets.length > 2 && builds('s') && army().part < .4 && st.planets.some((p, i) => i !== h && Date.now() - (p.born || 0) < FRESH / (st.speed || 1))) waiting.push({ n: st.planets[h].name, l: ['flotta'] }); // con tre pianeti la flotta deve tenere il passo
 }
 function tune(force) {
   if (!st.scan || !st.planets.length || (!force && Date.now() - tuned < 600000)) return; tuned = Date.now(); tuneLabs(); balance();
@@ -1158,7 +1161,7 @@ function balanceCard() {
   if (!st.auto || st.planets.length < 2) return ''; const h = home(), B = ledger(), pc = (a, b) => b > 0 ? `${Math.min(100, Math.round(a / b * 100))}%` : '-', cell = (ok, t) => `<td class="${ok ? 'ok' : ''}">${t}</td>`;
   return `<h2>Bilancio dell'impero</h2><section class="card"><p>Quanto ha ogni pianeta di quello che gli serve <b>al suo livello</b>. I Cargo devono portare via tutto quello che si accumula, contando la crescita di domani. Le difese seguono miniere e vicini pericolosi. La flotta da guerra sta sul pianeta madre e serve a tutti: apre i bersagli difesi, protegge e distrugge altre flotte.</p>
     <div style="overflow-x:auto"><table class="fl"><tr><th></th><th>Miniere</th><th>Cargo</th><th>Difese</th></tr>${B.map(x => { const p = st.planets[x.i]; return x.skip ? `<tr><td>${esc(p.name)}</td><td colspan="3">da leggere</td></tr>` : `<tr><td>${esc(p.name)}</td>${cell(x.up, `${p.l.metal || 0}-${p.l.crystal || 0}-${p.l.deut || 0}`)}${x.i === h ? cell(army().part >= .4, `flotta ${pc(army().have, army().want)}`) : cell(x.lack <= .3 * x.want, x.extra ? `100%, ${x.extra} in più` : pc(x.want - x.lack, x.want))}${cell(x.wall.part >= .6, pc(x.wall.have, x.wall.need))}</tr>`; }).join('')}</table></div>
-    <p>${waiting.length ? `<b>Prossimo pianeta: aspetta.</b> Prima si sistemano ${waiting.map(x => `${esc(x.n)} (${x.l.join(', ')})`).join('; ')}.` : '<span class="ok">Tutti a posto: si può puntare a un altro pianeta.</span>'}</p>
+    <p>${waiting.length ? `<b>Prossimo pianeta: aspetta.</b> Prima si sistemano ${waiting.map(x => `${esc(x.n)} (${x.l.join(', ')})`).join('; ')}. Vale solo per i pianeti appena fondati, al massimo ${dur(240 / (st.speed || 1))}.` : '<span class="ok">Si può puntare a un altro pianeta: le difese che mancano crescono intanto.</span>'}</p>
     <p><b>Lista unica dell'impero.</b> Ogni spesa di ogni pianeta, difese e navi comprese, è misurata in quante ore si ripaga: vince la più corta. Le risorse vanno prima lì.</p><ol>${agenda().slice(0, 12).map(x => `<li><b>${label(x)}</b>, ${esc(st.planets[x.i].name)}: ${x.pay < 1 ? 'subito' : x.pay > 1e5 ? 'quando avanza' : dur(x.pay)}</li>`).join('')}</ol>
     ${(L => L.length ? `<p><b>Voli, sullo stesso metro.</b> Quanto renderebbe ogni ora se tutta la flotta facesse solo quello: serve a confrontarli, parte prima il più alto.</p><ol>${L.slice(0, 8).map(x => `<li>${esc(x.t)}: ${num(Math.round(x.y / 1000) * 1000)} l'ora</li>`).join('')}</ol>` : '')(decide().filter(x => x.y > 0))}</section>`;
 }
