@@ -117,7 +117,11 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   { // edifici dell'alleanza: solo con il tasto acceso
     const c = a => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 3, ally: a, tech: { energy: 8, astro: 5, laser: 6, computer: 8, spy: 6, combustion: 6, impulse: 5, armour: 3, weapon: 3, shield: 3 }, p: { main: true, temp: 50, fields: { used: 100, max: 230 }, l: { metal: 24, crystal: 21, deut: 18, solar: 25, robot: 10, shipyard: 6, lab: 8, mStore: 9, cStore: 9, dStore: 8 }, res: [2e6, 2e6, 1e6] } });
     const on = E.plan(c(true), 14), ids = on.map(x => x.id); assert(ids.includes('dock') && ids.includes('depot'), ids.join()); assert(!E.plan(c(false), 14).some(x => ['dock', 'depot'].includes(x.id)));
-    let z = c(true), k = 0; for (const x of E.plan(z, 60)) { if (x.id === 'dock') { assert(E.energy(z).made - E.energy(z).used >= 50 * 2.5 ** (x.n - 1), 'energia per il Bacino'); k = x.n; } z = E.apply(z, x); } assert((z.p.l.dock || 0) <= 4 && (z.p.l.depot || 0) <= 3 && k >= 2);
+    let z = c(true), k = 0; for (const x of E.plan(z, 60)) { if (x.id === 'dock') { assert(E.energy(z).made - E.energy(z).used >= 50 * 2.5 ** (x.n - 1), 'energia per il Porto'); k = x.n; } z = E.apply(z, x); } assert((z.p.l.dock || 0) <= 4 && (z.p.l.depot || 0) <= 3 && k >= 2);
+  }
+  { // Scanner: un solo livello, solo dove il gioco lo mostra, solo con i requisiti
+    const s = o => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 4, orion: true, tech: { energy: 4, laser: 5, astro: 6, computer: 9, spy: 6, combustion: 7, impulse: 5, armour: 5 }, p: { main: true, temp: 50, fields: { used: 100, max: 230 }, l: { metal: 20, crystal: 18, deut: 9, solar: 18, robot: 6, shipyard: 6, lab: 6, mStore: 7, cStore: 5, dStore: 3 }, res: [1e5, 1e5, 1e5] }, ...o }), n = x => E.plan(x, 30).filter(y => y.id === 'scanner').map(y => y.n);
+    assert.deepEqual([n(s()), n(s({ orion: false }))], [[1], []]); const L = E.plan(s({ tech: { ...s().tech, astro: 4 } }), 30), k = L.findIndex(y => y.id === 'scanner'); assert(k < 0 || L.slice(0, k).some(y => y.id === 'astro' && y.n === 5));
   }
   { // missili e limiti delle posizioni imparati dal gioco
     const c = m => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 5, tech: { energy: 8, astro: 7, laser: 6 }, missiles: m, p: { main: false, temp: 50, l: { metal: 24, crystal: 21, deut: 18, solar: 27, robot: 10, shipyard: 6, rocket: 80, lightLaser: 60, smallDome: 1, mStore: 9, cStore: 9, dStore: 8 }, res: [2e6, 2e6, 1e6] } });

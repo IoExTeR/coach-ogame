@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 114; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 115; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -12,7 +12,8 @@ const I = {
   shipyard: { n: 'Cantiere spaziale', q: 'b', c: [400, 200, 100], f: 2, p: { robot: 2 } },
   silo: { n: 'Base missilistica', q: 'b', c: [20000, 20000, 1000], f: 2, p: { shipyard: 1 } },
   depot: { n: 'Deposito dell\'alleanza', q: 'b', c: [20000, 40000, 0], f: 2 },
-  dock: { n: 'Bacino spaziale', q: 'b', c: [200, 0, 50], f: 5, p: { shipyard: 2 } }, // non occupa campi
+  dock: { n: 'Porto Spaziale', q: 'b', c: [200, 0, 50], f: 5, p: { shipyard: 2 } }, // non occupa campi
+  scanner: { n: 'Scanner di anomalie interstellari', q: 'b', c: [84, 42, 14], f: 1.5, p: { astro: 5, shipyard: 5, combustion: 1 } }, // costo riferito dai giocatori: la scheda del gioco lo confermerà
   terraformer: { n: 'Terraformatore', q: 'b', c: [0, 50000, 100000], f: 2, p: { nanite: 1, energy: 12 } },
   lab: { n: 'Laboratorio di ricerca', q: 'b', c: [200, 400, 200], f: 2 },
   mStore: { n: 'Deposito di metallo', q: 'b', c: [1000, 0, 0], f: 2 },
@@ -381,12 +382,14 @@ function umbrella(s) {
   const walls = Object.keys(I).filter(id => I[id].d && !['abm', 'ipm'].includes(id)).reduce((a, id) => a + lvl(s, id) * msu(cost(id, 1)), 0); if (s.missiles < 2 && walls < msu(cost('abm', t.abm)) + msu(cost('silo', 1)) + msu(cost('silo', 2))) return null;
   return missing(s, t).length ? { n: 'Scudo antimissile', why: 'I missili interplanetari tolgono le difese prima di un attacco: gli anti balistici li fermano uno a uno.', h: AFFORD * s.speed, t } : null;
 }
+// Scanner: un solo livello, quasi gratis, che apre le missioni sulle anomalie. Oltre si sale solo quando le pagine vere dicono quanto rende.
+const anomalyWork = s => s.orion && s.p.main && !lvl(s, 'scanner') && !s.skip?.has('scanner') && !missing(s, I.scanner.p).length && !(s.p.fields?.max - s.p.fields?.used < 5) && msu(cost('scanner', 1)) < .1 * msu(production(s)) ? { n: I.scanner.n, why: 'Costa pochissimo e apre le anomalie: il coach legge premi e costi veri prima di spenderci di più.', t: { scanner: 1 } } : null;
 // Edifici per chi è in un'alleanza, scelti con il tasto nel Piano (s.ally). Un livello alla volta, solo quando costa al massimo 6 ore di produzione.
 function allyWork(s) {
   if (!(s.ally || s.ward) || !s.p.main) return null; const prod = msu(production(s)), spare = energy(s).made - energy(s).used;
-  for (const [id, max, why] of [['dock', 4, 'Recupera una parte delle navi perse in battaglia dal campo relitti.'], ['depot', 3, 'Rifornisce di deuterio le flotte degli alleati ferme da te in difesa: restano più a lungo.']]) {
+  for (const [id, max, why] of [['dock', 2, 'Recupera una parte delle navi perse in battaglia dal campo relitti.'], ['depot', 3, 'Rifornisce di deuterio le flotte degli alleati ferme da te in difesa: restano più a lungo.']]) {
     const n = lvl(s, id) + 1; if (n > (s.ally ? max : id === 'dock' ? 2 : 0) || msu(cost(id, n)) > 6 * prod || s.skip?.has(id)) continue;
-    const lack = id === 'dock' ? 50 * 2.5 ** (n - 1) - spare : 0; // il Bacino chiede energia libera per partire
+    const lack = id === 'dock' ? 50 * 2.5 ** (n - 1) - spare : 0; // il Porto chiede energia libera per partire
     return { n: I[id].n, why, t: { ...(lack > 0 ? { sat: lvl(s, 'sat') + Math.ceil(lack / satEnergy(s)) } : {}), [id]: n } };
   }
   return null;
@@ -450,7 +453,7 @@ function offers(s) {
   // un posto in volo in più rende un raid ogni giro, ma servono anche i Cargo per riempirlo
   if (wide || lvl(s, 'computer') < 3) { const x = slotTech(s), load = s.need?.loads?.length ? s.need.loads.reduce((a, b) => a + b, 0) / s.need.loads.length : 30000; if (x) add((msu(cost('computer', x.t.computer)) + load / room(s, 'smallCargo') * msu(cost('smallCargo', 1))) / (load * 1.3) * TRIP, x); }
   if (wide) {
-    add(.1, allyWork(s)); const x = scoutTech(s); if (x) add(hoursOf(s, x.t) * WEIGH.info, x);
+    add(.1, allyWork(s)); add(.1, anomalyWork(s)); const x = scoutTech(s); if (x) add(hoursOf(s, x.t) * WEIGH.info, x);
     for (const x of keepUp(s)) add(x.pay, x);
   }
   if (k < 0) { const x = beyond(s); if (x) add(hoursOf(s, x.t) * WEIGH.tech, x); }
@@ -458,7 +461,7 @@ function offers(s) {
 }
 // La spesa che pesa di più adesso, miniere escluse: è l'obiettivo che si vede nel Piano
 function currentGoal(s, list) {
-  if (s.wreck && !lvl(s, 'dock') && lvl(s, 'shipyard') >= 2 && energy(s).made - energy(s).used >= 50 && !s.skip?.has('dock')) return { pay: 0, n: 'Bacino spaziale', why: 'C\'è un campo relitti: con il Bacino recuperi una parte delle navi perse, prima che sparisca.', t: { dock: 1 } };
+  if (s.wreck && !lvl(s, 'dock') && lvl(s, 'shipyard') >= 2 && energy(s).made - energy(s).used >= 50 && !s.skip?.has('dock')) return { pay: 0, n: 'Porto Spaziale', why: 'C\'è un campo relitti: con il Porto recuperi una parte delle navi perse, prima che sparisca.', t: { dock: 1 } };
   if (s.threat && s.goal === 'guided') { // qualcuno ti ha preso di mira: difese in proporzione a ciò che può rubare
     const d = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }), k = Math.min(1, 2 * msu(production(s)) / Math.max(1, d.loot)) * Math.min(1.5, s.guard?.k ?? 1); // al massimo due ore di produzione, poi si cresce
     const t = Object.fromEntries(d.list.filter(x => ['rocket', 'lightLaser', 'heavyLaser', 'smallDome'].includes(x.id)).map(x => [x.id, x.id === 'smallDome' ? 1 : Math.ceil(x.n * k / 10) * 10]));
@@ -989,7 +992,7 @@ const DAILY = [
   { id: 'auc', n: 'Asta', d: 'Oggetti pagati in risorse. Se ti superano, le risorse offerte non tornano: punta poco e solo verso la fine.' },
 ];
 
-const PAGE = id => I[id].d ? 'Difesa' : I[id].q === 'r' ? 'Ricerca' : I[id].q === 's' && !FIXED.includes(id) ? 'Cantiere' : ['robot', 'nanite', 'shipyard', 'lab', 'terraformer', 'silo', 'depot', 'dock'].includes(id) ? 'Strutture' : 'Risorse';
+const PAGE = id => I[id].d ? 'Difesa' : I[id].q === 'r' ? 'Ricerca' : I[id].q === 's' && !FIXED.includes(id) ? 'Cantiere' : ['robot', 'nanite', 'shipyard', 'lab', 'terraformer', 'silo', 'depot', 'dock', 'scanner'].includes(id) ? 'Strutture' : 'Risorse';
 
 // Difesa pari al bottino di una notte: chi attacca deve perdere più di quanto ruba.
 function defence(s) {

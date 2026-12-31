@@ -37,7 +37,7 @@
     const res = {}; setTimeout(() => finish({ ...res, no: res.no || 'il gioco risponde troppo lentamente' }), 14000); // l'app aspetta 20 secondi
     run(extra.slice(3), res, () => left).then(() => finish(res)).catch(e => finish({ ...res, no: String(e?.message || 'il gioco non ha risposto').slice(0, 120) })); return 'via';
   }
-  // Bacino spaziale (36) e Deposito dell'alleanza (34): il dettaglio arriva poco dopo la pagina. Un ordine solo, poi la Panoramica; se qualcosa non torna non si manda niente.
+  // Porto Spaziale (36) e Deposito dell'alleanza (34): il dettaglio arriva poco dopo la pagina. Un ordine solo, poi la Panoramica; se qualcosa non torna non si manda niente.
   function dockWork(t, need) {
     const box = () => document.querySelector(`#technologydetails[data-technology-id="${t}"]`) || document.getElementById('technologydetails'), html = { 'X-Requested-With': 'XMLHttpRequest' };
     const home = note => { if (note) why(note); location.replace(`${location.pathname}?page=ingame&component=overview`); }, safe = u => { const x = new URL(u, location.href); return x.origin === location.origin && x.pathname === location.pathname ? x : null; };
@@ -300,13 +300,28 @@
       const r = Object.values(j.system.galaxyContent || {}).find(r => Number(r.position) === 17), p = [].concat(r?.planets || []).find(p => Number(p.planetType) === 1); if (p) res.odd.push([g, at, (p.availableMissions || []).some(m => Number(m.missionType) === 1) ? 1 : 0, String(p.planetName || '').slice(0, 40)]); }
   }
   // Novità del gioco: avvisi pubblicati e voci di menu mai viste. Legge e basta; di una pagina nuova raccoglie la struttura.
-  async function news(_, res, over) {
+  async function news([, ...ids], res, over) {
     const MENU = ['overview', 'supplies', 'lfbuildings', 'lfresearch', 'lfsettings', 'facilities', 'trader', 'research', 'shipyard', 'defenses', 'fleetdispatch', 'movement', 'galaxy', 'empire', 'alliance', 'combatsim', 'officersmess', 'shop', 'rewarding', 'resourcesettings', 'technologytree', 'characterclassselection', 'highscore', 'messages', 'notices', 'preferences', 'payment', 'buddies', 'search', 'support', 'logout', 'productionqueue', 'playerprofile', 'eventlist', 'ipioverview', 'ruleslayer', 'serversettings', 'jumpgate', 'phalanx', 'changenick', 'chat'];
     const d = dom(await plain('page=ingame&component=overview')), L = [...d.querySelectorAll('#links a[href*="component="], #menuTable a[href*="component="]')].map(a => { const u = new URL(a.getAttribute('href'), location.href); return [u.searchParams.get('component'), a.textContent.replace(/\s+/g, ' ').trim().slice(0, 40), u]; }); if (!L.length) throw new Error('menu non letto');
     res.menu = [...new Map(L.filter(x => !MENU.includes(x[0])).map(x => [x[0], x[1] || x[0]]).reverse())]; const t = await web('page=ajax&component=announcement&ajax=1').catch(() => ''); let a = t; try { const j = JSON.parse(t); a = j.html || j.content || ''; } catch (e) { /* è già una pagina */ } if (typeof a === 'object') a = Object.values(a).join(' ');
     const b = dom(a); b.querySelectorAll('script, style').forEach(x => x.remove()); res.say = b.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 1200); if (/^(<!|<html)/i.test(a.trim()) && b.querySelector('#links, #menuTable')) res.say = ''; // ha risposto con la pagina intera: nessun avviso
     const x = L.find(x => !MENU.includes(x[0]) && x[2].origin === location.origin && x[2].pathname === location.pathname && /^(ingame|standalone)$/.test(x[2].searchParams.get('page')) && !x[2].searchParams.has('action')); if (x && !over()) { const p = dom(await plain(x[2].search.slice(1))); try { sessionStorage.coachOutline = outline(p.querySelector('#middle') || p.body, x[0]); } catch (e) { /* resta senza pagina */ } }
     if (!over()) await season(res).catch(() => {});
+    if (!over()) await panel(res).catch(() => {});
+    res.cards = []; for (const id of ids) { if (over()) break; const t = card(await web(`page=ajax&component=technologytree&ajax=1&technologyId=${id}&tab=technologyinformation`).catch(() => '')); if (t) res.cards.push([id, t]); }
+  }
+  // Scheda ufficiale (il punto interrogativo) di un edificio, una ricerca o una nave: testo e tabella dei livelli.
+  function card(t) {
+    try { t = Object.values(JSON.parse(t).content || {}).join(' '); } catch (e) { /* è già HTML */ }
+    const b = dom(t).querySelector('.technologyinformation .information, .technologyinformation'); if (!b) return ''; b.querySelectorAll('script, style').forEach(x => x.remove()); b.querySelectorAll('tr').forEach(x => x.append(' ; ')); b.querySelectorAll('td, th, li, p, br').forEach(x => x.after(' '));
+    return b.textContent.replace(/\s+/g, ' ').trim().slice(0, 1500);
+  }
+  // Pannello delle anomalie: solo lettura. Il collegamento compare nel dettaglio dello Scanner quando è almeno al livello 1.
+  async function panel(res) {
+    const t = await web('page=ingame&component=facilities&ajax=1&action=getDetails&technology=45'), h = JSON.parse(t)?.content?.technologydetails; if (typeof h !== 'string') return; const d = dom(h);
+    if (d.querySelector('.level')?.dataset.value) res.scan = d.querySelector('#technologydetails')?.textContent.replace(/\s+/g, ' ').trim().slice(0, 500);
+    const u = [...d.querySelectorAll('[href], [data-target], [data-url]')].map(x => { try { return new URL(x.getAttribute('data-target') || x.getAttribute('data-url') || x.getAttribute('href'), location.href); } catch (e) { return null; } }).find(u => u && u.origin === location.origin && u.pathname === location.pathname && u.searchParams.get('component') && !/^(technologytree|facilities|shop|premium|payment|officersmess|buffactivation)$/.test(u.searchParams.get('component')) && !u.searchParams.has('action'));
+    if (u) { const p = dom(await plain(u.search.slice(1))); try { sessionStorage.coachOutline = outline(p.querySelector('#middle') || p.body, 'anomalie'); } catch (e) { /* resta senza pagina */ } }
   }
   // Obiettivi di stagione: la scheda del profilo li carica a parte. Solo lettura; la struttura si raccoglie una volta, per leggere anche il resto.
   // shortcut: nomi e avanzamento si prendono dal testo di ogni riquadro; con una pagina vera davanti si leggono i campi giusti
@@ -393,7 +408,7 @@
   const goal = location.hash.match(/^#coach=(\d+)\.(\d+)\.(\d+)$/);
   if (goal && +goal[1]) showTech(...goal.slice(1).map(Number));
   if (away > 15000 && reload('back' + seen)) return null;
-  const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 33: 'terraformer', 44: 'silo', 34: 'depot', 36: 'dock', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
+  const IDS = { 1: 'metal', 2: 'crystal', 3: 'deut', 4: 'solar', 12: 'fusion', 14: 'robot', 15: 'nanite', 21: 'shipyard', 22: 'mStore', 23: 'cStore', 24: 'dStore', 31: 'lab', 33: 'terraformer', 44: 'silo', 34: 'depot', 36: 'dock', 45: 'scanner', 41: 'lunarBase', 42: 'phalanx', 43: 'jumpGate',
     106: 'spy', 108: 'computer', 109: 'weapon', 110: 'shield', 111: 'armour', 113: 'energy', 114: 'hyper', 115: 'combustion', 117: 'impulse', 118: 'hyperDrive', 120: 'laser', 121: 'ion', 122: 'plasma', 123: 'network', 124: 'astro', 199: 'graviton',
     202: 'smallCargo', 203: 'largeCargo', 204: 'lightFighter', 205: 'heavyFighter', 206: 'cruiser', 207: 'battleship', 208: 'colony', 209: 'recycler', 210: 'probe', 211: 'bomber', 212: 'sat', 213: 'destroyer', 214: 'deathstar', 215: 'battlecruiser', 217: 'crawler', 218: 'reaper', 219: 'pathfinder',
     401: 'rocket', 402: 'lightLaser', 403: 'heavyLaser', 404: 'gauss', 405: 'ionCannon', 406: 'plasmaCannon', 407: 'smallDome', 408: 'largeDome', 502: 'abm', 503: 'ipm' };
