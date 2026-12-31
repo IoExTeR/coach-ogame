@@ -212,7 +212,7 @@
   async function species([pid, want, change, race], res) {
     const t = await web(`page=ingame&component=lfsettings&cp=${pid}`), d = dom(t), all = [...d.querySelectorAll('.selectLifeform')], id = e => Number(e.dataset.lifeformid), mine = all.filter(e => Number(e.dataset.planetid) === pid && id(e) > 0 && !e.classList.contains('disabled')); if (!all.length && !d.querySelector('#lfsettings')) strange(d, 'specie');
     res.can = [...new Set(mine.map(id))]; const gone = d.querySelector('#removeLifeform'); res.has = gone && !gone.classList.contains('disabled') ? 1 : 0;
-    if (res.has && !change) throw new Error('il pianeta ha già una forma di vita'); const e = mine.find(e => id(e) === want) || (change ? null : mine.find(e => id(e) === race) || mine[0]); if (!e) { if (!change || !all.length) strange(d, 'specie'); return; } // non ancora scoperta
+    if (res.has && !change) throw new Error('il pianeta ha già una forma di vita'); const e = mine.find(e => id(e) === want) || (change ? null : mine.find(e => id(e) === race) || mine[0]); if (!e) { if (!change) strange(d, 'specie'); return; } // non ancora scoperta
     const url = link(t, 'urlSelectLifeform'), token = ticket(t); if (!token || !url || paid(e.textContent + (e.getAttribute('title') || '') + (t.match(/LOCA_LIFEFORM_SELECT_QUESTION["']?\s*:\s*"([^"]*)"/)?.[1] || ''))) strange(d, 'specie');
     const x = JSON.parse(await web(url, { lifeformId: id(e), planetId: pid, token })); if (x.status !== 'success') throw new Error(String(x.errors?.[0]?.message || x.message || 'scelta non accettata')); res.race = id(e);
   }

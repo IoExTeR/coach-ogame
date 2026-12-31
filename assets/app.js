@@ -971,17 +971,19 @@ const recallTime = h => (h.land + h.s) / 2;
 function overnight(q) {
   const now = Date.now(), n = k => +(q.match(new RegExp(`&${k}=(\\d+)`))?.[1] || 0), cp = String(n('cp')), i = st.planets.findIndex(p => p.pid === cp || p.moon?.id === cp), to = [n('galaxy'), n('system'), n('position')]; if (i < 0 || !st.planets.some(p => p.coord === to.join(':'))) return null;
   const sh = Object.fromEntries([...q.matchAll(/&am(\d+)=(\d+)/g)].map(x => [CODE[x[1]], +x[2]])), pct = +(q.match(/&type=5&type=(\d+)/)?.[1] || 10) * 10, f = flight(seat(i), sh, distance(coord(st.planets[i].coord), to, st.server || {}), pct, false, st.server || {}); if (!f || f.sec < 1200) return null;
-  return { id: `h${now}`, from: st.planets[i].coord, to: to.join(':'), m: 4, sec: f.sec, land: Math.min(now + 2 * f.sec * 1000 - (180 + Math.floor(Math.random() * 420)) * 1000, Math.max(airTill, now + 40 * MINUTE) + Math.floor(Math.random() * 600) * 1000) }; // ogni notte un minuto diverso
+  return { id: `h${now}`, night: 1, from: st.planets[i].coord, to: to.join(':'), m: 4, sec: f.sec, land: Math.min(now + 2 * f.sec * 1000 - (900 + Math.floor(Math.random() * 600)) * 1000, Math.max(airTill, now + 40 * MINUTE) + Math.floor(Math.random() * 600) * 1000) }; // ogni notte un minuto diverso
 }
 function comeHome(now) {
   const clk = now + (st.skew || 0);
   for (const h of [...(st.homes || [])]) {
     if (h.trap) { const t = threats().find(t => t.id === h.trap); if (h.land > clk && (!t || JSON.stringify(t.ships) !== h.sig || threats().some(x => x.id !== h.trap && assault(x) && x.to === h.from && Math.abs(x.at - h.land) < 20 * MINUTE))) { h.trap = 0; if (t) { h.land = Math.max(...threats().filter(x => assault(x) && x.to === h.from).map(x => x.at)) + 90000; pilotNote(`Imboscata su ${h.from} annullata: l'attacco è cambiato. La flotta rientra dopo.`); } else h.land = Math.max(clk + 60000, 2 * clk - h.s + 40000); } else if (t && Math.abs(t.at - 3000 - h.land) > 900) h.land = t.at - 3000; }
-    let R = recallTime(h); if (R < clk - 4000) { st.homes = st.homes.filter(x => x !== h); if (h.m === 4) pilotNote(`Flotta da ${h.from}: richiamo saltato, arriva a ${h.to} e poi la riunisco.`); continue; }
+    let R = recallTime(h); if ((h.night ? h.s + h.sec * 1000 - 5000 : R + 4000) < clk) { // di notte basta richiamarla prima che arrivi, un'imboscata vuole il secondo esatto
+      st.homes = st.homes.filter(x => x !== h); if (h.m === 4) pilotNote(`Flotta da ${h.from}: richiamo saltato, arriva a ${h.to} e poi la riunisco.`); continue; }
     if (R - clk > Math.max(30, turn() * 2 + 16) * 1000 || (h.n || 0) > 14) continue;
     const open = () => { h.n = (h.n || 0) + 1; moves = null; return { go: 'movement', cp: cpOf(h.from) }; }; if (tour.page !== 'movement' || !moves) return open();
     const f = moves.filter(f => f.m === h.m && !f.back && f.rec && f.to === h.to && Math.abs(f.at - h.s - h.sec * 1000) < 90000).sort((a, b) => Math.abs(a.at - h.s - h.sec * 1000) - Math.abs(b.at - h.s - h.sec * 1000))[0]; if (!f) return open();
     if (f.ret !== null && f.t0) { let ret = 2 * f.t0 - h.s; const off = ((ret / 1000 - f.ret) % 3600 + 5400) % 3600 - 1800; ret -= off * 1000; const s = 2 * f.t0 - ret; if (Math.abs(s - h.s) < 120000) { h.s = s; R = recallTime(h); } }
+    if (h.night) { tour.pend = { call: true, to: h.to, id: '', way: h.id, night: 1, why: 'torna a casa prima di atterrare' }; return { t: f.id, n: 0, l: 0 }; }
     if (R - clk > 14000) return open();
     if (h.trap) st.trapped = [...(st.trapped || []).slice(-10), h.land + 3000];
     tour.pend = { call: true, to: h.to, id: '', way: h.id, why: h.trap ? `rientra alle ${clock(h.land)}, 3 secondi prima dell'impatto` : `rientra alle ${clock(h.land)}, dopo l'attacco` }; return { t: f.id, n: 0, l: Math.max(Math.ceil(clk / 1000), Math.floor(R / 1000)) };
@@ -1233,7 +1235,7 @@ function pilotTurn(first, done) {
       if (done) { (st.warned ||= {})[x.msg] = Date.now(); if (st.known?.[x.who]) st.known[x.who].msg = Date.now(); } st.msgNow = 0; pilotNote(done ? `Messaggio a ${x.n}: mandato.` : `Messaggio a ${x.n}: non riuscito. Proteggo subito la flotta.`); again(st.planets[home()].pid);
     } else if (x.call) {
       pilotNote(`Flotta verso ${x.to}: ${done ? 'richiamata' : 'richiamo non riuscito'}, ${x.why}.`); again(st.planets[home()].pid);
-      if (done) { hold(`f.Attacca ${x.to}`, 360); st.ops = (st.ops || []).filter(o => o.id !== x.id); } if (x.way) st.homes = (st.homes || []).filter(h => h.id !== x.way); if (done) st.helps = (st.helps || []).filter(h => h.id !== x.id);
+      if (done) { hold(`f.Attacca ${x.to}`, 360); st.ops = (st.ops || []).filter(o => o.id !== x.id); } if (x.way && (done || !x.night)) st.homes = (st.homes || []).filter(h => h.id !== x.way); if (done) st.helps = (st.helps || []).filter(h => h.id !== x.id);
     } else if (x.op) {
       const o = (st.ops || []).find(o => o.id === x.op); if (o && !done) o.s[x.j] = -1; pilotNote(`${x.t}: ${done ? 'sonde partite' : 'sonde non partite'}.`);
     } else if (x.fly) {
@@ -1923,10 +1925,12 @@ function decide() {
   const bedLeft = 24 - toSleep < sleepHours() ? sleepHours() - 24 + toSleep : 0, dark = toSleep < .75 ? sleepHours() : autoOn() && does('save') && bedLeft > 1 ? bedLeft : 0; // di notte, tornata la flotta, riparte finché non ti svegli
   airTill = dark ? now + dark * H : 0;
   // protezione sempre accesa: le navi da combattimento volano di notte, i cargo restano per portare via le risorse. Di giorno conta quante spiate, qui, hanno preceduto un attacco.
-  if (watched() && !(st.chaseTo > now)) st.planets.forEach((p, i) => {
-    const m = mood(p.coord, now), s = seat(i), all = flyable(s), h2 = dark || (m.looks >= m.need ? 3 : 0), every = dark && m.looks > 1, war = Object.fromEntries(Object.entries(all).filter(([id]) => every || (FIGHT.includes(id) && id !== 'pathfinder'))); if (!h2 || !total(war) || free < 2 || threats().some(t => assault(t) && t.to === p.coord)) return; // un posto resta per i cargo
-    const n = fleetsave({ ...s, p: { ...s.p, l: war } }, havens(i), h2, st.server || {}), x = n.list.find(y => y.kind === 'transport' && y.fuel <= s.p.res[2]) || [n.long, ...n.list].find(y => y && y.sec > 1800 && y.fuel <= s.p.res[2]); if (!x || msu(worth(war)) < 20 * x.fuel) return;
-    airTill = now + h2 * H; add(830, `Flotta al sicuro: navi da combattimento di ${p.name}`, `${every ? 'Spiato più volte di notte: parte tutto, risorse comprese' : dark ? 'È notte' : `Spiato ${m.looks} volte in tre ore`}: ${shipText(war)} in Schieramento lento verso ${x.to.name}, richiamato prima dell'arrivo.${every ? '' : ' I cargo restano per salvare le risorse.'}`, prep('Prepara il volo', i, x.to.coord, land(x), 3, war, `Controlla: ${x.pct}%, ${every ? 'tutto a bordo' : 'senza risorse'}|Poi premi Invia tu`, every ? { speed: x.pct / 10, all: true } : { speed: x.pct / 10, res: [0, 0, 0] }));
+  // shortcut: sotto un'ora di produzione dell'impero le navi restano a terra e i voli insieme sono al massimo un quarto dei posti; da rivedere se la flotta sta stabilmente su più pianeti
+  const nest = onMoon(mainFleet()) ? mainFleet() : h, up = (st.events || []).filter(x => !x.foe && !x.back && x.m === 4 && x.at > now).length;
+  if (watched() && !(st.chaseTo > now) && up < Math.max(1, Math.floor(max / 4))) st.planets.forEach((p, i) => {
+    const m = mood(p.coord, now), s = seat(i), all = flyable(s), h2 = dark || (m.looks >= m.need ? 3 : 0), every = dark && m.looks > 1, war = Object.fromEntries(Object.entries(all).filter(([id]) => every || (FIGHT.includes(id) && id !== 'pathfinder'))); if (!h2 || !total(war) || msu(worth(war)) < msu(prodAll()) || free < 2 || threats().some(t => assault(t) && t.to === p.coord)) return; // un posto resta per i cargo
+    const join = i !== nest && !every, n = fleetsave({ ...s, p: { ...s.p, l: war } }, havens(i).filter(o => !join || o.coord === st.planets[nest].coord), h2, st.server || {}), x = n.list.find(y => y.kind === 'transport' && y.fuel <= s.p.res[2]) || [n.long, ...n.list].find(y => y && y.sec > 1800 && y.fuel <= s.p.res[2]); if (!x || msu(worth(war)) < 20 * x.fuel) return;
+    airTill = now + h2 * H; add(830, `Flotta al sicuro: navi da combattimento di ${p.name}`, `${every ? 'Spiato più volte di notte: parte tutto, risorse comprese' : dark ? 'È notte' : `Spiato ${m.looks} volte in tre ore`}: ${shipText(war)} in Schieramento lento verso ${x.to.name}, ${join ? 'dove resta con le altre' : 'richiamato prima dell\'arrivo'}.${every ? '' : ' I cargo restano per salvare le risorse.'}`, prep('Prepara il volo', i, x.to.coord, land(x), join ? 4 : 3, war, `Controlla: ${x.pct}%, ${every ? 'tutto a bordo' : 'senza risorse'}|Poi premi Invia tu`, every ? { speed: x.pct / 10, all: true } : { speed: x.pct / 10, res: [0, 0, 0] }));
   });
   if (dark && !watched()) st.planets.forEach((p, i) => {
     const n = night(i, dark), x = n.list[0] || (autoOn() && does('save') && n.long?.sec > 1800 && n.long.fuel <= p.res[2] ? n.long : null), d = !x && total(n.ships) && decoy(i, dark * 3600); if (!total(n.ships)) return;
