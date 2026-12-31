@@ -297,6 +297,9 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const s = me({ largeCargo: 20 }), u = v => ({ speed: 10, topScore: 97e6, ver: v }), f = (cls, v) => E.expedition({ ...s, cls }, u(v)).find;
   assert.deepEqual([f('collector', '13.2.2-r1'), f('general', '13.1.0'), f('collector', '13.0.4'), f('none', '13.2'), f('explorer', '13.0')], [42e6, 42e6, 42e5, 42e5, 63e6]);
   assert.equal(E.expFleet(me({ largeCargo: 20, cruiser: 3, battleship: 2 }), 'largeCargo', 20, u('13.2')).cruiser, 1);
+  { const s = { ...me({ largeCargo: 20, cruiser: 3, battleship: 2, lightFighter: 200, heavyFighter: 80 }), cls: 'collector' }, v = { ...u('13.2'), speed: 10 }, no = E.expFleet(s, 'largeCargo', 12, v), si = E.expFleet(s, 'largeCargo', 12, v, { lightFighter: 50, heavyFighter: 20 }); assert(si.heavyFighter === 20 && si.lightFighter === 50 && !no.lightFighter && E.expGain(s, si, v) > E.expGain(s, no, v), JSON.stringify([no, si, E.expGain(s, no, v), E.expGain(s, si, v)]));
+    assert(!E.expFleet(s, 'largeCargo', 12, { ...v, speed: 1 }, { lightFighter: 50 }).lightFighter);
+    const p = E.expFleet(me({ largeCargo: 20, cruiser: 3, battleship: 2, pathfinder: 1 }), 'largeCargo', 12, v); assert(p.pathfinder === 1 && p.battleship === 1 && !p.cruiser); }
 }
 { // fuoco rapido come nelle schede del gioco; i bonus per tipo si sommano alle ricerche
   assert.deepEqual([E.RF.bomber.gauss, E.RF.bomber.plasmaCannon, E.RF.deathstar.probe, E.RF.deathstar.crawler, E.RF.reaper.battlecruiser], [5, 5, 250, 250, undefined]);

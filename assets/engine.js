@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 112; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 113; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -411,7 +411,9 @@ function beyond(s) {
 // ==== il cervello: un solo decisore per tutto l'impero ====
 // Ogni reparto (tappe, Cargo, flotta, difese, ricerche, stiva) propone una spesa e il suo "pay": in quante ore si ripaga, lo stesso metro delle miniere. Vince il numero più basso, non l'ordine in cui sono scritte.
 const HITS = 3; // attacchi al giorno attesi su un pianeta che conviene derubare, a velocità 1: con flotte più veloci crescono
-const hitsOf = s => HITS * Math.sqrt(s.speed) * (s.dread ?? 1); // dread = quanto del rischio atteso si è visto davvero in questa partita
+const SAFE = .7; // quota della misura piena (che segue miniere e vicini) sotto cui le difese non rallentano mai: poche difese attirano, e un rientro si può sempre intercettare
+// dread = quanto del rischio atteso si è visto davvero in questa partita. Conta solo sopra la quota minima
+const hitsOf = (s, part = 1) => HITS * Math.sqrt(s.speed) * (part < SAFE ? 1 : s.dread ?? 1);
 const TRIP = 2; // ore tra andata, ritorno e attesa del raid medio
 const WEIGH = { stage: 30, tech: 25, road: 40, army: 240, info: 25 }; // quanto pesa ogni reparto; "stage" confrontato con 15, 60 e 120 fino a 60 giorni
 const hoursOf = (s, t) => missing(s, t).reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / Math.max(1, (s.p.main && s.loot ? msu(s.loot) : 0) + msu(s.pool?.prod || production(s).map(x => Math.max(0, x) * (s.emp || 1 + .4 * (s.nPlanets - 1)))));
@@ -425,8 +427,8 @@ function offers(s) {
   if (stage) { const h = hoursOf(s, stage.t); add((main || !k) && h <= (stage.h || s.step || STEP) / s.speed ? .1 : h * WEIGH.stage, { ...stage, ...(main ? { k } : {}) }); }
   // difese: valgono i furti che evitano. Più vicini pericolosi, più attacchi attesi
   if (!main || k < 0 || k > 3) {
-    const w = main ? null : wall(s), risk = hitsOf(s) * (.5 + (s.guard?.k ?? 1) / 2), left = main ? shield(s) : w.part < 1 && !off('rocket') && nextWall(s, w);
-    if (left) { const loot = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).loot, m = main ? guarded(s) : w; add(24 * m.need / Math.max(1, loot) / risk * gap(m.have, m.need), left); }
+    const w = main ? null : wall(s), m = main ? guarded(s) : w, risk = hitsOf(s, m.need ? m.have / m.need : 1) * (.5 + (s.guard?.k ?? 1) / 2), left = main ? shield(s) : w.part < 1 && !off('rocket') && nextWall(s, w);
+    if (left) { const loot = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).loot; add(24 * m.need / Math.max(1, loot) / risk * gap(m.have, m.need), left); }
   }
   add(s.missiles > 1 ? .2 : 3, umbrella(s)); // missili già ricevuti: subito
   if (!main) {
@@ -1233,13 +1235,17 @@ function expedition(s, u = {}) {
 const EXPT = 14, explore = sh => Object.entries(sh).reduce((a, [id, n]) => { const c = cost(id, 1); return a + n * (c[0] + c[1]) * 5 / 1000; }, 0);
 function expGain(s, sh, u = {}) {
   const x = expedition(s, u), hold = Object.entries(sh).reduce((a, [id, n]) => a + n * room(s, id), 0), p = Math.min(x.points, explore(sh)), k = x.find / (x.points * 200) * (u.learn?.exp || 1);
-  return Math.max(0, Math.min(p * EXPT * k, hold) - .02 * msu(worth(sh)));
+  const war = Object.fromEntries(Object.entries(sh).filter(([id]) => FIGHT.includes(id))); // pirati e alieni: in simulazione le navi da guerra perdono circa il 10%
+  return Math.max(0, Math.min(p * EXPT * k * .55, hold) + p * EXPT * k * .45 - .02 * msu(worth(sh)) - .08 * msu(worth(war))); // poco meno di metà del valore sono navi trovate, che non occupano stiva
 }
 // Flotta di una spedizione: solo i Cargo che contano per i punti o per la stiva, tra quelli dati.
 // Si trovano navi fino a un gradino sopra la più grande mandata: senza Pathfinder una nave dall'Incrociatore in su permette di trovarlo, e poi raddoppia ogni ritrovamento.
-function expFleet(s, cargoId, cargos, u = {}) {
+// spare = Caccia che possono andare: alzano il valore della flotta, quindi quello che si trova
+function expFleet(s, cargoId, cargos, u = {}, spare = {}) {
   const key = ['cruiser', 'battleship', 'battlecruiser', 'bomber'].find(id => s.p.l[id] > 0);
-  const x = expedition(s, u), sh = { probe: 1, ...(s.p.l.pathfinder > 0 ? { pathfinder: 1 } : key ? { [key]: 1 } : {}) }, one = explore({ [cargoId]: 1 });
-  sh[cargoId] = Math.max(1, Math.min(cargos, Math.max(Math.ceil((x.points - explore(sh)) / one), Math.ceil(x.find / 4 / room(s, cargoId))))); return sh;
+  const best = ['bomber', 'battlecruiser', 'battleship', 'cruiser'].find(id => s.p.l[id] > 0); // trovato il Pathfinder, la più grande apre le navi migliori
+  const x = expedition(s, u), sh = { probe: 1, ...(s.p.l.pathfinder > 0 ? { pathfinder: 1, ...(best ? { [best]: 1 } : {}) } : key ? { [key]: 1 } : {}) }, one = explore({ [cargoId]: 1 });
+  sh[cargoId] = Math.max(1, Math.min(cargos, Math.max(Math.ceil((x.points - explore(sh)) / one), Math.ceil(x.find / 4 / room(s, cargoId)))));
+  for (const id of ['heavyFighter', 'lightFighter']) { const n = Math.min(spare[id] || 0, Math.floor((x.points - explore(sh)) / explore({ [id]: 1 }))); if (n > 0 && expGain(s, { ...sh, [id]: n }, u) > expGain(s, sh, u)) sh[id] = n; } return sh; // con un'economia lenta non ripagano le perdite
 }
 if (typeof module !== 'undefined') module.exports = { RF, lfWant, lfRace, explore, expGain, expFleet, raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
