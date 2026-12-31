@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 127; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 128; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -436,6 +436,8 @@ function offers(s) {
     const w = main ? null : wall(s), m = main ? guarded(s) : w, risk = hitsOf(s, m.need ? m.have / m.need : 1) * (.5 + (s.guard?.k ?? 1) / 2), left = main ? shield(s) : w.part < 1 && !off('rocket') && nextWall(s, w);
     if (left) { const loot = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).loot; add(24 * m.need / Math.max(1, loot) / risk * gap(m.have, m.need), left); }
   }
+  // cupole: una sola per tipo. Dentro la misura delle difese resterebbero sempre ultime, perché i pezzi da comprare in quantità crescono con la produzione
+  if (main && (k < 0 || k > 3) && lvl(s, 'rocket') >= 15) for (const x of defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list) if (I[x.id].max && !x.have) add(hoursOf(s, { [x.id]: 1 }) * WEIGH.tech / (s.dread ?? 1), { n: I[x.id].n, why: 'Se ne costruisce una sola: copre tutto il pianeta e il suo scudo si ricarica a ogni round.', h: AFFORD * s.speed, t: { [x.id]: 1 } });
   add(s.missiles > 1 ? .2 : 3, umbrella(s)); // missili già ricevuti: subito
   if (!main) {
     // stiva: ogni Cargo mette in salvo il suo carico a ogni attacco e intanto porta le risorse dove servono

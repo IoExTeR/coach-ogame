@@ -465,6 +465,7 @@
 
   // fine dei lavori delle forme di vita, edifici e ricerca: serve per gli acceleratori
   const lfEnd = ['lfbuilding', 'lfresearch'].map(k => { const e = [...document.querySelectorAll(`.${k}Countdown[data-end]`)].map(x => Number(x.dataset.end) - sNow).filter(x => x > 0); return e.length ? Math.max(...e) : document.getElementById(`productionbox${k}component`) || new URLSearchParams(location.search).get('component') === `${k}s`.replace('researchs', 'research') ? 0 : null; }); if (lfEnd.some(x => x !== null)) out.lfEnd = lfEnd;
+  for (const li of lf) if (li.dataset.status === 'active' && Number(li.dataset.end) > sNow) out.lf.find(x => x.t === Number(li.dataset.technology)).up = Math.round(Number(li.dataset.end) - sNow); // secondi alla fine del livello in costruzione
 
   // la voce in costruzione nella griglia della pagina: vale anche quando il riquadro della coda manca o è scritto diversamente
   const comp = new URLSearchParams(location.search).get('component');
