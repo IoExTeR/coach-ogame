@@ -307,8 +307,15 @@
     const b = dom(a); b.querySelectorAll('script, style').forEach(x => x.remove()); res.say = b.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 1200); if (/^(<!|<html)/i.test(a.trim()) && b.querySelector('#links, #menuTable')) res.say = ''; // ha risposto con la pagina intera: nessun avviso
     const x = L.find(x => !MENU.includes(x[0]) && x[2].origin === location.origin && x[2].pathname === location.pathname && /^(ingame|standalone)$/.test(x[2].searchParams.get('page')) && !x[2].searchParams.has('action')); if (x && !over()) { const p = dom(await plain(x[2].search.slice(1))); try { sessionStorage.coachOutline = outline(p.querySelector('#middle') || p.body, x[0]); } catch (e) { /* resta senza pagina */ } }
     if (!over()) await season(res).catch(() => {});
+    if (!over()) await friends(res).catch(() => {});
     if (!over()) await panel(res).catch(() => {});
     res.cards = []; for (const id of ids) { if (over()) break; const t = card(await web(`page=ajax&component=technologytree&ajax=1&technologyId=${id}&tab=technologyinformation`).catch(() => '')); if (t) res.cards.push([id, t]); }
+  }
+  // Lista amici: solo i nomi, per non spiarli né attaccarli mai. La tabella delle richieste in attesa resta fuori.
+  // shortcut: si prendono tutti i testi delle celle, e l'app tiene quelli che sono nomi di giocatori; con una pagina vera davanti si legge la colonna giusta
+  async function friends(res) {
+    const d = dom(await plain('page=ingame&component=buddies')), t = d.querySelector('#buddylist'); if (!t) { const b = d.querySelector('#buddiescomponent, #middle'); if (b) try { sessionStorage.coachOutline ||= outline(b, 'amici'); } catch (e) { /* resta senza pagina */ } return; }
+    res.pals = [...new Set([...t.querySelectorAll('td')].flatMap(x => [x, ...x.querySelectorAll('span, a')]).map(x => x.textContent.replace(/\s+/g, ' ').trim()).filter(x => x && x.length <= 30))].slice(0, 300);
   }
   // Scheda ufficiale (il punto interrogativo) di un edificio, una ricerca o una nave: testo e tabella dei livelli.
   function card(t) {
@@ -569,6 +576,11 @@
   return JSON.stringify(out);
 
   // Messaggi di altri giocatori non ancora letti: le stesse richieste della barra della chat, con updateUnread a 0 così per il gioco restano da leggere. true = sto aspettando la risposta.
+  // Chi scrive: punti, forza militare, alleanza e pianeti, dai dati pubblici ufficiali.
+  async function about(id) {
+    const r = await fetch(`/api/playerData.xml?id=${id}`); if (!r.ok) return null; const d = new DOMParser().parseFromString(await r.text(), 'text/xml'), s = t => Number(d.querySelector(`positions > position[type="${t}"]`)?.getAttribute('score')) || 0;
+    return { pts: s(0), mil: s(3), rank: Number(d.querySelector('positions > position[type="0"]')?.textContent) || 0, al: (d.querySelector('alliance > name')?.textContent || '').slice(0, 40), at: [...d.querySelectorAll('planets > planet')].map(p => p.getAttribute('coords')).slice(0, 20) };
+  }
   function chat() {
     if (window.coachChat) out.chat = window.coachChat;
     if (window.coachChatAsked !== undefined) return window.coachChatAsked;
@@ -584,11 +596,13 @@
         const h = await ask({ ...(id ? { playerId: id, mode: 2 } : { associationId: al, mode: 4 }), ajax: 1, updateUnread: 0 });
         const list = (h.chatItemsByDateAsc || []).map(k => [k, h.chatItems?.[k]]).filter(x => x[1] && x[1].playerName !== mine).slice(-Math.min(n, 5));
         for (const [k, m] of list) got.push({ id: `${id || 'a' + al}.${k}`, who: text(m.playerName || h.playerName).slice(0, 40), al: al ? 1 : 0, t: text(m.chatContent).slice(0, 300) });
+        if (id && list.length) got.at(-1).inf = await about(id).catch(() => null);
       }
     })().catch(() => {}).then(() => { window.coachChat = got.length ? got : [{ id: 'n' + total, who: '', al: 0, t: '' }]; window.coachChatAsked = false; }); // elenco non leggibile: almeno si sa che c'è posta
     return true;
   }
 
+  const pal = document.querySelector('#bar a[href*="component=buddies"], a[href*="component=buddies"]'); if (pal) out.pals = Number(pal.closest('li')?.textContent.match(/\((\d+)\)/)?.[1]) || 0; // il numero accanto ad Amici: richieste in attesa
   // Dopo un'azione la lettura successiva aspetta, così chi guarda la Diretta vede cosa è successo.
   function rest() { try { const s = Number(localStorage.coachPace); if (s > 0) sessionStorage.coachRest = Date.now() + Math.min(30, s) * 1000; } catch (e) { /* nessuna pausa */ } }
 

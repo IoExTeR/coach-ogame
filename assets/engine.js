@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 115; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 116; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -746,7 +746,7 @@ function targets(s, scan, u = {}, skip = new Set(), count = 10) {
   const out = [];
   for (const [g, sy, p, k] of scan.ps) {
     const x = scan.pl[k], at = `${g}:${sy}:${p}`;
-    if (g !== from[0] || !/i/i.test(x[2]) || /[vba]/.test(x[2]) || skip.has(at) || (scan.me.al && x[9] === scan.me.al)) continue;
+    if (g !== from[0] || !/i/i.test(x[2]) || /[vba]/.test(x[2]) || skip.has(at) || friend(scan, x) || (scan.me.al && x[9] === scan.me.al)) continue;
     const f = flight(s, { smallCargo: 1 }, distance(from, [g, sy, p], u), 100, true, u), hour = guessOutput(x[5] / x[8], u.speed || s.speed);
     const loot = hour.map((v, i) => Math.min(v * 10, capacity(Math.max(1, Math.round(Math.log10(x[5] + 10) * 1.6)))) * .5), mil = x[6] / x[8];
     const risk = x[6] <= 2 ? 0 : mil * 1000 < loot.reduce((a, b) => a + b, 0) * 4 ? 1 : 2;
@@ -764,10 +764,12 @@ function tooStrong(scan, at, u = {}) {
   const x = scan?.me && holder(scan, at), k = scan?.me && protection(scan.me.pts, u);
   return !!(x && k && x[0] !== scan.me.id && !/[ivbao]/i.test(x[2]) && (/s/.test(x[2]) || x[4] > scan.me.pts * k));
 }
+// Chi è nella tua lista amici non si spia e non si attacca.
+const friend = (scan, x) => !!x?.[1] && !!scan?.me.pals?.includes(x[1]);
 // Un attivo si può attaccare se il gioco lo permette (protezione principianti nei due sensi), non è alleato e ha un punteggio militare non superiore al mio: può rispondere.
 function prey(scan, x, u = {}, { ally = 'none', str = .5 } = {}) { // ally: none = solo senza alleanza, small = anche fino a 5 membri, any = tutti; str = quota massima del mio punteggio militare: con la scelta normale un onorevole (h) vale anche alla pari, perché rende il 75% e punti onore. n e s = debole e forte: il gioco li protegge o fa perdere la protezione a me. o = fuorilegge, senza protezione
   const me = scan.me, mine = protection(me.pts, u), his = protection(x[4], u);
-  return x[0] !== me.id && !/[ivbans]/i.test(x[2]) && !(me.al && x[9] === me.al) && (!x[9] || ally === 'any' || (ally === 'small' && (scan.al?.find(a => a[0] === x[9])?.[6] ?? 99) <= 5)) && x[6] <= me.mil * (str === .5 && /h/.test(x[2]) ? 1 : str) && (/o/.test(x[2]) || (!(mine && x[4] > me.pts * mine) && !(his && me.pts > x[4] * his)));
+  return x[0] !== me.id && !friend(scan, x) && !/[ivbans]/i.test(x[2]) && !(me.al && x[9] === me.al) && (!x[9] || ally === 'any' || (ally === 'small' && (scan.al?.find(a => a[0] === x[9])?.[6] ?? 99) <= 5)) && x[6] <= me.mil * (str === .5 && /h/.test(x[2]) ? 1 : str) && (/o/.test(x[2]) || (!(mine && x[4] > me.pts * mine) && !(his && me.pts > x[4] * his)));
 }
 // Chi gioca spende: si stimano solo 4 ore di produzione, contro le 10 di un inattivo.
 function rivals(s, scan, u = {}, skip = new Set(), count = 5, who) {
