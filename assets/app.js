@@ -152,7 +152,7 @@ function wanted() {
 }
 function enough(i) {
   const s = { cls: st.cls, tech: st.tech, p: st.planets[i] }, l = ground(i, s.p.l, true), hold = CARGO.reduce((a, id) => a + (l[id] || 0) * room(s, id), 0);
-  return need.loads.length && hold >= need.loads.slice(0, Math.max(1, (st.free ?? 1) - 1)).reduce((a, b) => a + b, 0) ? { ...need, now: need.now.filter(id => !CARGO.includes(id)), t: Object.fromEntries(Object.entries(need.t).map(([id, n]) => [id, CARGO.includes(id) ? Math.min(n, s.p.l[id] || 0) : n])) } : need;
+  return need.loads.length && hold >= need.loads.slice(0, Math.max(1, (st.slotsFree ?? 1) - 1)).reduce((a, b) => a + b, 0) ? { ...need, now: need.now.filter(id => !CARGO.includes(id)), t: Object.fromEntries(Object.entries(need.t).map(([id, n]) => [id, CARGO.includes(id) ? Math.min(n, s.p.l[id] || 0) : n])) } : need;
 }
 const settling = () => (st.events || []).some(x => !x.foe && !x.back && x.m === 7 && x.at > Date.now()) ? 1 : 0; // la Colonizzatrice in volo è già un pianeta: non se ne costruisce né se ne manda un'altra
 // Bottino all'ora per risorsa, media di un giorno intero e ridotta di un terzo: gli attacchi di ieri non sono garantiti. Arriva dove sta la flotta.
@@ -2017,7 +2017,7 @@ function decide() {
   const now = Date.now(), u = st.server || {}, out = [], h = home(), fi = mainFleet(), ev = (st.events || []).filter(x => !x.foe && x.at > now), T = threats().filter(x => x.m !== 6 && x.m !== 10);
   const add = (v, t, w, b, go, at, got, use, back) => { if (b) out.push({ v, t, w, b, go, at, got, use, back }); }; // got = risorse che porta, use = pianeta dove finiscono, back = ore in cui si ripaga ciò che pagano
   const own = ev.filter(x => x.back || x.m === 4), max = Math.max(1 + (st.tech.computer || 0) + (st.cls === 'general' ? 2 : 0), st.slots?.max || 0); let free = max - Math.max(own.length, st.slots && now - st.slots.at < 120000 ? st.slots.used : 0);
-  slotsFree = st.free = free; slotsMax = max;
+  slotsFree = st.slotsFree = free; slotsMax = max;
   const to = (at, m) => ev.some(x => !x.back && x.to === at && x.m === m), toSleep = (() => { const d = new Date(), [a, b] = (st.sleep || '23:00').split(':').map(Number); return ((a * 60 + b - d.getHours() * 60 - d.getMinutes() + 1440) % 1440) / 60; })();
 
   // 1. salvare la flotta

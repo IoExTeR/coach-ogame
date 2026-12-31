@@ -17,7 +17,7 @@
     const root = (from || document.querySelector('#middle') || document.querySelector('#pageContent') || document.body).cloneNode(true), meta = k => document.querySelector(`meta[name="ogame-${k}"]`)?.content;
     const names = [...['player-name', 'planet-name', 'alliance-name', 'alliance-tag', 'player-id', 'planet-id', 'alliance-id'].map(meta), ...[...document.querySelectorAll('.planet-name')].map(x => x.textContent.trim())].filter(x => x && x.length > 1).sort((a, b) => b.length - a.length);
     const clean = t => names.reduce((x, n) => x.split(n).join('•'), t).replace(/\d+:\d+:\d+/g, 'x:x:x').replace(/[0-9a-f]{16,}/gi, 'X').replace(/(cp|token|planetId|playerId|player|session)=[^&"'\s]+/gi, '$1=0').replace(/\s+/g, ' ');
-    root.querySelectorAll('script, style, svg, iframe, noscript, #planetList, #links, #chatBar, #mmonetbar, #mmoNetbarSubmenu, #headerbarcomponent, #bannerSkyscrapercomponent, footer, .planetlink, .playername, .coachAd').forEach(x => x.remove());
+    root.querySelectorAll('script, style, svg, iframe, noscript, #coachTop, #coachSub, #coachMenu, #planetList, #links, #chatBar, #mmonetbar, #mmoNetbarSubmenu, #headerbarcomponent, #bannerSkyscrapercomponent, footer, .planetlink, .playername, .coachAd').forEach(x => x.remove());
     for (const x of [root, ...root.querySelectorAll('*')]) for (const a of [...x.attributes]) if (!/^(id|class|type|name|href|onclick|title|disabled|rel|value|data-.+)$/.test(a.name) || /player|planet|alliance|token/i.test(a.name) || /token|player|planet/i.test(x.getAttribute('name') || '') && a.name === 'value') x.removeAttribute(a.name); else a.value = clean(a.value).slice(0, 200);
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT), dead = []; while (w.nextNode()) if (w.currentNode.nodeType === 8) dead.push(w.currentNode); else w.currentNode.data = clean(w.currentNode.data);
     dead.forEach(x => x.remove()); return `[${tag}] ` + root.outerHTML.replace(/>\s+</g, '><').slice(0, 25000);
@@ -721,8 +721,85 @@
   }
 
   // ---- vista telefono: una colonna larga quanto il contenuto (670), menu e pianeti in strisce da scorrere col dito ----
+  // Tutti i tasti del gioco, col loro nome: ogni pulsante qui preme quello vero, quindi fa esattamente la stessa cosa.
+  function keys(sw) {
+    const el = (t, id, up) => { const e = document.createElement(t); if (id) e.id = id; up?.append(e); return e; };
+    const text = e => (e?.textContent || '').replace(/\s+/g, ' ').trim(), tip = e => { const d = dom(e.dataset.tooltipTitle || e.getAttribute('title') || ''); return text(d.body).split('|')[0].trim(); };
+    const comp = a => { try { const u = new URL(a.href); return (u.searchParams.get('component') || '') + (u.searchParams.get('action') || ''); } catch (e) { return ''; } }, here = new URLSearchParams(location.search), now = (here.get('component') || '') + (here.get('action') || '');
+    // fermo il tocco: per il gioco un tocco "fuori" chiude la finestra appena aperta
+    const key = (up, src, name, on) => { const b = el('button', '', up); b.type = 'button'; b.textContent = name; if (on) b.className = 'on'; b.onclick = e => { e.stopPropagation(); menu.hidden = true; src.click(); }; b.src = src; return b; };
+    const page = document.getElementById('pageContent'), top = el('nav', 'coachTop'), sub = el('nav', 'coachSub'), menu = el('div', 'coachMenu', document.body); menu.hidden = true;
+    const open = el('button', '', top); open.type = 'button'; open.textContent = '☰ Menu'; open.onclick = () => { menu.hidden = false; menu.scrollTop = 0; };
+    const strip = el('div', '', top), head = el('header', '', menu); head.append('Tutti i tasti del gioco'); const shut = el('button', '', head); shut.type = 'button'; shut.textContent = '✕ Chiudi'; shut.onclick = () => { menu.hidden = true; };
+    const part = (name, cls) => { el('h4', '', menu).textContent = name; const d = el('div', '', menu); d.className = cls; return d; }, grid = part('Pagine, e sotto la loro seconda schermata', 'two');
+    const known = [...document.querySelectorAll('#links a[href]')].some(a => comp(a) === now);
+    for (const li of document.querySelectorAll('#links li')) {
+      const a = li.querySelector('a.menubutton'), c = li.querySelector('.menu_icon a'); if (!a) continue;
+      const name = text(a), extra = c && (comp(c) !== comp(a) || c.href !== a.href), on = comp(a) === now || (extra && comp(c) === now) || (!known && a.classList.contains('selected')), cell = el('div', '', grid);
+      key(cell, a, name, on); key(strip, a, name, on); if (!extra) continue;
+      const two = tip(c) || name + ', seconda schermata'; key(cell, c, two);
+      if (on) { key(sub, a, name, comp(c) !== now); key(sub, c, two, comp(c) === now); }
+    }
+    const count = [], live = (up, src, name, n) => { if (!src) return; const b = key(up, src, name), k = el('b', '', b); count.push(() => { const v = String(n() || ''); if (k.textContent !== v) k.textContent = v; k.hidden = !Number(v); k.style.display = Number(v) ? '' : 'none'; }); };
+    const other = part('Messaggi e profilo', 'many'), fresh = q => () => document.querySelector(q)?.dataset.newMessages, ipi = document.querySelector('#ipiInnerMenuContentHolder');
+    for (const up of [sub, other]) { live(up, document.querySelector('.messagesIndicator'), 'Messaggi', fresh('.messagesIndicator')); live(up, document.querySelector('.chatIndicator'), 'Chat', fresh('.chatIndicator')); live(up, ipi, 'Direttive', () => text(document.querySelector('#ipimenucomponent .ipiHintCollect')).replace(/\D/g, '')); }
+    for (const a of document.querySelectorAll('#headerBarLinks a')) key(other, a, text(a));
+    const crew = [...document.querySelectorAll('#characterclass a, #officers a')]; if (crew.length) { const d = part('Classe e ufficiali', 'many'); for (const a of crew) key(d, a, tip(a) || 'Ufficiali'); }
+    const last = part('Aspetto', 'many'); key(last, sw, 'Vista desktop');
+    page.append(top, sub);
+    const on = strip.querySelector('.on'); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - 220;
+    const work = () => { try { for (const f of count) f(); sheets(); readable(document.getElementById('middle')); } catch (e) { /* solo aspetto: la pagina resta usabile */ } }; work();
+    if (window.coachPilot) return;
+    let wait = 0; new MutationObserver(() => { if (!wait) wait = setTimeout(() => { wait = 0; work(); }, 250); }).observe(document.body, { childList: true, subtree: true });
+  }
+
+  // Le finestre del gioco (alberi, schede, note, cerca…) a tutta larghezza: più grandi possibile senza tagliare niente.
+  function sheets() {
+    for (const c of document.querySelectorAll('.ui-dialog:not(.errorBox) .ui-dialog-content')) {
+      const n = c.getElementsByTagName('*').length; if (!c.offsetWidth || c.coachN === n) continue; c.coachN = n;
+      for (const w of c.querySelector('#ipioverviewlayer') ? [656] : [420, 470, 540, 656]) {
+        c.style.setProperty('width', w + 'px', 'important'); c.style.zoom = 656 / w;
+        if (c.scrollWidth <= c.clientWidth + 2) break;
+        if (w === 656 && c.scrollWidth < 1000) { const k = c.scrollWidth + 4; c.style.setProperty('width', k + 'px', 'important'); c.style.zoom = 656 / k; }
+      }
+      readable(c);
+    }
+  }
+
+  // Scritte sotto la misura leggibile: le ingrandisco e lascio crescere le caselle; se qualcosa esce dal bordo torna com'era.
+  function readable(root) {
+    if (!root || !root.offsetWidth) return;
+    const skip = '#galaxycomponent, #technologies .icon, .sprite, .planetPic, script, style, svg, [id^=coach]', put = (e, k, v) => { undo.push([e, k, e.style.getPropertyValue(k), e.style.getPropertyPriority(k)]); e.style.setProperty(k, v, 'important'); };
+    let undo = []; const zoom = e => { let z = 1; for (let a = e; a && a !== document.body; a = a.parentElement) z *= Number(getComputedStyle(a).zoom) || 1; return z; };
+    const text = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = new Set(); while (text.nextNode()) { const e = text.currentNode.parentElement; if (e && !e.coachRead && text.currentNode.data.trim().length > 1) found.add(e); }
+    const grew = new Map();
+    for (const e of found) {
+      if (!e.offsetWidth && !e.getClientRects().length) continue; e.coachRead = 1; if (e.closest(skip)) continue;
+      const s = getComputedStyle(e), z = zoom(e), f = parseFloat(s.fontSize) * z; if (f >= 15 || f < 5) continue;
+      const box = e.closest('tr, li, .ui-dialog-content > *') || e.parentElement, wide = box.closest('tr')?.cells.length > 5 ? 15 : 17;
+      if (!grew.has(box)) grew.set(box, []); grew.get(box).push([e, wide / z, s]);
+    }
+    for (const [box, L] of grew) for (const size of [1, .88]) {
+      const edge = root.scrollWidth; undo = [];
+      for (const [e, px, s] of L) {
+        put(e, 'font-size', px * size + 'px'); if (!e.closest('a, button') && parseFloat(s.lineHeight) < px * size * 1.25) put(e, 'line-height', '1.35');
+        for (let a = e, k = 0; a && a !== root && k < 7; a = a.parentElement, k++) if (a.scrollHeight > a.clientHeight + 2 && a.clientHeight && !a.matches('a, button, input, gradient-button') && getComputedStyle(a).display !== 'inline' && !/auto|scroll/.test(getComputedStyle(a).overflowY)) { put(a, 'min-height', a.offsetHeight + 'px'); put(a, 'height', 'auto'); }
+      }
+      if (root.scrollWidth <= edge + 1 && !L.some(([e]) => e.clientWidth && e.scrollWidth > e.clientWidth + 2)) break;
+      for (const [e, k, v, p] of undo.reverse()) e.style.setProperty(k, v, p);
+    }
+  }
+
+  // Impero e simulatore si aprono da soli in un'altra finestra: larghezza leggibile, si scorre col dito, e un tasto per tornare.
+  function lone() {
+    const css = document.createElement('style'); css.id = 'coachCss'; css.textContent = '#coachBack { position: fixed; left: 8px; bottom: 8px; z-index: 9000; padding: 0 18px; min-height: 50px; border: 0; border-radius: 10px; background: #ff9600; color: #14202e; font: 700 19px sans-serif; }'; document.head.append(css);
+    let vp = document.querySelector('meta[name=viewport]'); if (!vp) { vp = document.createElement('meta'); vp.name = 'viewport'; document.head.append(vp); } const k = (screen.width / 670).toFixed(3); vp.content = `width=670, initial-scale=${k}, minimum-scale=${k}`; // senza il minimo il tasto finirebbe in fondo alla pagina larga, fuori vista
+    const b = document.createElement('button'); b.id = 'coachBack'; b.type = 'button'; b.textContent = '← Torna al gioco'; b.onclick = () => { if (window.opener || history.length < 2) window.close(); else history.back(); }; document.body.append(b);
+  }
+
   function phone() {
-    if (!document.head || !document.body || document.getElementById('coachCss') || !document.getElementById('pageContent') || !document.getElementById('middle')) return;
+    if (!document.head || !document.body || document.getElementById('coachCss')) return;
+    if (!document.getElementById('pageContent') || !document.getElementById('middle')) { if (/standalone/.test(new URLSearchParams(location.search).get('page')) && !window.coachPilot) lone(); return; }
     let off = false; try { off = localStorage.getItem('coachDesktop') === '1'; } catch (e) { /* senza memoria: vista telefono */ }
     const css = document.createElement('style'); css.id = 'coachCss';
     if (!off) {
@@ -734,6 +811,7 @@ html, body { min-width: 0 !important; width: 670px !important; overflow-x: hidde
 #mmonetbar, #mmoNetbarSubmenu, #pagefoldtarget, #siteHeader, [id*='banner' i], [class*='skyscraper' i], .coachAd, #advicebarcomponent, #officers { display: none !important; }
 #ingamepage { padding: 0 !important; background-position: top center !important; }
 #pageContent { position: relative !important; width: 670px !important; height: auto !important; margin: 0 !important; left: 0 !important; top: 0 !important; display: flex !important; flex-direction: column; }
+#left { display: contents !important; } #toolbarcomponent, #newmessagesindicatorcomponent, #ipimenucomponent { display: none !important; } #coachTop { order: 1; } #right { order: 2 !important; } #coachSub { order: 3; } #notificationbarcomponent { order: 4 !important; } #middle { order: 5 !important; } #commandercomponent { order: 6 !important; } #headerbarcomponent { order: 7 !important; }
 #top { display: contents !important; }
 #left, #right, #middle { float: none !important; position: static !important; width: 670px !important; height: auto !important; margin: 0 !important; padding: 0 !important; }
 #pageReloader { order: 0; } #left { order: 1; } #right { order: 2; } #middle { order: 3; }
@@ -746,39 +824,57 @@ html, body { min-width: 0 !important; width: 670px !important; overflow-x: hidde
 #resources .resource_tile > div { float: none !important; width: auto !important; margin: 0 auto !important; }
 #resources .resourceIcon { float: none !important; margin: 0 auto !important; }
 #resources .value, #resources .value span { font-size: 17px !important; line-height: 26px !important; }
-#newmessagesindicatorcomponent { display: flex !important; gap: 8px; padding: 6px 8px !important; box-sizing: border-box; visibility: visible !important; }
-#newmessagesindicatorcomponent :is(.messagesIndicator, .chatIndicator) { position: static !important; float: none !important; flex: 1 1 0; display: flex !important; align-items: center; justify-content: center; gap: 12px; width: auto !important; height: 60px !important; margin: 0 !important; padding: 0 !important; background: #1b2c40 !important; border-radius: 10px; font: 600 22px/60px sans-serif !important; color: #dce8f5 !important; cursor: pointer; }
-#newmessagesindicatorcomponent .messagesIndicator::before { content: 'Messaggi'; position: static !important; } #newmessagesindicatorcomponent .chatIndicator::before { content: 'Chat'; position: static !important; }
-#newmessagesindicatorcomponent .newCount { position: static !important; width: auto !important; height: auto !important; min-width: 22px; margin: 0 !important; padding: 0 10px !important; border-radius: 16px; background: #ffb454 !important; color: #14202e !important; font: 700 19px/32px sans-serif !important; text-align: center; }
 #commandercomponent { display: flex !important; gap: 10px; }
 #commandercomponent > div { position: static !important; float: none !important; }
 #message-wrapper { position: relative !important; left: 0 !important; top: 0 !important; margin: 0 !important; }
-#ipimenucomponent, #toolbarcomponent { width: 670px !important; margin: 0 !important; }
-#ipiMenuWrapper { position: static !important; width: 670px !important; margin: 0 !important; height: auto !important; background: #14202e !important; text-align: center; }
-#ipiMenuWrapper .ipiMenuHead { font-size: 22px !important; line-height: 52px !important; height: auto !important; }
-#links { position: static !important; float: none !important; width: 670px !important; margin: 0 !important; }
-#links ul { display: flex !important; overflow-x: auto; width: 670px !important; gap: 8px; padding: 8px !important; margin: 0 !important; box-sizing: border-box; background: #0b1622 !important; }
-#links li { flex: none; display: flex !important; align-items: center; float: none !important; width: auto !important; height: 66px !important; margin: 0 !important; padding: 0 12px !important; background: #1b2c40 !important; border-radius: 10px; }
-#links li:has(.selected) { background: #31547a !important; }
-#links .menu_icon { position: static !important; float: none !important; margin: 0 8px 0 0 !important; flex: none; zoom: 1.35; }
-#links .menubutton { position: static !important; float: none !important; background: none !important; width: auto !important; height: 66px !important; margin: 0 !important; padding: 0 !important; display: flex !important; align-items: center; }
-#links .textlabel { position: static !important; width: auto !important; height: auto !important; font-size: 23px !important; line-height: 66px !important; padding: 0 !important; margin: 0 !important; white-space: nowrap; overflow: visible !important; color: #dce8f5 !important; }
+#coachTop { position: sticky; top: 0; z-index: 90; display: flex; width: 670px; background: #0b1622; box-shadow: 0 2px 8px #000a; }
+#coachTop > div { display: flex; flex: 1; min-width: 0; overflow-x: auto; gap: 6px; padding: 6px 8px 6px 0; }
+#coachTop button, #coachSub button, #coachMenu button { flex: none; margin: 0; border: 0; border-radius: 9px; padding: 0 11px; min-height: 46px; background: #1b2c40; color: #dce8f5; font: 600 19px/1.2 sans-serif; cursor: pointer; }
+#coachTop > button { margin: 6px 8px; background: #ff9600; color: #14202e; font-weight: 700; }
+#coachTop .on, #coachSub .on { background: #31547a; color: #fff; }
+#coachSub { display: flex; gap: 6px; width: 670px; box-sizing: border-box; padding: 0 8px 6px; background: #0b1622; overflow-x: auto; } #coachSub button { flex: 1 0 auto; min-height: 44px; font-size: 17px; }
+#coachSub b, #coachMenu b { display: inline-block; margin-left: 7px; padding: 1px 8px; border-radius: 12px; background: #ffb454; color: #14202e; font-size: 16px; }
+#coachMenu { position: fixed; inset: 0; z-index: 9000; overflow: auto; padding: 0 12px 30px; box-sizing: border-box; background: #0b1622; color: #dce8f5; font: 18px/1.35 sans-serif; } #coachMenu[hidden] { display: none; }
+#coachMenu header { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; padding: 10px 0; background: #0b1622; font-size: 24px; font-weight: 700; } #coachMenu h4 { margin: 16px 0 8px; font: 600 17px sans-serif; color: #8fa6bd; }
+#coachMenu .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } #coachMenu .two > div { display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: #1b2c40; } #coachMenu .two button { flex: 1 1 auto; border-radius: 0; text-align: left; background: none; font-size: 20px; } #coachMenu .two button + button { flex: none; min-height: 42px; border-top: 1px solid #31445a; background: #14202e; color: #9cc9f2; font-size: 17px; font-weight: 400; } #coachMenu .two .on { background: #31547a; }
+#coachMenu .many { display: flex; flex-wrap: wrap; gap: 8px; } #coachMenu .many button { font-size: 18px; }
 #technologies .level, #technologies .amount, #technologies .level span, #technologies .amount span { font-size: 17px !important; }
 #rechts { position: static !important; float: none !important; width: 670px !important; height: auto !important; margin: 0 !important; padding: 0 !important; }
 #rechts > div, #myWorlds, #myPlanets { position: static !important; width: 670px !important; height: auto !important; background: none !important; margin: 0 !important; padding: 0 !important; float: none !important; }
 #countColonies { display: none !important; }
 #planetList { display: flex !important; overflow-x: auto; gap: 8px; width: 670px !important; box-sizing: border-box; padding: 8px !important; margin: 0 !important; background: #0b1622 !important; }
-#planetList .smallplanet { flex: none; position: relative !important; float: none !important; width: 200px !important; height: 70px !important; margin: 0 !important; background: #14202e !important; border-radius: 10px; }
+#planetList .smallplanet { flex: 1 0 156px; position: relative !important; float: none !important; width: 156px !important; height: 58px !important; margin: 0 !important; background: #14202e !important; border-radius: 10px; }
 #planetList .smallplanet:has(.planetlink.active), #planetList .hightlightPlanet { background: #31547a !important; }
 #planetList .planetlink, #planetList .smallplanet > a:first-child { position: absolute !important; inset: 0; display: block !important; width: auto !important; height: auto !important; background: none !important; }
-#planetList .planetPic { position: absolute !important; left: 8px !important; top: 14px !important; width: 42px !important; height: 42px !important; margin: 0 !important; }
-#planetList .planet-name, #planetList .planet-koords { position: absolute !important; left: 58px !important; right: 6px; width: auto !important; margin: 0 !important; text-align: left !important; font-size: 19px !important; line-height: 26px !important; white-space: nowrap; overflow: hidden; }
-#planetList .planet-name { top: 9px !important; } #planetList .planet-koords { top: 35px !important; }
+#planetList .planetPic { position: absolute !important; left: 6px !important; top: 11px !important; width: 36px !important; height: 36px !important; margin: 0 !important; }
+#planetList .planet-name, #planetList .planet-koords { position: absolute !important; left: 48px !important; right: 4px; width: auto !important; margin: 0 !important; text-align: left !important; font-size: 17px !important; line-height: 24px !important; white-space: nowrap; overflow: hidden; }
+#planetList .planet-name { top: 5px !important; } #planetList .planet-koords { top: 29px !important; }
 #planetList .planetBarSpaceObjectContainer { position: static !important; height: 0 !important; } #planetList .planetBarSpaceObjectHighlightContainer { display: none !important; }
 #planetList .moonlink { position: absolute !important; left: auto !important; right: 4px !important; top: 4px !important; }
 #siteFooter, #siteFooter .content { width: 670px !important; min-width: 0 !important; position: static !important; }
-.ui-dialog { max-width: 670px !important; left: 0 !important; }
-#bar, #headerBarLinks, #playerName { display: flex !important; flex-wrap: wrap; gap: 4px 14px; float: none !important; position: static !important; width: auto !important; height: auto !important; }
+.ui-dialog:not(.errorBox):not([style*='display: none']) { position: fixed !important; display: flex !important; flex-direction: column; box-sizing: border-box; left: 6px !important; top: 6px !important; right: auto !important; width: 658px !important; height: auto !important; max-width: none !important; max-height: calc(100vh - 12px) !important; margin: 0 !important; padding: 0 !important; background: #0d1621 !important; border: 1px solid #ff9600 !important; border-radius: 12px !important; overflow: hidden !important; box-shadow: 0 0 0 100vmax #000a; }
+.ui-dialog:not(.errorBox) .ui-dialog-titlebar { position: relative !important; flex: none; box-sizing: border-box; width: auto !important; height: auto !important; min-height: 54px; margin: 0 !important; padding: 12px 70px 8px 16px !important; background: #14202e !important; } .ui-dialog:not(.errorBox) .ui-dialog-title { float: none !important; width: auto !important; margin: 0 !important; font: 700 21px/30px sans-serif !important; white-space: normal !important; }
+.ui-dialog:not(.errorBox) .ui-dialog-titlebar-close { position: absolute !important; right: 6px !important; top: 5px !important; width: 54px !important; height: 44px !important; margin: 0 !important; border-radius: 9px !important; background: #31547a !important; } .ui-dialog:not(.errorBox) .ui-dialog-titlebar-close > * { display: none !important; } .ui-dialog:not(.errorBox) .ui-dialog-titlebar-close::after { content: '✕'; font: 700 24px/44px sans-serif; color: #fff; text-indent: 0; }
+.ui-dialog:not(.errorBox) .ui-dialog-content { flex: 1 1 auto; box-sizing: border-box; height: auto !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; overflow: auto !important; }
+.errorBox { position: fixed !important; left: 95px !important; top: 25vh !important; zoom: 1.4; } #fadeBox { position: fixed !important; left: 90px !important; top: 25vh !important; zoom: 1.4; }
+.t_Tooltip .t_Content, .t_Tooltip .t_Content * { font-size: 17px !important; line-height: 25px !important; } .t_Tooltip .t_Content a { line-height: 40px !important; }
+:is(#messagecontainercomponent, #messagescomponent) .mainTabs { display: flex !important; justify-content: space-between; width: auto !important; } :is(#messagecontainercomponent, #messagescomponent) .mainTabs .singleTab { flex: 1 1 0; min-width: 0; width: auto !important; margin: 0 !important; display: flex !important; flex-direction: column; align-items: center; } :is(#messagecontainercomponent, #messagescomponent) .mainTabs .tabLabel { width: 100% !important; height: 40px !important; font-size: 13.5px !important; line-height: 18px !important; text-align: center; white-space: normal !important; } :is(#messagecontainercomponent, #messagescomponent) .mainTabs .newMessagesCount { font-size: 15px !important; }
+:is(#messagecontainercomponent, #messagescomponent) .tabsWrapper { display: flex !important; flex-wrap: wrap; gap: 6px; height: auto !important; padding: 6px 0 !important; background: none !important; } :is(#messagecontainercomponent, #messagescomponent) .tabsWrapper .innerTabItem { position: static !important; flex: 1 1 auto; width: auto !important; height: auto !important; margin: 0 !important; padding: 0 10px !important; font-size: 17px !important; line-height: 44px !important; text-align: center; color: #dce8f5 !important; background: #1b2c40 !important; border-radius: 9px; } :is(#messagecontainercomponent, #messagescomponent) .tabsWrapper .innerTabItem.active { background: #31547a !important; } :is(#messagecontainercomponent, #messagescomponent) .tabsWrapper .innerTabItem::before { display: none !important; }
+:is(#messagecontainercomponent, #messagescomponent) .tabsWrapperSubMenu gradient-button { width: auto !important; height: auto !important; } :is(#messagecontainercomponent, #messagescomponent) .tabsWrapperSubMenu .custom_btn { width: auto !important; min-height: 42px; padding: 0 16px !important; } :is(#messagecontainercomponent, #messagescomponent) .messagePaginator { height: 52px !important; align-items: center; gap: 14px; } :is(#messagecontainercomponent, #messagescomponent) .messagePaginator > div { width: auto !important; height: auto !important; } :is(#messagecontainercomponent, #messagescomponent) .messagePaginator gradient-button { zoom: 2.5; } :is(#messagecontainercomponent, #messagescomponent) .messagePaginator .currentPage span { font-size: 18px !important; line-height: 26px !important; }
+#filteredHeadersRow { display: flex !important; align-items: center; width: auto !important; height: auto !important; margin: 0 0 8px !important; padding: 0 !important; background: none !important; } #filteredHeadersRow > #messagesFiltersSortOrder { flex: none; zoom: 1.6; } #filteredHeadersContainer { display: flex !important; flex: 1; flex-wrap: wrap; gap: 5px; width: auto !important; height: auto !important; } #filteredHeadersRow .filteredHeaderCell { flex: 1 1 auto !important; width: auto !important; max-width: none !important; height: auto !important; padding: 0 8px !important; border: 0 !important; border-radius: 8px; background: #14202e !important; font-size: 15px !important; line-height: 38px !important; text-align: center; } :is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderRow { height: auto !important; padding: 8px 10px !important; background: none !important; align-items: center; }
+:is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderContainer { display: grid !important; grid-template-columns: 1.5fr 1fr 1fr; gap: 2px 10px; flex: 1; width: auto !important; height: auto !important; } :is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderCell { width: auto !important; max-width: none !important; height: auto !important; min-width: 0; flex: none !important; text-align: left !important; justify-content: flex-start !important; font-size: 18px !important; line-height: 28px !important; white-space: nowrap; }
+:is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderCell_playerName { font-weight: 700; } :is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderCell_resources::before { content: 'Risorse'; margin-right: 6px; color: #8fa6bd; } :is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderCell_activity::before { content: 'Attivo'; margin-right: 6px; color: #8fa6bd; } :is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderCell_reportAge::before { content: 'Età'; margin-right: 6px; color: #8fa6bd; }
+:is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderCell_actions { grid-column: 1 / -1; display: flex !important; flex-wrap: wrap; gap: 6px !important; padding-top: 4px; } :is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderCell_actions gradient-button { zoom: 2.3; } :is(#messagecontainercomponent, #messagescomponent) .msgFilteredHeaderDeleteAction gradient-button { zoom: 1.8; }
+#fadeBox, .errorBox { margin: 0 !important; }
+.ipiMainContent, #ipiOverviewContent, #ipiOverviewTasklist { width: auto !important; height: auto !important; max-height: none !important; box-sizing: border-box; } .ipiMainContent { padding: 0 !important; background: none !important; } #ipiOverviewContent { padding: 0 8px !important; margin: 0 !important; background: none !important; } #ipiOverviewHeadbar, #ipiOverviewFooter { display: none !important; }
+#ipiOverviewChapters { display: grid !important; grid-template-columns: repeat(8, 1fr); gap: 5px; width: auto !important; margin: 8px 0 !important; padding: 0 !important; } #ipiOverviewChapters .ipiChapterItem { position: relative; float: none !important; width: auto !important; height: 48px !important; margin: 0 !important; padding: 0 !important; } #ipiOverviewChapters .ipiChapterItem a { display: block !important; width: auto !important; height: 48px !important; padding: 0 !important; font-size: 19px !important; line-height: 48px !important; }
+#ipiOverviewChapterTitle { width: auto !important; font-size: 20px !important; line-height: 30px !important; } .ipiTaskItem { width: auto !important; margin: 0 0 6px !important; } .ipiTaskItem .ipiTaskItemHeader { display: grid !important; grid-template-columns: 1fr 64px 150px; align-items: center; width: auto !important; height: auto !important; min-height: 46px; } .ipiTaskItem .ipiTaskItemHeader div { float: none !important; box-sizing: border-box; width: auto !important; height: auto !important; font-size: 16px !important; line-height: 21px !important; white-space: normal !important; } .ipiTaskItem .ipiTaskItemTitle { padding: 5px 6px 5px 34px !important; text-align: left !important; }
+.ipiTaskItem :is(.ipiTaskItemContent, .ipiTaskItemContentInner, .ipiTaskItemDescriptionInner) { width: auto !important; height: auto !important; box-sizing: border-box; } .ipiTaskItem .ipiTaskItemContentSplit { width: auto !important; } #ipiOverviewChapterRewards { display: flex !important; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; box-sizing: border-box; width: auto !important; height: auto !important; margin: 10px 0 !important; padding: 10px !important; } #ipiOverviewChapterRewards > div { width: auto !important; float: none !important; } .ipiOverviewCollectRewards { font-size: 17px !important; }
+.fleetDetails > :is(.sendMail, .fedAttack) { order: 11; } .fleetDetails > .sendMail, .fleetDetails > .fedAttack > a { position: static !important; display: flex !important; align-items: center; justify-content: center; gap: 8px; width: auto !important; height: 44px !important; margin: 4px 0 0 !important; background: #1b2c40 !important; border-radius: 9px; color: #dce8f5 !important; text-decoration: none !important; } .fleetDetails > .sendMail::after { content: 'Scrivi'; } .fleetDetails > .fedAttack > a::after { content: 'Federazione'; font: 600 18px sans-serif; } .fleetDetails > .fedAttack:empty { display: none !important; }
+#galaxyContent .ctContentRow:not(:has(.microplanet)) .cellPlanetName { grid-area: 1 / 2; } #galaxyContent .ctContentRow:not(:has(.microplanet)) .cellAction { grid-area: 1 / 3; margin: 0 !important; padding: 0 !important; border: 0 !important; } #galaxyContent .ctContentRow:not(:has(.microplanet)) .cellDebris { grid-area: 1 / 4; } #galaxyContent .ctContentRow .cellAnomaly:not(:has(*)) { display: none !important; } #galaxyContent .ctContentRow:not(:has(.microplanet)) .cellAnomaly { grid-area: 2 / 1 / 3 / -1; }
+.ipiTaskItem .ipiTaskItemHeader { position: relative; background-image: none !important; } .ipiTaskItem .ipiTaskItemHeader::before { content: '▾'; position: absolute; left: 10px; top: 10px; color: #4af74d; font-size: 22px; line-height: 26px; } .ipiTaskItem.active .ipiTaskItemHeader::before { content: '▴'; }
+.ipiTaskItem .ipiTaskItemTitle { max-width: none !important; } #ipiOverviewChapterRewards { position: static !important; left: 0 !important; transform: none !important; } #ipiOverviewChapterRewards .ipiOverviewCollectRewards { width: auto !important; padding: 0 14px !important; white-space: nowrap; }
+#bar, #playerName { display: flex !important; flex-wrap: wrap; gap: 4px 14px; float: none !important; position: static !important; width: auto !important; height: auto !important; }
 #right > :not(:has(#planetList)) { display: none !important; }
 #chatBar, #chatbarcomponent { position: static !important; width: 670px !important; }
 ::-webkit-scrollbar { display: none !important; }
@@ -841,11 +937,15 @@ body { overflow-x: clip !important; }
 #technologydetails .information ul, #technologydetails .information li { line-height: 25px !important; } #technologydetails .narrow { width: auto !important; }
 #technologydetails .costs { position: static !important; margin-top: 6px; } #technologydetails .costs ul { zoom: 1.35; }
 #technologydetails .close { width: 48px !important; height: 48px !important; font-size: 26px !important; line-height: 44px !important; border-radius: 8px; }
-#technologydetails > .description { display: none !important; }
+#technologydetails > .description { position: static !important; display: block !important; clear: both; width: auto !important; height: auto !important; margin: 0 !important; padding: 8px 12px 10px !important; background: #0d1621 !important; border-top: 1px solid #2b3b50; }
+#technologydetails > .description .txt_box { position: static !important; display: flex; gap: 12px; align-items: flex-start; width: auto !important; height: auto !important; padding: 0 !important; background: none !important; } #technologydetails > .description .text { position: static !important; width: auto !important; height: auto !important; max-height: 72px; overflow: auto; font-size: 16px !important; line-height: 23px !important; }
+#technologydetails > .description .details { position: static !important; flex: none; width: 104px !important; height: 44px !important; margin: 0 !important; border: 0; border-radius: 10px; background: #31547a !important; color: #fff !important; font: 700 0/44px sans-serif !important; text-indent: 0 !important; } #technologydetails > .description .details::after { content: '? Info'; font-size: 19px; }
 #technologydetails .build-it_wrap { position: static !important; width: auto !important; margin: 8px !important; float: none !important; }
 #technologydetails .build-it_wrap button, #technologydetails .build-it_wrap a { font-size: 20px !important; }
 #technologydetails input { font-size: 24px !important; height: 48px !important; width: 130px !important; }
-#productionboxBottom { float: none !important; width: 662px !important; margin: 0 4px !important; } [id^=productionbox][id$=component] { float: none !important; clear: both; width: 662px !important; margin: 0 !important; }
+#productionboxBottom { float: none !important; display: block !important; width: 662px !important; margin: 0 4px !important; }
+#productionboxBottom .boxColumn { display: block !important; float: none !important; width: auto !important; height: auto !important; margin: 0 !important; }
+#middle #overviewcomponent #productionboxBottom { display: grid !important; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 4px !important; } #overviewcomponent .boxColumn { display: contents !important; } #middle #overviewcomponent [id^=productionbox][id$=component] { width: auto !important; min-width: 0; } #middle #overviewcomponent .content-box-s { width: auto !important; height: 100% !important; margin: 0 !important; } #middle #overviewcomponent .content-box-s .content { width: auto !important; } #middle #overviewcomponent .content-box-s table.construction { width: 100% !important; margin: 0 !important; } #middle #overviewcomponent .content-box-s :is(td, a, span, p) { font-size: 16px !important; line-height: 23px !important; } [id^=productionbox][id$=component] { float: none !important; clear: both; width: 662px !important; margin: 0 !important; }
 #middle .content-box-s { float: none !important; clear: both; box-sizing: border-box; width: 654px !important; margin: 0 auto 6px !important; background: #111c29 !important; border-radius: 12px; padding-bottom: 8px; }
 #middle .content-box-s .header, #middle .content-box-s .content { background: none !important; height: auto !important; } #middle .content-box-s .footer { display: none !important; }
 #middle .content-box-s .header h3 { width: auto !important; font-size: 18px !important; line-height: 24px !important; padding: 8px 12px 0 !important; text-align: left !important; }
@@ -881,19 +981,21 @@ body { overflow-x: clip !important; }
 #eventContent td.missionFleet { grid-area: 1 / 1; } #eventContent td.missionFleet img { zoom: 1.6; } #eventContent td.countDown { grid-area: 1 / 2; } #eventContent td.countDown span { font-size: 24px !important; font-weight: 700; } #eventContent td.arrivalTime { grid-area: 1 / 3; }
 #eventContent td.originFleet { grid-area: 2 / 1 / 2 / 3; } #eventContent td.coordsOrigin { grid-area: 2 / 3; } #eventContent td.destFleet { grid-area: 3 / 1 / 3 / 3; } #eventContent td.destCoords { grid-area: 3 / 3; } #eventContent td.originFleet::before { content: 'Da '; color: #8fa6bd; } #eventContent td.destFleet::before { content: 'A '; color: #8fa6bd; }
 #eventContent td.detailsFleet { grid-area: 4 / 1 / 4 / 3; } #eventContent td.detailsFleet::before { content: 'Navi '; color: #8fa6bd; }
-#messages #planet, #messagecontainercomponent #planet, #messagewrapper #planet { display: none !important; } #messagewrapper, #messagecontainercomponent, #messagecontainercomponent .messageContent, #messagecontainercomponent .messagesHolder { width: 670px !important; height: auto !important; box-sizing: border-box; }
-#messagecontainercomponent .messageContent, #messagecontainercomponent .messagesHolder { background: none !important; padding: 0 6px !important; } #messagecontainercomponent .messageContent .messagesHolder { width: 100% !important; padding: 0 !important; } #messagecontainercomponent .messagesHolder::before { display: none !important; }
+#messages #planet, :is(#messagecontainercomponent, #messagescomponent) #planet, #messagewrapper #planet { display: none !important; } #messagewrapper, :is(#messagecontainercomponent, #messagescomponent), :is(#messagecontainercomponent, #messagescomponent) .messageContent, :is(#messagecontainercomponent, #messagescomponent) .messagesHolder { width: 670px !important; height: auto !important; box-sizing: border-box; }
+:is(#messagecontainercomponent, #messagescomponent) .messageContent, :is(#messagecontainercomponent, #messagescomponent) .messagesHolder { background: none !important; padding: 0 6px !important; } :is(#messagecontainercomponent, #messagescomponent) .messageContent .messagesHolder { width: 100% !important; padding: 0 !important; } :is(#messagecontainercomponent, #messagescomponent) .messagesHolder::before { display: none !important; }
 #messagewrapper .tabsWrapper { flex-wrap: wrap; gap: 8px; padding: 6px !important; box-sizing: border-box; background: none !important; } #messagewrapper .tabsWrapper .innerTabItem { position: static !important; flex: 1 1 auto; height: auto !important; padding: 0 12px !important; font-size: 19px !important; line-height: 50px !important; color: #dce8f5 !important; background: #1b2c40 !important; border-radius: 10px; } #messagewrapper .tabsWrapper .innerTabItem.active { background: #31547a !important; color: #fff !important; } #messagewrapper .tabsWrapper .innerTabItem::before { display: none !important; }
-#messagecontainercomponent .tabsWrapperSubMenu, #messagecontainercomponent .tabsWrapperSubMenu * { font-size: 18px !important; line-height: 30px !important; } #messagecontainercomponent :is(#messagesTrashcanBtns, #messagesFilterBtn) { width: auto !important; height: auto !important; }
+:is(#messagecontainercomponent, #messagescomponent) .tabsWrapperSubMenu, :is(#messagecontainercomponent, #messagescomponent) .tabsWrapperSubMenu * { font-size: 18px !important; line-height: 30px !important; } :is(#messagecontainercomponent, #messagescomponent) :is(#messagesTrashcanBtns, #messagesFilterBtn) { width: auto !important; height: auto !important; }
 #messagewrapper .messagePaginator { height: auto !important; gap: 20px; padding: 8px 0 !important; } #messagewrapper .messagePaginator * { font-size: 22px !important; line-height: 40px !important; }
 .messagesHolder .msg { width: auto !important; height: auto !important; margin: 0 0 12px !important; padding: 0 0 8px !important; background: #14202e !important; border: 1px solid #2b415a !important; border-radius: 12px; overflow: hidden; } .messagesHolder .msg.msg_new { border-left: 7px solid #ffb454 !important; }
-#messagecontainercomponent .msgHead { padding: 10px 14px 4px !important; } #messagecontainercomponent .msgHead .msgTitle, #messagecontainercomponent .msgHead .msgTitle * { display: inline !important; font-size: 21px !important; line-height: 28px !important; color: #9cc9f2 !important; } #messagecontainercomponent .msgHead .underTitle { flex-wrap: wrap; gap: 0 14px; } #messagecontainercomponent .msgHead :is(.msgDate, .msgSender, .msgSenderLabel, .underTitle), #messagecontainercomponent .msgHead .underTitle * { font-size: 17px !important; line-height: 24px !important; color: #a9bccf !important; }
-#messagecontainercomponent .messagesHolder .msgContent { box-sizing: border-box; width: auto !important; margin: 0 !important; padding: 4px 14px 8px !important; } #messagecontainercomponent .messagesHolder .msgContent, #messagecontainercomponent .messagesHolder .msgContent :is(div, span, a, p, td, th, li, b) { font-size: 19px !important; line-height: 28px !important; } #messagecontainercomponent .messagesHolder .msgContent { color: #dce8f5 !important; } #messagecontainercomponent .messagesHolder .msgContent :is([class*='inactive'], .status_abbr_vacation) { color: #a9bccf !important; }
+:is(#messagecontainercomponent, #messagescomponent) .msgHead { padding: 10px 14px 4px !important; } :is(#messagecontainercomponent, #messagescomponent) .msgHead .msgTitle, :is(#messagecontainercomponent, #messagescomponent) .msgHead .msgTitle * { display: inline !important; font-size: 21px !important; line-height: 28px !important; color: #9cc9f2 !important; } :is(#messagecontainercomponent, #messagescomponent) .msgHead .underTitle { flex-wrap: wrap; gap: 0 14px; } :is(#messagecontainercomponent, #messagescomponent) .msgHead :is(.msgDate, .msgSender, .msgSenderLabel, .underTitle), :is(#messagecontainercomponent, #messagescomponent) .msgHead .underTitle * { font-size: 17px !important; line-height: 24px !important; color: #a9bccf !important; }
+:is(#messagecontainercomponent, #messagescomponent) .messagesHolder .msgContent { box-sizing: border-box; width: auto !important; margin: 0 !important; padding: 4px 14px 8px !important; } :is(#messagecontainercomponent, #messagescomponent) .messagesHolder .msgContent, :is(#messagecontainercomponent, #messagescomponent) .messagesHolder .msgContent :is(div, span, a, p, td, th, li, b) { font-size: 19px !important; line-height: 28px !important; } :is(#messagecontainercomponent, #messagescomponent) .messagesHolder .msgContent { color: #dce8f5 !important; } :is(#messagecontainercomponent, #messagescomponent) .messagesHolder .msgContent :is([class*='inactive'], .status_abbr_vacation) { color: #a9bccf !important; }
 .messagesHolder .msgContent .espionageInfo :is(.miscInfo, .basicInfo) { flex-wrap: wrap; gap: 0 18px; } .messagesHolder .msgContent .espionageInfo :is(.lootInfo, .playerInfo, .fleetInfo) div { height: auto !important; flex-wrap: wrap; } .messagesHolder .msgContent .espionageInfo :is(.counterInfo, .activityInfo, .defenseInfo) { text-align: left !important; }
 .messagesHolder message-footer { flex-wrap: wrap; gap: 8px; box-sizing: border-box; padding: 4px 14px !important; } .messagesHolder message-footer-actions { flex-wrap: wrap; gap: 10px !important; } .messagesHolder :is(message-footer-actions, message-footer-delete) gradient-button { zoom: 1.6; } .messagesHolder message-footer-details { margin: 0 !important; } .messagesHolder .msg_action_link { font-size: 20px !important; line-height: 44px !important; }
 .detail_msg, .detail_msg :is(div, span, a, p, td, li, group-title-label) { font-size: 17px !important; line-height: 24px !important; }
 #planetdata, #planetdata td, #planetdata span, #planetdata a { font-size: 15px !important; }
-#coachView { clear: both; display: block; width: 650px; margin: 14px 10px; min-height: 60px; font: 21px sans-serif; color: #cfe0f2; background: #1b2c40; border: 1px solid #3a5674; border-radius: 10px; }`;
+#headerBarLinks { display: none !important; }
+:is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies li.technology .icon { order: 0 !important; margin: 0 !important; } :is(#supplies, #facilities, #research, #shipyard, #defense, #lfbuildings, #lfresearch) #technologies li.technology::after { order: 1 !important; }
+#coachView { clear: both; display: block; width: 650px; margin: 10px; min-height: 48px; font: 18px sans-serif; color: #cfe0f2; background: #1b2c40; border: 1px solid #3a5674; border-radius: 10px; }`;
     }
     if (!off) for (const e of document.querySelectorAll('.fleetDetails .fleetinfo td.value')) if (e.textContent.trim() === '0') e.parentElement.classList.add('zero');
     document.head.append(css);
@@ -902,6 +1004,6 @@ body { overflow-x: clip !important; }
     if (off) sw.style.cssText = 'clear:both;display:block;width:660px;margin:20px auto;min-height:90px;font:34px sans-serif';
     sw.onclick = () => { try { localStorage.setItem('coachDesktop', off ? '0' : '1'); } catch (e) { return; } location.reload(); };
     document.getElementById('middle').append(sw);
-    if (!off) document.querySelector('#links .selected')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+    if (!off) keys(sw);
   }
 })()
