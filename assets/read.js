@@ -32,7 +32,7 @@
   }
   if (extra[0] === 9 && window.coachSend) { // ordini senza volo: Mercante, missili, falange, portale, gruppi. Una volta sola per chiave.
     window.coachSend = false; const key = String(extra[2]); try { if (sessionStorage.coachOrder === key) { why('ordine già eseguito'); return 'no'; } sessionStorage.coachOrder = key; } catch (e) { return 'no'; }
-    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick, 10: arena }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
+    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick, 10: arena, 11: gifts }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
     let left = false; const finish = o => { if (left) return; left = true; try { sessionStorage.coachSpecial = JSON.stringify(o); } catch (e) { /* resta senza esito */ } location.replace(`${location.pathname}?page=ingame&component=overview`); };
     const res = {}; setTimeout(() => finish({ ...res, no: res.no || 'il gioco risponde troppo lentamente' }), 14000); // l'app aspetta 20 secondi
     run(extra.slice(3), res, () => left).then(() => finish(res)).catch(e => finish({ ...res, no: String(e?.message || 'il gioco non ha risposto').slice(0, 120) })); return 'via';
@@ -278,6 +278,20 @@
     } catch (e) { await drop(); throw e; }
   }
   // Ricerca per un posto libero: quella voluta se i manufatti bastano, altrimenti quella della specie del pianeta. Mai a caso.
+  // Evento Ricompense: un premio gratuito per ogni grado sbloccato con il Tritium. Si sceglie solo dove il gioco mostra il pulsante; i premi in più dello Staff di comando non si toccano.
+  // shortcut: i premi si pesano dal nome, tra due sconosciuti vince il primo; con una pagina vera davanti si può usare la stessa tabella dell'asta
+  async function gifts(_, res, over) {
+    const LIKE = [/spazi pianeta/i, /amplificatore di risorse/i, /amplificatore di (metallo|cristallo|deuterio)/i, /materia oscura/i, /pacchetto|metallo|cristallo|deuterio|risorse/i, /slot|posti/i, /kraken|newtron|detroid/i], rank = n => (LIKE.findIndex(r => r.test(n)) + 1) || 99;
+    const t = await plain('page=ingame&component=rewarding&tab=rewards&tier=1'), d = dom(t), link = (x, n) => { const m = x.match(new RegExp(`${n}["']?\\s*[:=]\\s*["']([^"']+)["']`))?.[1], u = m && new URL(m.replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href); return u && u.origin === location.origin && u.pathname === location.pathname ? u : null; };
+    let token = ticket(t); const load = link(t, 'urlFetchRewards'), tiers = [...d.querySelectorAll('#rewardings .tierlist [data-tier]')].map(x => Number(x.dataset.tier)).filter(x => x > 0); if (!load || !token || !tiers.length) strange(d, 'ricompense', 'pagina', t); let last = '';
+    for (const tier of tiers) {
+      if (over()) return; const j = JSON.parse(await web(`${load.search.slice(1)}&tier=${tier}&token=${token}`)); token = j.newAjaxToken || token; const h = last = String(j.content?.[j.target] || ''), p = dom(h), send = link(h, 'urlSubmitReward') || link(t, 'urlSubmitReward');
+      const all = [...p.querySelectorAll('.normalRewards .singleReward')].map(x => ({ id: x.dataset.id, n: (x.querySelector('h3, .name, img[alt]')?.textContent.trim() || x.querySelector('img[alt]')?.alt || x.textContent).replace(/\s+/g, ' ').trim().slice(0, 60), open: !x.hasAttribute('disabled') && !!x.querySelector('.select-button') })); (res.tiers ||= []).push([tier, all.length, all.filter(x => x.open).length]);
+      const best = all.filter(x => x.open && /^\d+$/.test(x.id)).sort((a, b) => rank(a.n) - rank(b.n))[0]; if (!best || !send || over()) continue; res.seen = all.map(x => x.n);
+      const y = JSON.parse(await web(send.search.slice(1), { selectedReward: best.id, selectedTier: tier, token })); token = y.newAjaxToken || token; if (y.status === 'success') (res.got ||= []).push(best.n || 'premio'); else res.no = `grado ${tier}: ${String(y.errors?.[0]?.message || y.message || 'non accettato').slice(0, 90)}`;
+    }
+    if (!(res.tiers || []).some(x => x[1])) { try { strange(dom(last), 'ricompense', 'premi', last); } catch (e) { res.no = res.no || 'non riconosco ancora i premi in questa pagina'; } }
+  }
   async function slotPick([pid, slot, want], res) {
     const t = await web(`page=ajax&component=lfresearchlayer&overlay=1&slotNumber=${slot}&planetId=${pid}`), d = dom(t), fit = e => e && Number(e.dataset.slotNumber) === slot && Number(e.dataset.planetId) === pid && !paid(e.outerHTML), a = want && [...d.querySelectorAll('.selectArtifacts')].find(e => Number(e.dataset.technologyId) === want && e.dataset.enabled === 'true' && fit(e)), own = d.querySelector('#selectTechnology'), e = a || own, url = link(t, a ? 'urlSelectArtifacts' : 'urlSelect100'), token = ticket(t);
     if (!fit(e) || !url || !token) strange(d, 'ricercaspecie');

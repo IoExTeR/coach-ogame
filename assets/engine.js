@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 108; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 109; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -964,7 +964,7 @@ function universeTips(u) {
 const expeditions = s => (s.tech.astro ? Math.floor(Math.sqrt(s.tech.astro)) : 0) + (s.cls === 'explorer' && s.tech.astro ? 2 : 0);
 const DAILY = [
   { id: 'dir', n: 'Direttive', d: 'Missioni guidate che regalano risorse. Riscuotile appena completate: seguono quasi le stesse mosse del piano.' },
-  { id: 'rew', n: 'Ricompense', d: 'Se nel menu compare Ricompense, c\'è un evento: apri e ritira i premi gratuiti.' },
+  { id: 'rew', n: 'Ricompense', d: 'Se nel menu compare Ricompense, c\'è un evento: ogni giorno arriva Tritium e sblocca premi gratuiti. Vanno ritirati prima che finisca.' },
   { id: 'exp', n: 'Spedizioni', d: 'Portano risorse, navi, oggetti e Materia Oscura. Manda cargo pesanti, una sonda e una nave da combattimento alla posizione 16.' },
   { id: 'far', n: 'Inattivi', d: 'Spia e raccogli dai giocatori (i) e (I) vicini senza flotta né difese.' },
   { id: 'dis', n: 'Scoperta forme di vita', d: 'Dalla Galassia, simbolo del DNA. Serve la ricerca Inviati intergalattici.' },
