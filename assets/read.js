@@ -152,12 +152,13 @@
   function local(u) { try { const x = new URL(String(u || '').replace(/&amp;/g, '&'), location.href); return x.origin === location.origin && x.pathname === location.pathname ? x.search.slice(1) : ''; } catch (e) { return ''; } } // solo indirizzi del gioco
   function plain(q) { return fetch(`${location.pathname}?${q}`, { credentials: 'same-origin' }).then(x => x.text()); } // come aprire la pagina a mano
   // Paga con metà delle scorte al massimo, prima il cristallo che di solito avanza. Mai Onore, mai Materia Oscura.
-  function payment(price, planets, mult) {
+  function payment(price, planets, mult, keep) { // keep = quanto deve restare su ogni pianeta; un pianeta che manca non paga
     const body = { 'bid[honor]': 0 }; let left = price;
     for (const id of Object.keys(planets)) for (const k of ['metal', 'crystal', 'deuterium']) body[`bid[planets][${id}][${k}]`] = 0;
-    const all = k => Object.values(planets).reduce((a, p) => a + (Number(p.input?.[k]) || 0) * mult[k], 0); // si paga con ciò che abbonda
-    for (const k of ['metal', 'crystal', 'deuterium'].sort((a, b) => all(b) - all(a))) for (const [id, p] of Object.entries(planets).sort((a, b) => (b[1].input?.[k] || 0) - (a[1].input?.[k] || 0))) {
-      if (left <= 0) break; const n = Math.min(Math.ceil(left / mult[k]), Math.floor((Number(p.input?.[k]) || 0) / 2)); if (n > 0) { body[`bid[planets][${id}][${k}]`] = n; left -= n * mult[k]; }
+    const free = (id, k) => { const n = Number(planets[id].input?.[k]) || 0; return Math.max(0, Math.floor(Math.min(n / 2, keep ? n - (keep[id]?.[k] ?? Infinity) : n))); };
+    const ids = Object.keys(planets), all = k => ids.reduce((a, id) => a + free(id, k) * mult[k], 0); // si paga con ciò che abbonda
+    for (const k of ['metal', 'crystal', 'deuterium'].sort((a, b) => all(b) - all(a))) for (const id of ids.sort((a, b) => free(b, k) - free(a, k))) {
+      if (left <= 0) break; const n = Math.min(Math.ceil(left / mult[k]), free(id, k)); if (n > 0) { body[`bid[planets][${id}][${k}]`] = n; left -= n * mult[k]; }
     }
     return left > 0 ? null : body;
   }
@@ -196,10 +197,11 @@
         const num0 = n => Math.floor(Number(String(pick(t, n) || '').replace(/"/g, ''))) || 0, min = Number(d.querySelector('.auction_info')?.textContent.match(/(\d+)\s*m/)?.[1]) || 0, mine = num0('auctionId') > 0 && num0('auctionId') === num0('AuctionIdOflastPlayerBid') ? num0('playerBid') : 0; // un'offerta di un'asta passata non conta
         const cur = digits(d.querySelector('.currentSum')), ask = Math.max(1000, digits(d.querySelector('.js_price')), cur + 1000), planets = json(t, 'planetResources'), mult = json(t, 'multiplier'); let value = full;
         if (value) { const n = (Array.isArray(bag) ? bag : Object.values(bag || {})).reduce((a, x) => a + (good(x.imageLarge)?.[0] === b[0] ? Number(x.amount) || 0 : 0), 0); value *= [1, 1, .5, .25][n] || 0; } // le copie già in magazzino abbassano il tetto
-        const top = Math.floor(Math.min(value * .4, hour * 2, b ? mine0(b) : 0)); // al massimo il 40% di quello che rende
+        const keep = at.length > 21 ? {} : null; for (let i = 21; i + 1 < at.length; i += 2) { const c = String(at[i + 1]).padStart(9, '0'); keep[at[i]] = Object.fromEntries(['metal', 'crystal', 'deuterium'].map((k, j) => [k, Number(c.slice(j * 3, j * 3 + 2)) * 10 ** Number(c[j * 3 + 2])])); }
+        const top = Math.floor(Math.min(value * .4, hour, b ? mine0(b) : 0, mine + (at[20] ?? Infinity))); // al massimo il 40% di quello che rende, un'ora di produzione e quello che resta della spesa del giorno
         res.left = min || 1; res.good = value > 0 ? 1 : 0; res.mine = mine; res.top = top; res.lead = first ? 1 : 0; if (value && ask > top && !first) res.out = 1;
-        // si parte negli ultimi minuti, un po' sopra il minimo per non inseguire ogni ritocco, con un salto più deciso nel finale; chi ha già offerto paga solo la differenza
-        if (value && !first && min <= 12 && planets && mult && ask <= top) { let total = Math.min(top, ask + Math.floor(min <= 5 ? Math.min(ask * 2, (top - ask) * .15) : Math.min(ask, (top - ask) * .05))), body = payment(total - mine, planets, mult); if (!body) { total = ask; body = payment(total - mine, planets, mult); } if (body && !over()) { await act('auctioneerSubmitBid', body); res.bid = total; res.mine = total; res.lead = 1; } else if (!body) res.poor = ask; }
+        // si offre solo nel finale: prima si alza il prezzo e basta, e chi perde non riavrà niente; chi ha già offerto paga solo la differenza
+        if (value && !first && min <= 5 && planets && mult && ask <= top) { let total = Math.min(top, ask + Math.floor(Math.min(ask * 2, (top - ask) * .15))), body = payment(total - mine, planets, mult, keep); if (!body) { total = ask; body = payment(total - mine, planets, mult, keep); } if (body && !over()) { await act('auctioneerSubmitBid', body); res.bid = total; res.paid = total - mine; res.mine = total; res.lead = 1; } else if (!body) res.poor = ask; }
       }
     } catch (e) { res.no = [res.no, `asta: ${String(e.message).slice(0, 110)}`].filter(Boolean).join('; '); }
     if (what & 4 && !over()) { // potenziamenti sulla miniera più ricca, acceleratori sul lavoro più lungo
