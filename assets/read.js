@@ -727,7 +727,17 @@
     const text = e => (e?.textContent || '').replace(/\s+/g, ' ').trim(), tip = e => { const d = dom(e.dataset.tooltipTitle || e.getAttribute('title') || ''); return text(d.body).split('|')[0].trim(); };
     const comp = a => { try { const u = new URL(a.href); return (u.searchParams.get('component') || '') + (u.searchParams.get('action') || ''); } catch (e) { return ''; } }, here = new URLSearchParams(location.search), now = (here.get('component') || '') + (here.get('action') || '');
     // fermo il tocco: per il gioco un tocco "fuori" chiude la finestra appena aperta
-    const key = (up, src, name, on) => { const b = el('button', '', up); b.type = 'button'; b.textContent = name; if (on) b.className = 'on'; b.onclick = e => { e.stopPropagation(); menu.hidden = true; src.click(); }; b.src = src; return b; };
+    // Il gioco ricrea alcuni pezzi dopo il caricamento (Direttive, messaggi): premo sempre il tasto che c'è adesso, mai una copia staccata.
+    const current = src => src.isConnected ? src : (src.id && document.getElementById(src.id)) || [...document.querySelectorAll(src.tagName + '[href]')].find(a => a.href === src.href) || (src.classList[0] && document.querySelector('.' + CSS.escape(src.classList[0]))) || src;
+    const press = src => {
+      const a = current(src); if (!a.matches('a.overlay, button.overlay')) { a.click(); return; }
+      // una finestra non deve mai diventare una pagina bianca: blocco il collegamento e, se il gioco non l'ha presa in carico, la apro io con la sua stessa funzione
+      const real = window.openOverlay, stop = e => e.preventDefault(); let done = false; if (typeof real !== 'function') return;
+      window.openOverlay = function (...x) { done = true; return real.apply(this, x); }; a.addEventListener('click', stop);
+      try { a.click(); } finally { window.openOverlay = real; a.removeEventListener('click', stop); }
+      if (!done) real(a.getAttribute('href') || a.dataset.target, { title: a.dataset.overlayTitle || tip(a) || text(a), zIndex: 4000 });
+    };
+    const key = (up, src, name, on) => { const b = el('button', '', up); b.type = 'button'; b.textContent = name; if (on) b.className = 'on'; b.onclick = e => { e.stopPropagation(); menu.hidden = true; press(src); }; b.src = src; return b; };
     const page = document.getElementById('pageContent'), top = el('nav', 'coachTop'), sub = el('nav', 'coachSub'), menu = el('div', 'coachMenu', document.body); menu.hidden = true;
     const open = el('button', '', top); open.type = 'button'; open.textContent = '☰ Menu'; open.onclick = () => { menu.hidden = false; menu.scrollTop = 0; };
     const strip = el('div', '', top), head = el('header', '', menu); head.append('Tutti i tasti del gioco'); const shut = el('button', '', head); shut.type = 'button'; shut.textContent = '✕ Chiudi'; shut.onclick = () => { menu.hidden = true; };
@@ -735,7 +745,7 @@
     const known = [...document.querySelectorAll('#links a[href]')].some(a => comp(a) === now);
     for (const li of document.querySelectorAll('#links li')) {
       const a = li.querySelector('a.menubutton'), c = li.querySelector('.menu_icon a'); if (!a) continue;
-      const name = text(a), extra = c && (comp(c) !== comp(a) || c.href !== a.href), on = comp(a) === now || (extra && comp(c) === now) || (!known && a.classList.contains('selected')), cell = el('div', '', grid);
+      const name = text(a).replace(/^Scanner IA$/, 'Scanner anomalie'), extra = c && (comp(c) !== comp(a) || c.href !== a.href), on = comp(a) === now || (extra && comp(c) === now) || (!known && a.classList.contains('selected')), cell = el('div', '', grid);
       key(cell, a, name, on); key(strip, a, name, on); if (!extra) continue;
       const two = tip(c) || name + ', seconda schermata'; key(cell, c, two);
       if (on) { key(sub, a, name, comp(c) !== now); key(sub, c, two, comp(c) === now); }
@@ -799,7 +809,7 @@
 
   function phone() {
     if (!document.head || !document.body || document.getElementById('coachCss')) return;
-    if (!document.getElementById('pageContent') || !document.getElementById('middle')) { if (/standalone/.test(new URLSearchParams(location.search).get('page')) && !window.coachPilot) lone(); return; }
+    if (!document.getElementById('pageContent') || !document.getElementById('middle')) { if (/^(standalone|ajax|componentOnly)$/.test(new URLSearchParams(location.search).get('page')) && !window.coachPilot) lone(); return; }
     let off = false; try { off = localStorage.getItem('coachDesktop') === '1'; } catch (e) { /* senza memoria: vista telefono */ }
     const css = document.createElement('style'); css.id = 'coachCss';
     if (!off) {

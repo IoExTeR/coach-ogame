@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 120; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 121; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -13,7 +13,7 @@ const I = {
   silo: { n: 'Base missilistica', q: 'b', c: [20000, 20000, 1000], f: 2, p: { shipyard: 1 } },
   depot: { n: 'Deposito dell\'alleanza', q: 'b', c: [20000, 40000, 0], f: 2 },
   dock: { n: 'Porto Spaziale', q: 'b', c: [200, 0, 50], f: 5, p: { shipyard: 2 } }, // non occupa campi
-  scanner: { n: 'Scanner di anomalie interstellari', q: 'b', c: [84, 42, 14], f: 1.5, p: { astro: 5, shipyard: 5, combustion: 1 } }, // costo riferito dai giocatori: la scheda del gioco lo confermerà
+  scanner: { n: 'Scanner di anomalie interstellari', q: 'b', c: [90, 45, 15], f: 1.5, p: { astro: 5, shipyard: 5, combustion: 1 } }, // costo letto dalla scheda del gioco
   terraformer: { n: 'Terraformatore', q: 'b', c: [0, 50000, 100000], f: 2, p: { nanite: 1, energy: 12 } },
   lab: { n: 'Laboratorio di ricerca', q: 'b', c: [200, 400, 200], f: 2 },
   mStore: { n: 'Deposito di metallo', q: 'b', c: [1000, 0, 0], f: 2 },
