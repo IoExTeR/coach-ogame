@@ -306,6 +306,15 @@
     res.menu = [...new Map(L.filter(x => !MENU.includes(x[0])).map(x => [x[0], x[1] || x[0]]).reverse())]; const t = await web('page=ajax&component=announcement&ajax=1').catch(() => ''); let a = t; try { const j = JSON.parse(t); a = j.html || j.content || ''; } catch (e) { /* è già una pagina */ } if (typeof a === 'object') a = Object.values(a).join(' ');
     const b = dom(a); b.querySelectorAll('script, style').forEach(x => x.remove()); res.say = b.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 1200); if (/^(<!|<html)/i.test(a.trim()) && b.querySelector('#links, #menuTable')) res.say = ''; // ha risposto con la pagina intera: nessun avviso
     const x = L.find(x => !MENU.includes(x[0]) && x[2].origin === location.origin && x[2].pathname === location.pathname && /^(ingame|standalone)$/.test(x[2].searchParams.get('page')) && !x[2].searchParams.has('action')); if (x && !over()) { const p = dom(await plain(x[2].search.slice(1))); try { sessionStorage.coachOutline = outline(p.querySelector('#middle') || p.body, x[0]); } catch (e) { /* resta senza pagina */ } }
+    if (!over()) await season(res).catch(() => {});
+  }
+  // Obiettivi di stagione: la scheda del profilo li carica a parte. Solo lettura; la struttura si raccoglie una volta, per leggere anche il resto.
+  // shortcut: nomi e avanzamento si prendono dal testo di ogni riquadro; con una pagina vera davanti si leggono i campi giusti
+  async function season(res) {
+    const u = link(await plain('page=ingame&component=playerprofile'), 'achievementsFetchUrl'); if (!u) return; const j = JSON.parse(await web(u)), h = j?.content?.playerprofile; if (typeof h !== 'string') return;
+    const d = dom(h), box = d.querySelector('[id^="achievementContentList_season"]'), on = !!(box || d.querySelector('[data-achievement-category-id^="season"]')), end = Number(box?.dataset.expiryTimestamp) || 0; d.querySelectorAll('script, style').forEach(x => x.remove());
+    res.goals = { on, end: end > 1e12 ? end : end > 1e9 ? end * 1000 : end ? Date.now() + end * 1000 : 0, L: [...(box || d).querySelectorAll('[id^="achievementOverviewAchievementHolder_"]')].slice(0, 30).map(x => ({ id: x.id.split('_').pop().slice(0, 30), t: x.textContent.replace(/\s+/g, ' ').trim().slice(0, 220) })) };
+    if (on) try { sessionStorage.coachOutline ||= outline(box || d.body, 'stagione'); } catch (e) { /* resta senza pagina */ }
   }
   async function slotPick([pid, slot, want], res) {
     const t = await web(`page=ajax&component=lfresearchlayer&overlay=1&slotNumber=${slot}&planetId=${pid}`), d = dom(t), fit = e => e && Number(e.dataset.slotNumber) === slot && Number(e.dataset.planetId) === pid && !paid(e.outerHTML), a = want && [...d.querySelectorAll('.selectArtifacts')].find(e => Number(e.dataset.technologyId) === want && e.dataset.enabled === 'true' && fit(e)), own = d.querySelector('#selectTechnology'), e = a || own, url = link(t, a ? 'urlSelectArtifacts' : 'urlSelect100'), token = ticket(t);

@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 113; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 114; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -383,9 +383,9 @@ function umbrella(s) {
 }
 // Edifici per chi è in un'alleanza, scelti con il tasto nel Piano (s.ally). Un livello alla volta, solo quando costa al massimo 6 ore di produzione.
 function allyWork(s) {
-  if (!s.ally || !s.p.main) return null; const prod = msu(production(s)), spare = energy(s).made - energy(s).used;
+  if (!(s.ally || s.ward) || !s.p.main) return null; const prod = msu(production(s)), spare = energy(s).made - energy(s).used;
   for (const [id, max, why] of [['dock', 4, 'Recupera una parte delle navi perse in battaglia dal campo relitti.'], ['depot', 3, 'Rifornisce di deuterio le flotte degli alleati ferme da te in difesa: restano più a lungo.']]) {
-    const n = lvl(s, id) + 1; if (n > max || msu(cost(id, n)) > 6 * prod || s.skip?.has(id)) continue;
+    const n = lvl(s, id) + 1; if (n > (s.ally ? max : id === 'dock' ? 2 : 0) || msu(cost(id, n)) > 6 * prod || s.skip?.has(id)) continue;
     const lack = id === 'dock' ? 50 * 2.5 ** (n - 1) - spare : 0; // il Bacino chiede energia libera per partire
     return { n: I[id].n, why, t: { ...(lack > 0 ? { sat: lvl(s, 'sat') + Math.ceil(lack / satEnergy(s)) } : {}), [id]: n } };
   }
@@ -776,14 +776,15 @@ function rivals(s, scan, u = {}, skip = new Set(), count = 5, who) {
   }
   return out.sort((a, b) => b.score - a.score).slice(0, count);
 }
-function dangers(s, scan, u = {}, count = 4) {
+// pts: punti che avrò, per vedere in anticipo chi potrà attaccarmi quando la protezione cala.
+function dangers(s, scan, u = {}, count = 4, pts = scan?.me.pts, min = scan?.me.mil) {
   const from = coord(s.p.coord); if (!scan || !from) return [];
-  const k = shielded(scan, u), seen = {};
+  const k = outlaw(scan) ? 0 : protection(pts, u), seen = {};
   for (const [g, sy, p, i] of scan.ps) {
-    const x = scan.pl[i]; if (g !== from[0] || x[0] === scan.me.id || /[ivba]/i.test(x[2]) || (scan.me.al && x[9] === scan.me.al) || !(x[7] > 0) || (k && x[4] > scan.me.pts * k)) continue;
-    const d = ring(sy, from[1], u); if (d <= 60 && (!seen[i] || d < seen[i].d)) seen[i] = { name: x[1], at: `${g}:${sy}:${p}`, d, rank: x[3], mil: x[6], ships: x[7] };
+    const x = scan.pl[i]; if (g !== from[0] || x[0] === scan.me.id || /[ivba]/i.test(x[2]) || (scan.me.al && x[9] === scan.me.al) || !(x[7] > 0) || (k && x[4] > pts * k)) continue;
+    const d = ring(sy, from[1], u); if (d <= 60 && (!seen[i] || d < seen[i].d)) seen[i] = { name: x[1], at: `${g}:${sy}:${p}`, d, rank: x[3], pts: x[4], al: x[9], mil: x[6], ships: x[7] };
   }
-  return Object.values(seen).filter(x => x.mil > scan.me.mil).sort((a, b) => b.mil / (b.d + 5) - a.mil / (a.d + 5)).slice(0, count);
+  return Object.values(seen).filter(x => x.mil > min).sort((a, b) => b.mil / (b.d + 5) - a.mil / (a.d + 5)).slice(0, count);
 }
 // Ruoli delle colonie, nell'ordine in cui conviene fondarle. Provato con le regole dell'universo Dawn, pianeta per pianeta: unire metallo e cristallo rende circa il 20% in più che tutte in posizione 8.
 const ROLES = { metal: { n: 'Metallo e spazio', pos: [8, 9, 7], t: 'più metallo e più campi' }, crystal: { n: 'Cristallo ed energia', pos: [1, 2, 3], t: 'più cristallo, e i satelliti rendono quasi il doppio' }, deut: { n: 'Deuterio', pos: [15, 14, 13], t: 'il carburante della flotta' } };
@@ -821,11 +822,13 @@ function heroFor(role, used) { // il primo libero con quel ruolo, poi i jolly, p
 }
 // Bunker: il pianeta grande lontano dalla folla. Dal sesto pianeta in poi, uno solo, in una galassia confinante (l'universo può essere circolare: la 7 tocca la 1).
 const needsBunker = (scan, own, home, n, u) => n >= 6 && scan.far && (u.galaxies || 1) > 1 && !own.some(x => coord(x) && coord(x)[0] !== coord(home)[0]);
+// La protezione sta per calare, o è già calata: il bunker non aspetta il turno del metallo.
+const thinning = (scan, u = {}) => !!u.newbieProtectionLimit && scan.me?.pts > (u.newbieProtectionHigh || 0) / 2;
 // Sistemi con il posto libero: vicini abbastanza per trasporti economici, lontani abbastanza per un fleetsave lungo, con inattivi intorno e pochi giocatori forti.
 function colonySpots(scan, own, home, n, u = {}, count = 3, astro = 99, shut = {}) { // shut = posizioni rifiutate dal gioco: livello di Astrofisica che non è bastato
   const h = coord(home); if (!scan || !h) return [];
-  const N = u.systems || 499, G = u.galaxies || 1, role = nextRole(own.filter(x => x !== home).map(x => coord(x)?.[2]), Math.max(astro, 2 * n - 3), shut), group = ROLES[role].pos.filter(p => reach(p, Math.max(astro, 2 * n - 3), shut));
-  const taken = new Set([...scan.ps, ...(scan.far || []), ...own.map(coord).filter(Boolean)].map(x => `${x[0]}:${x[1]}:${x[2]}`)), mine = own.map(coord).filter(Boolean), out = [], bunker = role === 'metal' && needsBunker(scan, own, home, n, u);
+  const N = u.systems || 499, G = u.galaxies || 1, role = nextRole(own.filter(x => x !== home).map(x => coord(x)?.[2]), Math.max(astro, 2 * n - 3), shut), group = ROLES[role === 'metal' || thinning(scan, u) && needsBunker(scan, own, home, n, u) ? 'metal' : role].pos.filter(p => reach(p, Math.max(astro, 2 * n - 3), shut));
+  const taken = new Set([...scan.ps, ...(scan.far || []), ...own.map(coord).filter(Boolean)].map(x => `${x[0]}:${x[1]}:${x[2]}`)), mine = own.map(coord).filter(Boolean), out = [], bunker = (role === 'metal' || thinning(scan, u)) && needsBunker(scan, own, home, n, u);
   const side = g => ((g - 1 + G) % G) + 1, gals = !bunker ? [h[0]] : u.donutGalaxy === 0 ? [h[0] - 1, h[0] + 1].filter(g => g > 0 && g <= G) : [...new Set([side(h[0] - 1), side(h[0] + 1)])];
   for (const g of gals) {
     const near = bunker ? scan.far.filter(x => x[0] === g).map(x => [x[1], [0, '', x[3] ? '' : 'v', 0, 0, 0, x[4]]]) : scan.ps.filter(x => x[0] === g).map(x => [x[1], scan.pl[x[3]]]);
@@ -1248,4 +1251,4 @@ function expFleet(s, cargoId, cargos, u = {}, spare = {}) {
   sh[cargoId] = Math.max(1, Math.min(cargos, Math.max(Math.ceil((x.points - explore(sh)) / one), Math.ceil(x.find / 4 / room(s, cargoId)))));
   for (const id of ['heavyFighter', 'lightFighter']) { const n = Math.min(spare[id] || 0, Math.floor((x.points - explore(sh)) / explore({ [id]: 1 }))); if (n > 0 && expGain(s, { ...sh, [id]: n }, u) > expGain(s, sh, u)) sh[id] = n; } return sh; // con un'economia lenta non ripagano le perdite
 }
-if (typeof module !== 'undefined') module.exports = { RF, lfWant, lfRace, explore, expGain, expFleet, raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
+if (typeof module !== 'undefined') module.exports = { thinning, allyWork,  RF, lfWant, lfRace, explore, expGain, expFleet, raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
