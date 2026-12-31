@@ -309,4 +309,8 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   assert.deepEqual([E.RF.bomber.gauss, E.RF.bomber.plasmaCannon, E.RF.deathstar.probe, E.RF.deathstar.crawler, E.RF.reaper.battlecruiser], [5, 5, 250, 250, undefined]);
   const f = { cruiser: 100 }, d = { cruiser: 100 }, up = E.simulate({ units: f, b: { cruiser: [.5, .5, .5] } }, { units: d }, 20), tech = E.simulate({ units: f, w: 5, s: 5, a: 5 }, { units: d }, 20); assert(up.win > .9 && Math.abs((up.lostA.cruiser || 0) - (tech.lostA.cruiser || 0)) < 12, 'bonus');
 }
+{ // deuterio oltre il deposito: le ricerche che lo usano costano meno, le altre restano uguali; col deposito mezzo vuoto non cambia niente
+  const s = d => ({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 4, need: { t: {}, why: [], loads: [] }, pool: { prod: [1e5, 5e4, 1e4], res: [1e5, 1e5, 2e5] }, tech: { energy: 4, laser: 5, ion: 2, combustion: 6, impulse: 5, spy: 8, computer: 9, astro: 6, weapon: 3, shield: 3, armour: 3 }, p: { main: true, temp: 67, res: [3e3, 7e4, d], l: { metal: 20, crystal: 18, deut: 9, solar: 18, robot: 6, shipyard: 6, lab: 6, mStore: 7, cStore: 5, dStore: 3, smallCargo: 60, largeCargo: 60, probe: 30, recycler: 20, rocket: 600, lightLaser: 400, heavyLaser: 50, smallDome: 1, largeDome: 1 } } }), pay = (d, id) => E.offers(s(d)).find(x => x.t[id])?.pay;
+  assert(pay(171464, 'combustion') < pay(74000, 'combustion') * .5, 'deuterio fermo'); assert.equal(pay(171464, 'weapon'), pay(74000, 'weapon')); assert.equal(pay(74000, 'combustion'), pay(1000, 'combustion'));
+}
 console.log('OK');

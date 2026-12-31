@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 123; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 124; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -198,13 +198,13 @@ function prices(s) {
 // Deposito pieno: quella miniera non produce più niente, alzarla è una spesa persa finché non si svuota
 const brim = (s, k) => (s.p.res?.[k] || 0) >= caps(s)[k];
 function bestMine(s) {
-  const w = prices(s), v = c => c[0] * w[0] + c[1] * w[1] + c[2] * w[2];
+  const w = prices(s), v = c => c[0] * w[0] + c[1] * w[1] + c[2] * w[2], pays = c => v([c[0], c[1], Math.max(0, c[2] - idle(s))]);
   const now = v(production(s, true)), e = energy(s), per = energyStep(s, v).per;
   const out = MINES.map(id => {
     const n = lvl(s, id) + 1, a = withLevel(s, id, n), short = Math.max(0, energy(a).used - e.used);
-    return { id, n, payback: brim(s, MINES.indexOf(id)) ? 1e6 : (v(cost(id, n)) + short * per) / (v(production(a, true)) - now) };
+    return { id, n, payback: brim(s, MINES.indexOf(id)) ? 1e6 : (pays(cost(id, n)) + short * per) / (v(production(a, true)) - now) };
   });
-  const free = maxCrawlers(s) - (s.p.l.crawler || 0), sum = m => m.reduce((a, x) => a + (I[x.id] ? v(cost(x.id, x.n)) : 0), 0);
+  const free = maxCrawlers(s) - (s.p.l.crawler || 0), sum = m => pays(m.reduce((a, x) => (I[x.id] ? cost(x.id, x.n) : [0, 0, 0]).map((y, i) => y + a[i]), [0, 0, 0]));
   if (free > 0) { // i Crawler si valutano anche quando mancano i requisiti: in simulazione rendono quasi un quinto in più a partita avanzata
     const chain = missing(s, I.crawler.p), n = chain.length ? free : Math.min(20, free), gain = v(production(withLevel(s, 'crawler', (s.p.l.crawler || 0) + n), true)) - now;
     const payback = (sum(chain) + v(cost('crawler', n)) + n * 50 * per) / gain;
@@ -355,7 +355,7 @@ function keepUp(s) { // tutte le proposte di flotta e tecnologie, ognuna con il 
   if (!s.p.main || s.nPlanets < 2 || !s.need) return [];
   const p = s.nPlanets, prod = msu(s.pool?.prod || production(s).map(x => x * (s.emp || 1 + .4 * (p - 1)))), army = msu(worth(Object.fromEntries(FIGHT.map(id => [id, lvl(s, id)])))), able = id => !missing(s, I[id].p || {}).length, off = id => s.skip?.has(I[id].q) || s.skip?.has(id), out = [];
   for (const [id, aim] of Object.entries(paceTech(s))) {
-    const n = lvl(s, id) + 1, c = msu(cost(id, n)), war = ['weapon', 'shield', 'armour'].includes(id); if (off(id) || !able(id)) continue;
+    const n = lvl(s, id) + 1, c = price(s, cost(id, n)), war = ['weapon', 'shield', 'armour'].includes(id); if (off(id) || !able(id)) continue;
     // sotto il livello dei pianeti pesa poco; oltre conta solo la flotta che migliora: con tante navi un livello in più vale quanto quelle che sostituisce
     const pay = Math.min(n <= aim ? c / prod * WEIGH.tech : 1e9, army > 0 ? c / (army * (war ? .02 : .012) / (1 + .1 * n)) * WEIGH.tech : 1e9);
     if (pay < 1e8) out.push({ pay, n: `Tecnologie da ${p} pianeti`, why: 'Armi, scudi, corazze e motori salgono insieme ai pianeti: una flotta che cresce con tecnologie ferme perde navi per niente.', t: { [id]: n } });
@@ -363,7 +363,7 @@ function keepUp(s) { // tutte le proposte di flotta e tecnologie, ognuna con il 
   // armi, scudi o navi previste ma ancora chiuse: si apre un requisito alla volta. Pesa tutto il ramo, non solo il primo passo
   if (p > 2) for (const [id, n] of [['weapon', 1], ['shield', 1], ...['cruiser', 'battleship', 'bomber', 'battlecruiser', 'destroyer'].filter(x => s.need.t[x]).map(x => [x, 1])]) {
     if (lvl(s, id) >= n || able(id)) continue; const chain = missing(s, I[id].p), x = chain.find(x => !missing(s, I[x.id].p || {}).length && !off(x.id));
-    if (x) out.push({ pay: chain.reduce((a, x) => a + msu(cost(x.id, x.n)), 0) / prod * WEIGH.road, n: `Verso ${I[id].n}`, why: `Serve per sbloccare ${I[id].n}: la flotta madre cresce con navi di ogni tipo, non solo caccia.`, t: { [x.id]: x.n } });
+    if (x) out.push({ pay: price(s, chain.reduce((a, x) => cost(x.id, x.n).map((v, i) => v + a[i]), [0, 0, 0])) / prod * WEIGH.road, n: `Verso ${I[id].n}`, why: `Serve per sbloccare ${I[id].n}: la flotta madre cresce con navi di ogni tipo, non solo caccia.`, t: { [x.id]: x.n } });
   }
   const share = fleetShare(s), freight = (s.need.hunt || 0) + Math.ceil((s.need.guard || 0) / room(s, 'largeCargo'));
   for (const [id, n] of Object.entries(s.need.t)) {
@@ -419,7 +419,10 @@ const SAFE = .7; // quota della misura piena (che segue miniere e vicini) sotto 
 const hitsOf = (s, part = 1) => HITS * Math.sqrt(s.speed) * (part < SAFE ? 1 : s.dread ?? 1);
 const TRIP = 2; // ore tra andata, ritorno e attesa del raid medio
 const WEIGH = { stage: 30, tech: 25, road: 40, army: 240, info: 25 }; // quanto pesa ogni reparto; "stage" confrontato con 15, 60 e 120 fino a 60 giorni
-const hoursOf = (s, t) => missing(s, t).reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / Math.max(1, (s.p.main && s.loot ? msu(s.loot) : 0) + msu(s.pool?.prod || production(s).map(x => Math.max(0, x) * (s.emp || 1 + .4 * (s.nPlanets - 1)))));
+// Deuterio oltre il deposito: lì la sua miniera è ferma, quindi spenderlo non toglie niente. Le proposte non lo contano nel prezzo; resta fuori mezzo deposito per voli e salvataggi.
+const idle = s => (s.p.main && brim(s, 2) ? Math.max(0, s.p.res[2] - caps(s)[2] / 2) : 0);
+const price = (s, c) => msu([c[0], c[1], Math.max(0, c[2] - idle(s))]);
+const hoursOf = (s, t) => price(s, missing(s, t).reduce((a, x) => (I[x.id] ? cost(x.id, x.n) : [0, 0, 0]).map((v, i) => v + a[i]), [0, 0, 0])) / Math.max(1, (s.p.main && s.loot ? msu(s.loot) : 0) + msu(s.pool?.prod || production(s).map(x => Math.max(0, x) * (s.emp || 1 + .4 * (s.nPlanets - 1)))));
 function offers(s) {
   const out = [], main = s.p.main, off = id => s.skip?.has(I[id].q) || s.skip?.has(id), prod = msu(production(s));
   const add = (pay, g) => { if (g && Object.keys(g.t).length && missing(s, g.t).length) out.push({ ...g, pay }); };
