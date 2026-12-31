@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 111; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 112; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -411,6 +411,7 @@ function beyond(s) {
 // ==== il cervello: un solo decisore per tutto l'impero ====
 // Ogni reparto (tappe, Cargo, flotta, difese, ricerche, stiva) propone una spesa e il suo "pay": in quante ore si ripaga, lo stesso metro delle miniere. Vince il numero più basso, non l'ordine in cui sono scritte.
 const HITS = 3; // attacchi al giorno attesi su un pianeta che conviene derubare, a velocità 1: con flotte più veloci crescono
+const hitsOf = s => HITS * Math.sqrt(s.speed) * (s.dread ?? 1); // dread = quanto del rischio atteso si è visto davvero in questa partita
 const TRIP = 2; // ore tra andata, ritorno e attesa del raid medio
 const WEIGH = { stage: 30, tech: 25, road: 40, army: 240, info: 25 }; // quanto pesa ogni reparto; "stage" confrontato con 15, 60 e 120 fino a 60 giorni
 const hoursOf = (s, t) => missing(s, t).reduce((a, x) => a + (I[x.id] ? msu(cost(x.id, x.n)) : 0), 0) / Math.max(1, (s.p.main && s.loot ? msu(s.loot) : 0) + msu(s.pool?.prod || production(s).map(x => Math.max(0, x) * (s.emp || 1 + .4 * (s.nPlanets - 1)))));
@@ -424,7 +425,7 @@ function offers(s) {
   if (stage) { const h = hoursOf(s, stage.t); add((main || !k) && h <= (stage.h || s.step || STEP) / s.speed ? .1 : h * WEIGH.stage, { ...stage, ...(main ? { k } : {}) }); }
   // difese: valgono i furti che evitano. Più vicini pericolosi, più attacchi attesi
   if (!main || k < 0 || k > 3) {
-    const w = main ? null : wall(s), risk = HITS * Math.sqrt(s.speed) * (.5 + (s.guard?.k ?? 1) / 2), left = main ? shield(s) : w.part < 1 && !off('rocket') && nextWall(s, w);
+    const w = main ? null : wall(s), risk = hitsOf(s) * (.5 + (s.guard?.k ?? 1) / 2), left = main ? shield(s) : w.part < 1 && !off('rocket') && nextWall(s, w);
     if (left) { const loot = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).loot, m = main ? guarded(s) : w; add(24 * m.need / Math.max(1, loot) / risk * gap(m.have, m.need), left); }
   }
   add(s.missiles > 1 ? .2 : 3, umbrella(s)); // missili già ricevuti: subito
@@ -433,7 +434,7 @@ function offers(s) {
     const holds = CARGO.reduce((a, x) => a + lvl(s, x) * room(s, x), 0), c = s.crew && { want: s.crew.want, lack: s.crew.lack - Math.max(0, holds - (s.crew.hold ?? holds)) }; if (c && c.lack > .3 * c.want && // quelli già messi in programma contano
       s.tech.combustion >= 2 && !missing(s, COLONY[0].t).length && !off('smallCargo')) {
       const id = s.tech.combustion >= 6 ? 'largeCargo' : 'smallCargo', n = Math.max(1, Math.min(Math.ceil(c.lack / room(s, id)), Math.floor(2 * prod / msu(cost(id, 1)))));
-      add(msu(cost(id, 1)) / (room(s, id) * 1.3) * 24 / (HITS * Math.sqrt(s.speed)) * gap(c.want - c.lack, c.want), { n: 'Cargo della colonia', why: 'Le servono per mettere in salvo quello che produce e per portarlo dove manca.', t: { [id]: lvl(s, id) + n } });
+      add(msu(cost(id, 1)) / (room(s, id) * 1.3) * 24 / hitsOf(s) * gap(c.want - c.lack, c.want), { n: 'Cargo della colonia', why: 'Le servono per mettere in salvo quello che produce e per portarlo dove manca.', t: { [id]: lvl(s, id) + n } });
     }
     if (s.link > lvl(s, 'lab') && k !== 0) add(hoursOf(s, { lab: s.link }) * 2, { n: 'Laboratorio per la Rete', why: 'La Rete di ricerca intergalattica somma i laboratori dei pianeti: tutte le ricerche durano meno.', t: { lab: s.link } });
     return out;
