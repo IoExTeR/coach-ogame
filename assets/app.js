@@ -181,9 +181,9 @@ function timeResearch(j) {
 const usual = () => { const L = (st.lab || []).filter(x => !x.fast).map(x => x.f).sort((a, b) => a - b); return L.length ? L[L.length >> 1] : 1; };
 const fastLab = (now = Date.now()) => { const x = (st.lab || []).at(-1); return x?.fast && now - x.at < 24 * H ? x.fast : eventOn('research', now) ? .75 : 1; }; // senza misura si stima un quarto in meno
 // Nei giorni veloci la prossima ricerca passa davanti, se si può pagare entro quattro ore. Prima di un evento annunciato non se ne avvia una lunga: partirebbe a velocità normale.
-function labDay(P, i, now = Date.now()) {
+function labDay(P, i, s, now = Date.now()) {
   if (i !== home()) return P; const soon = (eventSoon('research', now) - now) / H, k = P.findIndex(x => I[x.id]?.q === 'r'); if (soon < 6) return P.filter(x => I[x.id]?.q !== 'r' || (x.start || 0) + x.dur <= soon + 1 || (x.start || 0) >= soon);
-  if (fastLab(now) === 1 || k < 1 || (P[k].start || 0) > 4 || st.jobs.some(j => j.q === 'r' && j.end - now > 2 * H)) return P; return [P[k], ...P.slice(0, k), ...P.slice(k + 1)];
+  if (fastLab(now) === 1 || k < 1 || (P[k].start || 0) > 4 || st.jobs.some(j => j.q === 'r' && j.end - now > 2 * H)) return P; const pr = income(s), at = Math.max(s.free?.r || 0, ...P[k].cost.map((c, j) => c > s.p.res[j] ? (c - s.p.res[j]) / Math.max(pr[j], 1e-9) : 0)); return [{ ...P[k], start: at }, ...P.slice(0, k), ...P.slice(k + 1)];
 }
 function planFor(i, count) {
   let s = sim(i); const free = { b: 0, r: 0, s: 0 }, done = {};
@@ -191,7 +191,7 @@ function planFor(i, count) {
     if (j.q !== 'r' && j.pi !== i) continue;
     const h = Math.max(0, j.end - Date.now()) / H; free[j.q] = Math.max(free[j.q], h); done[j.id] = h; s = apply(s, j);
   }
-  s = { ...s, free, done, rspeed: s.rspeed / fastLab() }; const P = plan(s, count); return labDay(count < 20 ? P : allQueues(s, P), i);
+  s = { ...s, free, done, rspeed: s.rspeed / fastLab() }; const P = plan(s, count); return labDay(count < 20 ? P : allQueues(s, P), i, s);
 }
 function save() {
   if (!native) { localStorage.coach = JSON.stringify(st); return; }
@@ -1152,11 +1152,11 @@ function fleetRoad(h) {
 }
 // La strada: ogni tappa ha il suo stato, letto dai livelli di adesso. Le quantità di navi seguono bersagli e produzione, quindi cambiano da sole.
 function roadCard(h, g) {
-  const s = sim(h), L = phasesFor(s), now = L.findIndex(f => missing(s, f.t).length), has = id => id === 'planets' ? st.planets.length : lvl(s, id), part = f => { const e = Object.entries(f.t); return e.length ? e.reduce((a, [id, x]) => a + Math.min(1, has(id) / x), 0) / e.length : 1; };
+  const s = sim(h), L = phasesFor(s), now = L.findIndex(f => missing(s, f.t).length), P = planFor(h, 40), due = id => { const j = st.jobs.find(j => j.id === id && (j.q === 'r' || j.pi === h)), x = P.find(x => x.id === id); return j ? `, in corso fino a ${when(j.end)}` : x ? `, prossimo passo ${x.start < .05 ? 'adesso' : when(Date.now() + x.start * H)}` : ', più avanti'; }, has = id => id === 'planets' ? st.planets.length : lvl(s, id), part = f => { const e = Object.entries(f.t); return e.length ? e.reduce((a, [id, x]) => a + Math.min(1, has(id) / x), 0) / e.length : 1; };
   const own = now >= 0 && g.n === L[now].n, off = !own && g.n ? `<section class="card"><b class="t">Adesso: ${esc(g.n)}</b><p>${esc(g.why || '')}</p><p class="mut">Non è una tappa: è un'occasione o un bisogno di adesso, che rende di più o protegge. Poi si riprende dalla tappa ${now + 1}.</p></section>` : '';
-  return `<p class="mut">Si aggiorna a ogni lettura del gioco. L'ordine è fisso, ma le tappe si riempiono anche in parallelo: miniere, ricerche e pianeti avanzano insieme. Il numero di navi dipende dai bersagli che hai intorno.</p>${off}${L.map((f, k) => {
+  return `<p class="mut">Livelli, orari e percentuali si aggiornano a ogni lettura del gioco. L'ordine delle tappe è fisso, ma si riempiono anche in parallelo: miniere, ricerche e pianeti avanzano insieme. Accanto a ogni voce che manca c'è l'orario previsto; "più avanti" vuol dire che non è tra le prossime 40 mosse. Il numero di navi dipende dai bersagli che hai intorno.</p>${off}${L.map((f, k) => {
     const done = !missing(s, f.t).length, cur = k === now, pc = Math.floor(part(f) * 100), less = Object.entries(PHASES[k].t).filter(([id, x]) => (WARSHIP.test(id) || id === 'largeCargo' || id === 'recycler') && (f.t[id] || 0) < x);
-    return `<details class="card" ${cur ? 'open' : ''}><summary>${done ? '<span class="ok">Fatta</span>&nbsp;' : cur ? '<span style="color:var(--ac)">Ora</span>&nbsp;' : ''}${k + 1}. ${esc(f.n)}${done ? '' : ` <span class="mut">${pc}%</span>`}</summary><p>${esc(f.why)}</p><ul>${Object.entries(f.t).map(([id, x]) => { const q = has(id); return `<li>${id === 'planets' ? `${x} pianeti` : I[id].q === 's' ? `${num(x)} ${unitName(id)}` : `${I[id].n} ${x}`} <span class="${q >= x ? 'ok' : 'mut'}">(${q >= x ? 'fatto' : `ora ${num(q)}`})</span></li>`; }).join('')}</ul>${less.length ? `<p class="mut">Ridotto per la tua partita: ${less.map(([id, x]) => `${unitName(id)} ${num(f.t[id] || 0)} invece di ${num(x)}`).join(', ')}. Salgono quando ci sono bersagli che le ripagano.</p>` : ''}</details>`; }).join('')}`;
+    return `<details class="card" ${cur ? 'open' : ''}><summary>${done ? '<span class="ok">Fatta</span>&nbsp;' : cur ? '<span style="color:var(--ac)">Ora</span>&nbsp;' : ''}${k + 1}. ${esc(f.n)}${done ? '' : ` <span class="mut">${pc}%</span>`}</summary><p>${esc(f.why)}</p><ul>${Object.entries(f.t).map(([id, x]) => { const q = has(id); return `<li>${id === 'planets' ? `${x} pianeti` : I[id].q === 's' ? `${num(x)} ${unitName(id)}` : `${I[id].n} ${x}`} <span class="${q >= x ? 'ok' : 'mut'}">(${q >= x ? 'fatto' : `ora ${num(q)}${id === 'planets' || !I[id] ? '' : due(id)}`})</span></li>`; }).join('')}</ul>${less.length ? `<p class="mut">Ridotto per la tua partita: ${less.map(([id, x]) => `${unitName(id)} ${num(f.t[id] || 0)} invece di ${num(x)}`).join(', ')}. Salgono quando ci sono bersagli che le ripagano.</p>` : ''}</details>`; }).join('')}`;
 }
 // Un nome solo per pianeta, scelto una volta: se poi lo cambi tu resta il tuo.
 function heroes() {

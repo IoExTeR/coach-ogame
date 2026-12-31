@@ -214,6 +214,10 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
   const m = (rocket, missiles) => E.plan({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 3, missiles, tech: { energy: 2, laser: 3, combustion: 5, impulse: 3, spy: 5, computer: 6, armour: 4, astro: 5 }, p: { main: true, temp: 67, l: { metal: 16, crystal: 15, deut: 11, solar: 19, mStore: 6, cStore: 5, dStore: 3, robot: 5, shipyard: 5, lab: 4, smallCargo: 60, probe: 7, rocket, lightLaser: 10 }, res: [3e5, 2e5, 1e5] } }, 40).findIndex(x => x.id === 'silo');
   assert((m(35, 1) < 0 || m(35, 1) > 15) && m(35, 2) >= 0 && m(35, 2) < 5 && m(300, 1) >= 0 && m(300, 1) < 15, [m(35, 1), m(35, 2), m(300, 1)].join());
 }
+{ // dati veri: laboratorio vuoto e cristallo fermo, la ricerca della tappa costa 20 minuti di metallo e non deve restare dietro a cargo e miniere; se il cristallo manca aspetta
+  const at = (crystal, r = 0) => E.plan({ speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 4, free: { b: 0, r, s: 0 }, need: { t: { smallCargo: 200 }, why: [], now: [], loads: [], one: 4e5, hunt: 0, slots: 10 }, tech: { energy: 4, laser: 5, ion: 2, combustion: 7, impulse: 5, spy: 6, computer: 9, armour: 4, weapon: 4, shield: 4, astro: 5 }, p: { main: true, temp: 67, l: { metal: 18, crystal: 17, deut: 9, solar: 20, mStore: 6, cStore: 6, dStore: 5, robot: 6, shipyard: 6, lab: 6, smallCargo: 60, largeCargo: 15, probe: 12, recycler: 3, rocket: 120, lightLaser: 80, lightFighter: 40 }, res: [2023, crystal, 191698] } }, 20).findIndex(x => x.id === 'spy');
+  assert(at(230549) === 0 && at(5000) !== 0 && at(230549, 3) !== 0, [at(230549), at(5000), at(230549, 3)].join());
+}
 { // sonde necessarie: regola del gioco, sonde - differenza²: 2 flotta, 3 difese
   assert.deepEqual([[3, 1, 1], [7, 1, 1], [12, 1, 1], [19, 1, 1], [1, 1, 1], [3, 0, 1], [6, 0, 1], [5, 0, 0]].map(x => E.probesFor(...x)), [7, 12, 19, 28, 3, 4, 7, 5]);
   for (let d = 0; d < 5; d++) for (let n = 1, k = 0; k < 9; k++) { const f = n - d * d; if (f >= 3) break; const m = E.probesFor(n, f < 2, f < 3); assert(m > n && m <= d * d + 3, `d${d} n${n} m${m}`); n = m; } // sale sempre e non supera mai il numero giusto
@@ -221,7 +225,7 @@ assert.equal(E.expedition(me({}), { topScore: 5e4 }).cargo, 42);
 { // dati veri: il cristallo frena, quindi la sua miniera e le sonde vengono prima dello Spionaggio 6
   const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, blind: 7, need: { t: { smallCargo: 60 }, why: [], now: [], loads: [], one: 4e5, hunt: 0, slots: 10 }, spyAim: 8, tech: { energy: 1, combustion: 5, impulse: 3, spy: 5, computer: 6, armour: 2, astro: 1 }, p: { main: true, temp: 67, l: { metal: 12, crystal: 13, deut: 8, solar: 15, mStore: 5, cStore: 4, dStore: 2, robot: 2, shipyard: 4, lab: 3, smallCargo: 60, probe: 3, rocket: 35, colony: 1 }, res: [52069, 8674, 69508] } };
   const P = E.plan(s, 20), at = (id, n) => { const k = P.findIndex(x => x.id === id && (!n || x.n === n)); return k < 0 ? 99 : k; };
-  assert.equal(P[at('probe')].n, 4); assert(at('probe') < 3 && at('crystal', 14) < at('astro', 3) && at('spy', 6) > at('astro', 3), P.map(x => x.id + x.n).join());
+  assert.equal(P[at('probe')].n, 4); assert(at('probe') < 4 && at('crystal', 14) < at('astro', 3) && at('spy', 6) > at('astro', 3), P.map(x => x.id + x.n).join());
 }
 { // dati veri: il metallo prenotato per passi lontani intanto fa lavorare il laboratorio, ma niente ritarda chi viene prima
   const s = { speed: 10, rspeed: 20, cls: 'collector', goal: 'guided', nPlanets: 1, tech: { energy: 1, combustion: 5, impulse: 2, spy: 4, computer: 6, armour: 2 }, p: { main: true, temp: 67, l: { metal: 12, crystal: 13, deut: 8, solar: 14, mStore: 4, cStore: 4, dStore: 2, robot: 2, shipyard: 3, lab: 3 }, res: [69333, 8207, 52789] } };

@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 110; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 111; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -596,7 +596,7 @@ function sooner(s, st, prod) {
 // shortcut: la produzione di una miniera conta dall'avvio e non dalla fine lavori, da rifinire se i tempi stimati risultano corti
 function plan(s, count) {
   let t = 0, res = [...s.p.res];
-  const free = { b: 0, r: 0, s: 0, ...s.free }, done = { ...s.done }, out = []; let merged = 0;
+  const free = { b: 0, r: 0, s: 0, ...s.free }, done = { ...s.done }, out = [], stage = s.p.main && phasesFor(s).find(f => missing(s, f.t).length); let merged = 0;
   const when = (st, t, res) => { // quando può partire, e quanto dipende solo dalle risorse
     if (st.id === 'colonize') return { c: [0, 0, 0], start: Math.max(t, done.colony || 0, done.astro || 0), money: t };
     const q = I[st.id].q, c = cost(st.id, st.n), prod = income(s);
@@ -615,6 +615,11 @@ function plan(s, count) {
       skip.add(why);
       x = nextStep({ ...s, skip, p: { ...s.p, res } }); y = when(x, t, res);
       if (y.start < w.start - .25) { st = x; w = y; }
+    }
+    // Laboratorio vuoto: la ricerca che manca alla tappa di adesso passa avanti, se la sua risorsa principale è già in magazzino e ritarda la mossa scelta meno di tre quarti d'ora e meno di quanto dura lei. Altrimenti, ricalcolando ogni volta, resterebbe "tra qualche ora" per giorni.
+    if (s.p.main && !s.skip && I[st.id]?.q !== 'r' && free.r <= t && !currentGoal(s).urgent) {
+      const f = stage, x = f && missing(s, f.t).find(x => I[x.id]?.q === 'r'), y = x && x.n === lvl(s, x.id) + 1 && !missing(s, I[x.id].p || {}).length && when(x, t, res);
+      if (y && y.c.every((v, i) => v < Math.max(...y.c) || v <= res[i])) { const m = Math.min(.75, duration(s, x.id, x.n)), pr = income(s), z = when(st, y.start, res.map((v, i) => v + pr[i] * (y.start - t) - y.c[i])); if (y.start - t <= m && z.start - w.start <= m) { st = { ...x, pay: st.pay, why: `Serve per: ${f.n}. Il laboratorio è libero e ritarda poco il resto` }; w = y; } }
     }
     if (st.id === 'colonize') {
       out.push({ ...st, start: w.start, dur: 0, cost: [0, 0, 0] });
