@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 117; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 118; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -765,7 +765,7 @@ function tooStrong(scan, at, u = {}) {
   return !!(x && k && x[0] !== scan.me.id && !/[ivbao]/i.test(x[2]) && (/s/.test(x[2]) || x[4] > scan.me.pts * k));
 }
 // Chi è nella tua lista amici non si spia e non si attacca.
-const friend = (scan, x) => !!x?.[1] && !!scan?.me.pals?.includes(x[1]);
+const friend = (scan, x) => !!x?.[1] && (!!scan?.me.pals?.includes(x[1]) || !!x[9] && !!scan?.me.palAl?.includes(x[9])); // e nemmeno i compagni di alleanza di un amico
 // Un attivo si può attaccare se il gioco lo permette (protezione principianti nei due sensi), non è alleato e ha un punteggio militare non superiore al mio: può rispondere.
 function prey(scan, x, u = {}, { ally = 'none', str = .5 } = {}) { // ally: none = solo senza alleanza, small = anche fino a 5 membri, any = tutti; str = quota massima del mio punteggio militare: con la scelta normale un onorevole (h) vale anche alla pari, perché rende il 75% e punti onore. n e s = debole e forte: il gioco li protegge o fa perdere la protezione a me. o = fuorilegge, senza protezione
   const me = scan.me, mine = protection(me.pts, u), his = protection(x[4], u);
@@ -927,12 +927,14 @@ const lfRace = (cls, fleetBase, planets, me) => cls === 'general' ? 3 : fleetBas
 const LFPICK = [['Inviati intergalattici, solo livello 1 e su un pianeta. Sugli altri: energia'], ['Tutte le risorse, oppure cristallo'], ['Deuterio'], ['Stiva dei cargo', 'Navi trovate nelle spedizioni'], ['Tutte le risorse', 'Risorse trovate nelle spedizioni'], ['Tutte le risorse'], ['Metallo'], ['Tutte le risorse'], ['Costo della Tecnologia dei plasma', 0, 'Incrociatori'], ['Metallo'], ['Cristallo', 'Risorse trovate nelle spedizioni'], ['Tutte le risorse, oppure deuterio', 0, 'Navi da battaglia'], ['Tutte le risorse'], ['Cargo pesanti', 0, 'Incrociatori da battaglia'], ['Materia Oscura dalle spedizioni', 0, 'Bombardieri'], ['Corazzate o navi da battaglia'], ['Costi di costruzione e ricerca'], ['Bonus del Collezionista', 'Bonus dell\'Esploratore', 'Bonus del Generale']];
 
 // ---- alleanze ---- scan.al = [[id, sigla, nome, aperta, posizione, punti, membri, inattivi]], pl[9] = alleanza
-function alliances(scan, homeAt, u = {}, count = 4) {
+// Chi non accetta richieste entra solo su invito: shut = 1 mostra queste, prima quelle dove hai un amico.
+function alliances(scan, homeAt, u = {}, count = 4, shut = 0) {
   const h = coord(homeAt); if (!scan?.al || !h) return [];
   const near = {}; for (const [g, sy, , k] of scan.ps) { const x = scan.pl[k]; if (x[9] && g === h[0] && ring(sy, h[1], u) <= 60 && !/[iv]/i.test(x[2]) && x[0] !== scan.me.id) (near[x[9]] ||= new Set()).add(x[0]); }
-  return scan.al.filter(a => a[3] && a[6] >= 3 && a[7] / a[6] < .5).map(([id, tag, name, , rank, pts, members, idle]) => {
+  const small = {}, pal = {}; for (const x of scan.pl) if (x[9]) { if (x[4] > 0 && x[4] <= scan.me.pts * 4 && !/[ivb]/i.test(x[2])) small[x[9]] = (small[x[9]] || 0) + 1; if (scan.me.pals?.includes(x[1])) pal[x[9]] ||= x[1]; }
+  return scan.al.filter(a => !a[3] === !!shut && a[6] >= 3 && a[7] / a[6] < .5).map(([id, tag, name, , rank, pts, members, idle]) => {
     const n = near[id]?.size || 0, avg = pts / members, hard = avg > Math.max(1, scan.me.pts) * 100;
-    return { id, tag, name, rank, members, idle, near: n, avg, hard, score: Math.min(n, 8) * 1.5 + Math.log10(avg + 1) + Math.min(members, 30) / 10 - idle / members * 6 - (hard ? 3 : 0) };
+    return { id, tag, name, rank, members, idle, near: n, avg, hard, small: small[id] || 0, pal: pal[id] || '', score: (pal[id] ? 100 : 0) + Math.min(n, 8) * 1.5 + Math.log10(avg + 1) + Math.min(members, 30) / 10 - idle / members * 6 - (hard ? 3 : 0) };
   }).sort((a, b) => b.score - a.score).slice(0, count);
 }
 function allies(scan, at, u = {}, count = 3) { // compagni attivi vicini, a cui chiedere una difesa

@@ -314,7 +314,7 @@
   // Lista amici: solo i nomi, per non spiarli né attaccarli mai. La tabella delle richieste in attesa resta fuori.
   // shortcut: si prendono tutti i testi delle celle, e l'app tiene quelli che sono nomi di giocatori; con una pagina vera davanti si legge la colonna giusta
   async function friends(res) {
-    const d = dom(await plain('page=ingame&component=buddies')), t = d.querySelector('#buddylist'); if (!t) { const b = d.querySelector('#buddiescomponent, #middle'); if (b) try { sessionStorage.coachOutline ||= outline(b, 'amici'); } catch (e) { /* resta senza pagina */ } return; }
+    const d = dom(await plain('page=ingame&component=buddies')), t = d.querySelector('table#buddylist, #buddylist table') || [...d.querySelectorAll('table')].find(x => !x.closest('.js_accordion, .js_tabs') && /\[\d+:\d+:\d+\]/.test(x.textContent)); if (!t) { const b = d.querySelector('#buddiescomponent, #middle'); if (b) try { sessionStorage.coachOutline ||= outline(b, 'amici'); } catch (e) { /* resta senza pagina */ } return; }
     res.pals = [...new Set([...t.querySelectorAll('td')].flatMap(x => [x, ...x.querySelectorAll('span, a')]).map(x => x.textContent.replace(/\s+/g, ' ').trim()).filter(x => x && x.length <= 30))].slice(0, 300);
   }
   // Scheda ufficiale (il punto interrogativo) di un edificio, una ricerca o una nave: testo e tabella dei livelli.
