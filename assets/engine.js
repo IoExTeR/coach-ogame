@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 109; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 110; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -962,6 +962,12 @@ function universeTips(u) {
   return t;
 }
 const expeditions = s => (s.tech.astro ? Math.floor(Math.sqrt(s.tech.astro)) : 0) + (s.cls === 'explorer' && s.tech.astro ? 2 : 0);
+// Eventi annunciati sul forum ufficiale: [genere, primo giorno, ultimo giorno]. Si aggiornano con il coach; quelli che il gioco lascia vedere (premi, ricerche veloci, pianeti con oggetti) si riconoscono anche senza calendario.
+// item = pianeti con oggetti, gift = ricompense, research = ricerche veloci, moon = lune più probabili, imp = più contenitori al giorno
+const EVENTS = [['item', '2026-12-28', '2027-01-03'], ['gift', '2026-12-30', '2027-01-08']];
+const EVNAME = { item: 'Pianeti con oggetti in Galassia', gift: 'Ricompense', research: 'Ricerche più veloci', moon: 'Lune più probabili', imp: 'Più contenitori al giorno' };
+const eventOn = (k, at = Date.now(), L = EVENTS) => { const e = L.filter(x => x[0] === k).map(x => [new Date(x[1] + 'T00:00:00').getTime(), new Date(x[2] + 'T23:59:59').getTime()]).filter(x => x[0] <= at && x[1] > at); return e.length ? Math.max(...e.map(x => x[1])) : 0; }; // quando finisce, 0 se non è in corso
+const eventSoon = (k, at = Date.now(), L = EVENTS) => Math.min(Infinity, ...L.filter(x => x[0] === k).map(x => new Date(x[1] + 'T00:00:00').getTime()).filter(x => x > at));
 const DAILY = [
   { id: 'dir', n: 'Direttive', d: 'Missioni guidate che regalano risorse. Riscuotile appena completate: seguono quasi le stesse mosse del piano.' },
   { id: 'rew', n: 'Ricompense', d: 'Se nel menu compare Ricompense, c\'è un evento: ogni giorno arriva Tritium e sblocca premi gratuiti. Vanno ritirati prima che finisca.' },

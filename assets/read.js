@@ -32,7 +32,7 @@
   }
   if (extra[0] === 9 && window.coachSend) { // ordini senza volo: Mercante, missili, falange, portale, gruppi. Una volta sola per chiave.
     window.coachSend = false; const key = String(extra[2]); try { if (sessionStorage.coachOrder === key) { why('ordine già eseguito'); return 'no'; } sessionStorage.coachOrder = key; } catch (e) { return 'no'; }
-    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick, 10: arena, 11: gifts }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
+    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick, 10: arena, 11: gifts, 12: hunt, 13: news }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
     let left = false; const finish = o => { if (left) return; left = true; try { sessionStorage.coachSpecial = JSON.stringify(o); } catch (e) { /* resta senza esito */ } location.replace(`${location.pathname}?page=ingame&component=overview`); };
     const res = {}; setTimeout(() => finish({ ...res, no: res.no || 'il gioco risponde troppo lentamente' }), 14000); // l'app aspetta 20 secondi
     run(extra.slice(3), res, () => left).then(() => finish(res)).catch(e => finish({ ...res, no: String(e?.message || 'il gioco non ha risposto').slice(0, 120) })); return 'via';
@@ -284,6 +284,8 @@
     const LIKE = [/spazi pianeta/i, /amplificatore di risorse/i, /amplificatore di (metallo|cristallo|deuterio)/i, /materia oscura/i, /pacchetto|metallo|cristallo|deuterio|risorse/i, /slot|posti/i, /kraken|newtron|detroid/i], rank = n => (LIKE.findIndex(r => r.test(n)) + 1) || 99;
     const t = await plain('page=ingame&component=rewarding&tab=rewards&tier=1'), d = dom(t), link = (x, n) => { const m = x.match(new RegExp(`${n}["']?\\s*[:=]\\s*["']([^"']+)["']`))?.[1], u = m && new URL(m.replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href); return u && u.origin === location.origin && u.pathname === location.pathname ? u : null; };
     let token = ticket(t); const load = link(t, 'urlFetchRewards'), tiers = [...d.querySelectorAll('#rewardings .tierlist [data-tier]')].map(x => Number(x.dataset.tier)).filter(x => x > 0); if (!load || !token || !tiers.length) strange(d, 'ricompense', 'pagina', t); let last = '';
+    // i compiti del giorno: si leggono per mostrarli, il coach fa già da sé quelli che coincidono con il suo lavoro
+    const job = link(t, 'urlFetchTasks'); if (job) { const j = JSON.parse(await web(`${job.search.slice(1)}&token=${token}`)); token = j.newAjaxToken || token; const p = dom(String(j.content?.[j.target] || '')); res.tasks = [...p.querySelectorAll('.rewardlist-item')].map(x => [x.querySelector('h3'), ...x.querySelectorAll('p')].map(y => y?.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean).join('. ').slice(0, 160)).filter(Boolean).slice(0, 12); res.trit = digits(p.querySelector('.tritiumamount')); }
     for (const tier of tiers) {
       if (over()) return; const j = JSON.parse(await web(`${load.search.slice(1)}&tier=${tier}&token=${token}`)); token = j.newAjaxToken || token; const h = last = String(j.content?.[j.target] || ''), p = dom(h), send = link(h, 'urlSubmitReward') || link(t, 'urlSubmitReward');
       const all = [...p.querySelectorAll('.normalRewards .singleReward')].map(x => ({ id: x.dataset.id, n: (x.querySelector('h3, .name, img[alt]')?.textContent.trim() || x.querySelector('img[alt]')?.alt || x.textContent).replace(/\s+/g, ' ').trim().slice(0, 60), open: !x.hasAttribute('disabled') && !!x.querySelector('.select-button') })); (res.tiers ||= []).push([tier, all.length, all.filter(x => x.open).length]);
@@ -291,6 +293,19 @@
       const y = JSON.parse(await web(send.search.slice(1), { selectedReward: best.id, selectedTier: tier, token })); token = y.newAjaxToken || token; if (y.status === 'success') (res.got ||= []).push(best.n || 'premio'); else res.no = `grado ${tier}: ${String(y.errors?.[0]?.message || y.message || 'non accettato').slice(0, 90)}`;
     }
     if (!(res.tiers || []).some(x => x[1])) { try { strange(dom(last), 'ricompense', 'premi', last); } catch (e) { res.no = res.no || 'non riconosco ancora i premi in questa pagina'; } }
+  }
+  // Pianeti evento: stanno alla posizione 17 e il gioco dice se si possono attaccare.
+  async function hunt([g, y, n, max], res, over) {
+    res.odd = []; for (let k = 0; k < n && !over(); k++) { const at = (y - 1 + k) % max + 1, j = JSON.parse(await web('page=ingame&component=galaxy&action=fetchSolarSystemData&asJson=1', { galaxy: g, system: at })); if (!j.system) throw new Error('Galassia non letta'); res.n = k + 1;
+      const r = Object.values(j.system.galaxyContent || {}).find(r => Number(r.position) === 17), p = [].concat(r?.planets || []).find(p => Number(p.planetType) === 1); if (p) res.odd.push([g, at, (p.availableMissions || []).some(m => Number(m.missionType) === 1) ? 1 : 0, String(p.planetName || '').slice(0, 40)]); }
+  }
+  // Novità del gioco: avvisi pubblicati e voci di menu mai viste. Legge e basta; di una pagina nuova raccoglie la struttura.
+  async function news(_, res, over) {
+    const MENU = ['overview', 'supplies', 'lfbuildings', 'lfresearch', 'lfsettings', 'facilities', 'trader', 'research', 'shipyard', 'defenses', 'fleetdispatch', 'movement', 'galaxy', 'empire', 'alliance', 'combatsim', 'officersmess', 'shop', 'rewarding', 'resourcesettings', 'technologytree', 'characterclassselection', 'highscore', 'messages', 'notices', 'preferences', 'payment', 'buddies', 'search', 'support', 'logout', 'productionqueue', 'playerprofile', 'eventlist', 'ipioverview', 'ruleslayer', 'serversettings', 'jumpgate', 'phalanx', 'changenick', 'chat'];
+    const d = dom(await plain('page=ingame&component=overview')), L = [...d.querySelectorAll('#links a[href*="component="], #menuTable a[href*="component="]')].map(a => { const u = new URL(a.getAttribute('href'), location.href); return [u.searchParams.get('component'), a.textContent.replace(/\s+/g, ' ').trim().slice(0, 40), u]; }); if (!L.length) throw new Error('menu non letto');
+    res.menu = [...new Map(L.filter(x => !MENU.includes(x[0])).map(x => [x[0], x[1] || x[0]]).reverse())]; const t = await web('page=ajax&component=announcement&ajax=1').catch(() => ''); let a = t; try { const j = JSON.parse(t); a = j.html || j.content || ''; } catch (e) { /* è già una pagina */ } if (typeof a === 'object') a = Object.values(a).join(' ');
+    const b = dom(a); b.querySelectorAll('script, style').forEach(x => x.remove()); res.say = b.body.textContent.replace(/\s+/g, ' ').trim().slice(0, 1200); if (/^(<!|<html)/i.test(a.trim()) && b.querySelector('#links, #menuTable')) res.say = ''; // ha risposto con la pagina intera: nessun avviso
+    const x = L.find(x => !MENU.includes(x[0]) && x[2].origin === location.origin && x[2].pathname === location.pathname && /^(ingame|standalone)$/.test(x[2].searchParams.get('page')) && !x[2].searchParams.has('action')); if (x && !over()) { const p = dom(await plain(x[2].search.slice(1))); try { sessionStorage.coachOutline = outline(p.querySelector('#middle') || p.body, x[0]); } catch (e) { /* resta senza pagina */ } }
   }
   async function slotPick([pid, slot, want], res) {
     const t = await web(`page=ajax&component=lfresearchlayer&overlay=1&slotNumber=${slot}&planetId=${pid}`), d = dom(t), fit = e => e && Number(e.dataset.slotNumber) === slot && Number(e.dataset.planetId) === pid && !paid(e.outerHTML), a = want && [...d.querySelectorAll('.selectArtifacts')].find(e => Number(e.dataset.technologyId) === want && e.dataset.enabled === 'true' && fit(e)), own = d.querySelector('#selectTechnology'), e = a || own, url = link(t, a ? 'urlSelectArtifacts' : 'urlSelect100'), token = ticket(t);
@@ -414,7 +429,7 @@
     const n = box.querySelector('.level')?.textContent.match(/\d+/);
     if (end && Number(end[1]) + 2 < sNow && reload(q + end[1])) return null;
     if (!(end && id && n) && box.querySelector('time, .countdown, [onclick*="cancel"]')) continue; // lavoro in corso ma scritto in un modo che non conosco
-    out.queues[q] = end && id && n && IDS[id[1]] ? { id: IDS[id[1]], n: Number(n[0]), left: Number(end[1]) - sNow } : null;
+    out.queues[q] = end && id && n && IDS[id[1]] ? { id: IDS[id[1]], n: Number(n[0]), left: Number(end[1]) - sNow, span: Number(end[1]) - Number(box.innerHTML.match(/data-start="(\d+)"/)?.[1]) || 0 } : null;
   }
 
   // fine dei lavori delle forme di vita, edifici e ricerca: serve per gli acceleratori
@@ -429,7 +444,7 @@
     if (!id || out.queues[q]) continue;
     const e = Number(li.dataset.end || li.querySelector('[data-end]')?.dataset.end), span = e - Number(li.dataset.start || li.querySelector('[data-start]')?.dataset.start), left = e - sNow;
     const n = q === 's' ? num('.targetamount') - num('.amount') : num('.targetlevel') || num('.level') + 1;
-    if (n > 0) out.queues[q] = { id, n, left: left > 0 && left <= (span || 0) + 60 ? left : 60 }; // orologio non credibile: resta in corso finché la pagina lo mostra
+    if (n > 0) out.queues[q] = { id, n, left: left > 0 && left <= (span || 0) + 60 ? left : 60, span: span || 0 }; // orologio non credibile: resta in corso finché la pagina lo mostra
   }
 
   // autopilota: rapporti e Galassia arrivano dopo la pagina, si aspetta che ci siano
@@ -507,7 +522,7 @@
     // simboli accanto ai nomi, dalle classi del gioco (uguali in tutte le lingue): i I v b a o come nei dati pubblici, h onorevole (po), n debole, s forte
     const SIGN = { inactive: 'i', longinactive: 'I', vacation: 'v', banned: 'b', admin: 'a', outlaw: 'o', honorableTarget: 'h', noob: 'n', strong: 's' }, sign = {};
     for (const e of document.querySelectorAll('[id^="galaxyRow"] [class*="status_abbr_"]')) { const k = Number(e.closest('[id^="galaxyRow"]').id.replace('galaxyRow', '')), c = SIGN[e.className.match(/status_abbr_(\w+)/)[1]] || ''; if (k > 0 && k < 16 && !(sign[k] ??= '').includes(c)) sign[k] += c; }
-    out.gal = { g: gx, s: sx, act, deb, sign, busy: [...rows].filter(r => r.childElementCount).map(r => Number(r.closest('[id^="galaxyRow"]').id.replace('galaxyRow', ''))).filter(x => x > 0 && x < 16) };
+    out.gal = { odd: document.getElementById('galaxyRow17planet') ? 1 : 0, g: gx, s: sx, act, deb, sign, busy: [...rows].filter(r => r.childElementCount).map(r => Number(r.closest('[id^="galaxyRow"]').id.replace('galaxyRow', ''))).filter(x => x > 0 && x < 16) };
   }
   const alarm = document.getElementById('attack_alert');
   if (alarm) out.alert = !alarm.classList.contains('noAttack');
