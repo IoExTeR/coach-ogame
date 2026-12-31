@@ -201,7 +201,7 @@
         const top = Math.floor(Math.min(value * .4, hour, b ? mine0(b) : 0, mine + (at[20] ?? Infinity))); // al massimo il 40% di quello che rende, un'ora di produzione e quello che resta della spesa del giorno
         res.left = min || 1; res.good = value > 0 ? 1 : 0; res.mine = mine; res.top = top; res.lead = first ? 1 : 0; if (value && ask > top && !first) res.out = 1;
         // si offre solo nel finale: prima si alza il prezzo e basta, e chi perde non riavrà niente; chi ha già offerto paga solo la differenza
-        if (value && !first && min <= 5 && planets && mult && ask <= top) { let total = Math.min(top, ask + Math.floor(Math.min(ask * 2, (top - ask) * .15))), body = payment(total - mine, planets, mult, keep); if (!body) { total = ask; body = payment(total - mine, planets, mult, keep); } if (body && !over()) { await act('auctioneerSubmitBid', body); res.bid = total; res.paid = total - mine; res.mine = total; res.lead = 1; } else if (!body) res.poor = ask; }
+        if (value && !first && min <= 5 && !(what & 8 && !mine) && planets && mult && ask <= top) { let total = Math.min(top, ask + Math.floor(Math.min(ask * 2, (top - ask) * .15))), body = payment(total - mine, planets, mult, keep); if (!body) { total = ask; body = payment(total - mine, planets, mult, keep); } if (body && !over()) { await act('auctioneerSubmitBid', body); res.bid = total; res.paid = total - mine; res.mine = total; res.lead = 1; } else if (!body) res.poor = ask; }
       }
     } catch (e) { res.no = [res.no, `asta: ${String(e.message).slice(0, 110)}`].filter(Boolean).join('; '); }
     if (what & 4 && !over()) { // potenziamenti sulla miniera più ricca, acceleratori sul lavoro più lungo
