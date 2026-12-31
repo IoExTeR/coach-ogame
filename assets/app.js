@@ -561,6 +561,15 @@ function pilotPick(i) {
   return x;
 }
 // Dopo questo volo resta a terra qualcosa da mettere in salvo? Senza navi il posto di emergenza non serve a niente.
+// Posti che restano liberi per salvare la flotta: uno sempre, e uno per ogni pianeta sotto attacco. Con meno di cinque posti si tiene solo se a terra restano navi.
+const haven = () => !does('save') || slotsMax < 5 ? 0 : Math.max(1, new Set(threats().filter(assault).map(t => t.to)).size);
+// Che cosa occupa i posti flotta, e quanti ne tiene liberi la protezione.
+function slotCard() {
+  decide(); if (!slotsMax) return ''; const now = Date.now(), n = {}, own = (st.events || []).filter(x => !x.foe && x.at > now && (x.back || x.m === 4)).sort((a, b) => a.at - b.at), used = Math.max(0, slotsMax - slotsFree), keep = haven();
+  for (const x of own) { const k = x.m === 1 && /:17$/.test(x.to || '') ? 'Pianeta con oggetti' : FLIGHT[x.m] || 'Altro volo'; n[k] = (n[k] || 0) + 1; }
+  if (used > own.length) n['Altri voli'] = (n['Altri voli'] || 0) + used - own.length;
+  return `<section class="card"><b class="t">Posti flotta: ${used} occupati su ${slotsMax}</b>${Object.keys(n).length ? `<p>${Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}: <b>${v}</b>`).join(' · ')}</p>` : ''}${own[0] ? `<p class="mut">Il prossimo si libera alle ${clock(own[0].at).slice(0, 5)}.</p>` : ''}<p>${!does('save') ? 'Il salvataggio della flotta è spento: nessun posto riservato.' : !keep ? 'Con meno di 5 posti ne tengo uno libero solo quando restano navi a terra.' : slotsFree >= keep ? `Per la protezione ne resta libero almeno ${keep}: può usarlo solo una sonda, per pochi minuti.` : `La protezione ne vuole ${keep} ${keep > 1 ? 'liberi' : 'libero'}: niente nuovi attacchi, trasporti o spedizioni finché non rientra un volo.`}</p></section>`;
+}
 const staying = q => st.planets.reduce((a, _, i) => a + msu(worth(flyable(seat(i)))), 0) - msu(worth(Object.fromEntries([...q.matchAll(/&am(\d+)=(\d+)/g)].map(x => [CODE[x[1]], +x[2]]).filter(x => x[0] !== 'probe')))) > 20000;
 // Volo da far partire: le stesse mosse che il coach propone. urgent = solo il salvataggio da un attacco.
 // Bottino minimo perché un raid valga sonde, posto e tempo. Più basso quando il piano aspetta risorse, più alto quando non mancano.
@@ -593,7 +602,7 @@ function pilotFly(urgent) {
     if (k === 'save' && x.at && !trap && patient(x.at)) { if (threats().some(t => t.to === x.at && holds(t)) && !held('h' + x.at)) { hold('h' + x.at, 60); pilotNote(`Attacco a ${x.at}: in simulazione le difese lo respingono, la flotta resta.`); } continue; }
     const hit = /&mission=1(&|$)/.test(q) && (k === 'pvp' || k === 'raid' || k === 'back' || k === 'acs') && ['galaxy', 'system', 'position'].map(z => q.match(`&${z}=(\\d+)`)?.[1]).join(':'), seen = hit && (st.reports || []).find(r => r.at === hit && !r.moon), risky = hit && !/^Ondata/.test(x.t) && (k !== 'raid' || (!seen && !bare(hit)) || (seen && foeW(seen) > 0 && slotsMax !== 1)), pend = (st.ops || []).filter(o => must(o) && legsOf(o).some(x => !o.s[x.j]));
     if (risky && !(seat(mainFleet()).p.l.probe > 0)) continue; // senza sonde non si può fare la spiata finale: non si parte
-    const last = probeSeats(pend) + (risky ? 1 : 0), war = ['raid', 'spy', 'pvp', 'acs'].includes(k), spare = !does('save') || slotsMax < 2 ? 0 : war && st.planets.length > 1 ? Math.max(1, Math.min(Math.floor(slotsMax / 2), st.planets.filter((_, i) => total(flyable(seat(i)))).length)) : staying(q) ? 1 : 0; // attacchi e spiate lasciano un posto per ogni pianeta con navi da salvare, trasporti e colonie almeno uno in tutto: // la sonda finale vola pochi minuti: contro un inattivo può usare il posto di emergenza
+    const last = probeSeats(pend) + (risky ? 1 : 0), war = ['raid', 'spy', 'pvp', 'acs'].includes(k), spare = !does('save') || slotsMax < 2 ? 0 : war && st.planets.length > 1 ? Math.max(1, haven(), Math.min(Math.floor(slotsMax / 2), st.planets.filter((_, i) => total(flyable(seat(i)))).length)) : Math.max(staying(q) ? 1 : 0, haven()); // attacchi e spiate lasciano un posto per ogni pianeta con navi da salvare, trasporti e colonie almeno uno in tutto: // la sonda finale vola pochi minuti: contro un inattivo può usare il posto di emergenza
     // un pianeta nuovo o un carico per una colonia valgono più di un raid: con uno di questi pronto, raid e spiate gli lasciano il posto
     const first = (k === 'raid' || k === 'spy') && decide().some(y => ['col', 'trans'].includes(kindOf(y)) && (y.y === undefined || x.y === undefined || y.y > x.y) && does(kindOf(y)) && !held('f.' + y.t));
     const rich = k === 'raid' && does('spy') && decide().some(y => y.v === RICH && /^Spia (meglio|ancora)/.test(y.t) && !held('f.' + y.t)) ? 1 : 0; // una sonda sul bersaglio ricco vale più dell'ultimo posto dato a un raid piccolo
@@ -1037,7 +1046,7 @@ function support(now) {
   for (const f of wrecks(now)) {
     const [g, y] = coord(f.to), x = decide().find(x => x.t === `Raccogli i detriti a ${f.to}`), k = 'w' + f.id;
     if (!((st.looked || {})[`${g}:${y}:`] > f.at + 1000)) { if (tour.seen[k]) continue; tour.seen[k] = 1; tour.here = ''; return { go: 'galaxy', cp: +st.planets[planetAt(f.to)].pid, g, s: y }; }
-    if (x && slotsFree > 0 && !held('f.' + x.t)) { const q = queryOf(x).replace('type=N', `type=${now % 1e9}`); tour.pend = { fly: true, q, t: x.t, k: 'deb', pid: q.match(/&cp=(\d+)/)[1] }; tour.here = ''; return { fly: q }; }
+    if (x && slotsFree > new Set(threats().filter(assault).map(t => t.to)).size && !held('f.' + x.t)) { const q = queryOf(x).replace('type=N', `type=${now % 1e9}`); tour.pend = { fly: true, q, t: x.t, k: 'deb', pid: q.match(/&cp=(\d+)/)[1] }; tour.here = ''; return { fly: q }; }
   }
   return null;
 }
@@ -1479,7 +1488,7 @@ function liveHtml() {
   return `<section class="card" aria-live="off"><b class="t"><i class="dot ${dot}" style="display:inline-block;margin-right:6px"></i>${head}</b>
     ${foe ? `<p><b style="color:#ff9b9b">${{ 10: 'Missili contro', 9: 'Attaccano la luna di' }[foe.m] || 'Ti attaccano su'} ${esc(spot(foe.to))} tra ${down(foe.at)}.</b> ${does('save') ? rescue(foe) : 'La protezione è spenta: tocca a te.'}</p>` : ''}
     ${run && L.at(-1)?.p && L.at(-1).at + L.at(-1).p * 1000 > now ? `<p>Pausa per farti seguire: continua tra <b>${down(L.at(-1).at + L.at(-1).p * 1000)}</b>.</p>` : ''}${run ? L.map((x, i) => `<div class="row"><div>${i === L.length - 1 ? `<b class="ok">${esc(x.t)}</b>` : esc(x.t)}</div><div class="mut">${clock(x.at)}</div></div>`).join('') || '<p>Sto aprendo il gioco.</p>' : on ? `<p>${resting() ? `Riparte alle ${wakeAt()}.` : (st.due || 0) > now ? `Prossimo giro tra <b>${down(st.due)}</b>. Prima, se si libera qualcosa.` : 'Il prossimo giro parte a momenti.'}</p>${r ? `<p class="mut">Ultimo giro alle ${clock(r.at).slice(0, 5)}: ${r.pages} pagine guardate, ${r.made ? `${r.made} ${r.made > 1 ? 'cose avviate' : 'cosa avviata'}` : 'niente da avviare'}.${L.length ? ` Ultimo passo: ${esc(L.filter(x => x.t !== 'giro finito').at(-1)?.t || 'nessuno')}.` : ''}</p>` : ''}` : `<p>${a ? `Tocca a te: <b>${esc(a.t)}</b>.` : 'L\'automatico è spento: accendilo in Auto.'}</p>`}</section>
-    ${laneCard()}${native?.share && st.planets.length ? '<section class="card"><button data-do="diag">Manda la situazione a Claude</button><p class="mut">Livelli, risorse, piano, voli e bottini. Nomi e coordinate sono tolti.</p></section>' : ''}<h2>In corso</h2><section class="card">${[...ev, ...jobs].sort((x, y) => x[2] - y[2]).map(([t, d, at]) => `<div class="row"><div>${t}<div class="mut">${d}</div></div><b style="font-variant-numeric:tabular-nums">${down(at)}</b></div>`).join('') || '<p>Nessuna costruzione e nessun volo all\'ultima lettura del gioco.</p>'}</section>`;
+    ${laneCard()}${slotCard()}${native?.share && st.planets.length ? '<section class="card"><button data-do="diag">Manda la situazione a Claude</button><p class="mut">Livelli, risorse, piano, voli e bottini. Nomi e coordinate sono tolti.</p></section>' : ''}<h2>In corso</h2><section class="card">${[...ev, ...jobs].sort((x, y) => x[2] - y[2]).map(([t, d, at]) => `<div class="row"><div>${t}<div class="mut">${d}</div></div><b style="font-variant-numeric:tabular-nums">${down(at)}</b></div>`).join('') || '<p>Nessuna costruzione e nessun volo all\'ultima lettura del gioco.</p>'}</section>`;
 }
 // Che cosa sta aspettando, pianeta per pianeta: senza questo un giro a vuoto sembra un guasto.
 function waitCard() {
