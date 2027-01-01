@@ -90,6 +90,29 @@ class Core {
         @JavascriptInterface public void askListen() { open(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
         @JavascriptInterface public void askSee() { open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
         @JavascriptInterface public void share(String s) { open(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s), "Diagnostica")); }
+        /** Giro automatico: pezzi gia' cifrati dalla pagina, sempre e solo verso ntfy.sh. L'esito torna a mailed(): vuoto se sono partiti tutti. */
+        @JavascriptInterface public void post(String code, String json) {
+            new Thread(() -> {
+                String no = "";
+                try {
+                    org.json.JSONArray a = new org.json.JSONArray(json);
+                    if (!code.matches("c[0-9a-f]{24}") || a.length() > 12) throw new IOException("richiesta non valida");
+                    for (int i = 0; i < a.length(); i++) send(code, a.getString(i).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                catch (IOException | org.json.JSONException e) { no = e instanceof java.net.UnknownHostException ? "internet non disponibile" : String.valueOf(e.getMessage()); }
+                String r = org.json.JSONObject.quote(no);
+                view.post(() -> js("mailed(" + r + ")"));
+            }).start();
+        }
+        private void send(String code, byte[] b) throws IOException {
+            java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL("https://ntfy.sh/" + code).openConnection();
+            h.setConnectTimeout(10000); h.setReadTimeout(15000); h.setDoOutput(true); h.setRequestProperty("Content-Type", "text/plain");
+            try {
+                try (java.io.OutputStream o = h.getOutputStream()) { o.write(b); }
+                int s = h.getResponseCode();
+                if (s != 200) throw new IOException(s == 429 ? "limite giornaliero del servizio raggiunto" : "il servizio risponde " + s);
+            } finally { h.disconnect(); }
+        }
         private void open(Intent i) {
             try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
             catch (ActivityNotFoundException e) { view.post(() -> Toast.makeText(app, "Schermata non disponibile su questo telefono", Toast.LENGTH_LONG).show()); }
