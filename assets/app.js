@@ -214,7 +214,19 @@ function planFor(i, count) {
     if (j.q !== 'r' && j.pi !== i) continue;
     const h = Math.max(0, j.end - Date.now()) / H; free[j.q] = Math.max(free[j.q], h); done[j.id] = h; s = apply(s, j);
   }
-  s = { ...s, free, done, rspeed: s.rspeed / fastLab() }; const P = plan(s, count); return labDay(count < 20 ? P : allQueues(s, P), i, s);
+  s = { ...s, free, done, rspeed: s.rspeed / fastLab() }; const P = plan(s, count); return forced(labDay(count < 20 ? P : allQueues(s, P), i, s), i, s);
+}
+// L'investimento che l'ispettore ha trovato trascurato passa davanti a tutto finché non parte, qualunque regola lo tenesse indietro. Le altre code lavorano solo se non lo ritardano.
+function forced(P, i, s, now = Date.now()) {
+  const f = st.force; if (!f || f.pid !== st.planets[i].pid || f.until < now || f.n !== lvl(s, f.id) + 1 || P[0]?.id === f.id || threatened(i) || missing(s, I[f.id].p || {}).length) return P;
+  const c = cost(f.id, f.n), pr = income(s), start = Math.max(s.free?.[I[f.id].q] || 0, ...c.map((v, k) => v > s.p.res[k] ? (v - s.p.res[k]) / Math.max(pr[k], 1e-9) : 0));
+  return [{ id: f.id, n: f.n, cost: c, dur: duration(s, f.id, f.n), start, pay: f.pay, why: 'Rende più di ogni altra spesa e aspettava da troppo: adesso passa davanti' }, ...P.filter(x => x.id !== f.id || x.n !== f.n)];
+}
+// L'investimento che rende di più su un pianeta, guardato senza i freni del piano, e se il piano lo lascia indietro. Aspettare le risorse è normale; non comparire, o aspettare molto oltre, no. Con meno di 20 passi il piano non aggiunge in fondo la ricerca con un orario che vale solo a risorse libere.
+function neglected(i) {
+  const P = planFor(i, 19), s = { ...sim(i), hold: false }, b = bestMine(s), q = I[b.id]?.q; if (!['b', 'r'].includes(q) || (q === 'r' && i !== home()) || !does(q) || b.n !== lvl(s, b.id) + 1 || settling() || missing(s, I[b.id].p || {}).length || st.jobs.some(j => j.id === b.id && (j.q === 'r' || j.pi === i))) return null;
+  const c = cost(b.id, b.n), pr = income(s), e = energy(withLevel(s, b.id, b.n)); if (c.some((v, k) => v > caps(s)[k]) || e.made < e.used) return null; // prima servono deposito o energia: ci pensa il piano
+  const wait = Math.max(0, ...c.map((v, k) => v > s.p.res[k] ? (v - s.p.res[k]) / Math.max(pr[k], 1e-9) : 0)), x = P.find(x => x.id === b.id && x.n === b.n); return x && x.start <= 2 * wait + 20 / (st.speed || 1) ? null : { ...b, gate: !x || !P.some(y => y.pay < b.payback && y.start < x.start) };
 }
 function save() {
   if (!native) { localStorage.coach = JSON.stringify(st); return; }
@@ -1197,17 +1209,21 @@ function inspect(now) {
       if (go[q]) bad(q + p.pid, 25, `${p.name}: ${n} ferma con ${label(go[q])} pagabile`, () => { clear(p.pid); p.seen = {}; }); // blocchi tolti e pagine rilette da capo
       else if (pile > 6 * hour && P.some(x => I[x.id]?.q === q && x.cost.every((c, k) => c <= p.res[k]))) bad(q + 'x' + p.pid, 45, `${p.name}: ${n} ferma con le risorse per lavorare`, () => { p.push = now + 30 * MINUTE; });
     }
+    // un freno che si apre e si chiude a ogni giro non dura mai abbastanza da essere visto: qui le attese si sommano
+    const b = war || threatened(i) ? null : neglected(i), M = st.miss ||= {}; if (b) { const k = `${p.pid}.${b.id}.${b.n}`, m = M[k] ||= { w: 0, at: now }; m.w += Math.min(30 * MINUTE, now - m.at); m.at = now;
+      if (m.w >= (b.gate ? 20 : 40) * H / (st.speed || 1) && !(st.force?.until > now)) { st.force = { pid: p.pid, id: b.id, n: b.n, pay: b.payback, until: now + 120 * H / (st.speed || 1) }; delete M[k]; st.cures = [{ at: now, t: `${p.name}: ${label(b)} rende più di tutto e veniva rimandato. Adesso passa davanti` }, ...(st.cures || [])].slice(0, 12); } }
     if (pile > 12 * hour && pile > 50000) bad('pile' + p.pid, 60, `${p.name}: ${num(Math.round(pile / 1000) * 1000)} di valore fermi a terra`, () => { p.push = now + 60 * MINUTE; });
     if (crewLack(i) > 2 * production(s).reduce((a, b) => a + Math.max(0, b), 0)) bad('crew' + p.pid, 180, `${p.name}: ancora senza abbastanza Cargo per mettersi in salvo`);
   });
   for (const [k, l] of Object.entries(st.nope || {})) { const x = l.filter(t => now - t < 6 * H); if (x.length) st.nope[k] = x; else delete st.nope[k]; if (x.length >= 3) { const [pid, id] = k.split('.'), p = st.planets.find(p => p.pid === pid); bad('no' + k, 0, `${p?.name || 'Un volo'}: ${I[id]?.n || k.slice(2)} rifiutato ${x.length} volte`, () => { hold(k, 180); if (p) p.seen = {}; }); } }
+  for (const [k, m] of Object.entries(st.miss || {})) if (now - m.at > 24 * H) delete st.miss[k];
   const n = {}; for (const x of st.peeks || []) if (now - x.at < 6 * H) (n[x.to] ||= []).push(x.at);
   for (const [to, l] of Object.entries(n)) if (l.length >= 4 && !(st.hits || []).some(h => h.to === to && h.at > l[0])) bad('spy' + to, 0, `${to}: spiato ${l.length} volte senza attaccare`, () => { (st.rested ||= {})[to] = now + 12 * H; });
   if (does('save') && !war && st.planets.length > 1 && slotsMax >= 4 && slotsFree < 1) bad('slot', 20, 'Nessun posto flotta libero per difendersi');
   if ((st.rounds || []).filter(r => r.late > 0).length >= 3) bad('late', 0, 'Il telefono ritarda i giri: togli i limiti di batteria al coach');
   st.sick = seen; st.audit = { at: now, l: out }; return out;
 }
-const auditCard = () => { const a = st.audit; if (!autoOn() || !a) return ''; return `<h2>Ispettore</h2><section class="card"><b class="t ${a.l.length ? '' : 'ok'}">${a.l.length ? `${a.l.length} ${a.l.length > 1 ? 'cose' : 'cosa'} da sistemare` : 'Tutto in ordine'}</b><p class="mut">Ultimo controllo alle ${clock(a.at).slice(0, 5)}. Cerca code ferme, rifiuti ripetuti, spiate inutili, colonie scoperte e risorse accumulate.</p>${a.l.map(x => `<div class="row"><div>${esc(x.t)}<div class="mut">dalle ${clock(x.at).slice(0, 5)}${x.fix ? `, corretto alle ${clock(x.fix).slice(0, 5)}` : ''}</div></div></div>`).join('')}${st.cures?.length ? `<details><summary>Corretti da solo</summary>${st.cures.map(x => `<div class="row"><div>${esc(x.t)}<div class="mut">${when(x.at)}</div></div></div>`).join('')}</details>` : ''}</section>`; };
+const auditCard = () => { const a = st.audit; if (!autoOn() || !a) return ''; return `<h2>Ispettore</h2><section class="card"><b class="t ${a.l.length ? '' : 'ok'}">${a.l.length ? `${a.l.length} ${a.l.length > 1 ? 'cose' : 'cosa'} da sistemare` : 'Tutto in ordine'}</b><p class="mut">Ultimo controllo alle ${clock(a.at).slice(0, 5)}. Cerca code ferme, investimenti rimandati, rifiuti ripetuti, spiate inutili, colonie scoperte e risorse accumulate.</p>${a.l.map(x => `<div class="row"><div>${esc(x.t)}<div class="mut">dalle ${clock(x.at).slice(0, 5)}${x.fix ? `, corretto alle ${clock(x.fix).slice(0, 5)}` : ''}</div></div></div>`).join('')}${st.cures?.length ? `<details><summary>Corretti da solo</summary>${st.cures.map(x => `<div class="row"><div>${esc(x.t)}<div class="mut">${when(x.at)}</div></div></div>`).join('')}</details>` : ''}</section>`; };
 // Dove sono le navi: il totale conta sempre anche quelle in volo e quelle in costruzione
 const WAR9 = ['lightFighter', 'heavyFighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'reaper', 'deathstar'];
 function whereShips(id) {
