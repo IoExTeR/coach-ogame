@@ -133,7 +133,7 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); openFrom(i); }
     @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); game.saveState(b); }
     @Override protected void onResume() { super.onResume(); resumed = true; visible = true; touched = SystemClock.uptimeMillis(); Ring.stop(this); for (WebView w : windows) w.onResume(); main.removeCallbacks(poll); main.postDelayed(poll, 1000); Updater.check(getApplicationContext(), false, core::load); }
-    @Override protected void onPause() { resumed = false; visible = false; if (Pilot.on(this)) Pilot.soon(this); main.removeCallbacks(poll); for (WebView w : windows) w.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
+    @Override protected void onPause() { core.quiet(); resumed = false; visible = false; if (Pilot.on(this)) Pilot.soon(this); main.removeCallbacks(poll); for (WebView w : windows) w.onPause(); CookieManager.getInstance().flush(); super.onPause(); }
     @Override protected void onDestroy() { core.onBar.remove(bar); refresh = () -> {}; if (coach.getParent() == top) top.removeView(coach); core.detach(this); top.removeAllViews(); for (WebView w : windows) w.destroy(); super.onDestroy(); }
     @Override public void onBackPressed() {
         if (coach.getVisibility() == View.VISIBLE) panel(false); else if (game.canGoBack()) game.goBack(); else if (windows.size() > 1) close(game); else super.onBackPressed();

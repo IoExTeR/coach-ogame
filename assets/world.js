@@ -703,19 +703,44 @@ float a=(smoothstep(.55,1.,r)*step(r,1.)+.12*step(r,1.))*(.75+.25*sin(r*16.-l*20
     head: m => m.box(0, 0, 0, 1.05, .78, .8, WHITE, 0, .86).box(0, .12, .385, .8, .52, .06, [.03, .05, .09], 0).cyl(0, .78, 0, .03, .03, .3, 6, STEEL).ball(0, 1.12, 0, .09, GOLD, 2, -1, 10).box(.55, .25, 0, .1, .3, .3, STEEL).box(-.55, .25, 0, .1, .3, .3, STEEL),
     eye: m => m.ball(0, 0, 0, .1, CYAN, 2, -1, 10), lip: m => m.box(-.5, -.5, 0, 1, 1, .5, CYAN, 2).box(0, -.5, 0, 1, 1, .5, CYAN, 2), arm: m => m.cyl(0, -.55, 0, .07, .09, .55, 8, STEEL).ball(0, -.6, 0, .13, WHITE, 0, -1, 10), ray: m => m.box(0, -.5, 0, 1, 1, 1, CYAN, 2), hot: m => m.box(0, -.5, 0, 1, 1, 1, RED, 2), bar: m => m.box(0, 0, 0, 1, 1, 1, [.25, .6, .9], 1).box(0, 1, 0, 1.06, .03, 1.06, CYAN, 2),
   };
+  // Sigla ed effetti nascono qui, nota per nota: nessun file da scaricare.
+  function soundtrack() {
+    let ac, out, hiss; const on1 = () => { if (ac) return true; try { ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createGain(); out.connect(ac.destination); hiss = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = hiss.getChannelData(0); for (let j = 0; j < d.length; j++) d[j] = Math.random() * 2 - 1; } catch { ac = null; } return !!ac; };
+    const env = (at, v, len) => { const g = ac.createGain(), n = ac.currentTime + at; g.gain.setValueAtTime(.0001, n); g.gain.exponentialRampToValueAtTime(v, n + .015); g.gain.exponentialRampToValueAtTime(.0001, n + len); g.connect(out); return [g, n]; };
+    const tone = (f, at, len, v = .12, type = 'triangle', to) => { const [g, n] = env(at, v, len), o = ac.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, n); if (to) o.frequency.exponentialRampToValueAtTime(to, n + len); o.connect(g); o.start(n); o.stop(n + len + .05); };
+    const noise1 = (at, len, v, f, to) => { const [g, n] = env(at, v, len), s = ac.createBufferSource(), q = ac.createBiquadFilter(); s.buffer = hiss; q.type = 'lowpass'; q.frequency.setValueAtTime(f, n); q.frequency.exponentialRampToValueAtTime(to, n + len); s.connect(q).connect(g); s.start(n, Math.random() * .2); s.stop(n + len + .05); };
+    const coins = n => { for (let j = 0; j < n; j++) { tone(1320, .25 + j * .22, .12, .06, 'square'); tone(1760, .31 + j * .22, .25, .06, 'square'); } }, woosh = at => noise1(at, .7, .12, 300, 3500);
+    const M = {
+      sigla() { const N = [[392, 0], [392, .16], [392, .32], [523, .48], [659, .8], [587, 1.02], [523, 1.18], [784, 1.4]]; for (const [f, at] of N) { const l = at === 1.4 ? 1 : .26; tone(f, at, l, .11, 'sawtooth'); tone(f / 2, at, l, .1); } for (const f of [523, 659]) tone(f, 1.4, 1, .07, 'sawtooth'); for (let j = 0; j < 9; j++) noise1(j * .16, .09, .08, 5000, 2000); noise1(1.4, .8, .12, 7000, 500); },
+      host() { [523, 659, 784].forEach((f, j) => tone(f, j * .1, .4)); },
+      show() { woosh(0); [784, 988, 1175, 1568].forEach((f, j) => tone(f, .25 + j * .09, .5, .08)); },
+      build() { for (const at of [.1, .45, .8]) { tone(210, at, .12, .16, 'square', 120); tone(1900, at, .09, .05, 'square'); } [523, 784].forEach((f, j) => tone(f, 1.15 + j * .12, .4, .09)); },
+      raid() { woosh(0); coins(5); }, res() { woosh(0); coins(4); }, trans() { woosh(0); woosh(.5); tone(440, .9, .3, .07); },
+      battle() { for (let j = 0; j < 9; j++) tone(1500 - j % 3 * 250, .1 + j * .27, .16, .05, 'sawtooth', 220); for (const at of [.9, 2.1, 3.3]) { noise1(at, 1, .3, 900, 60); tone(90, at, .6, .2, 'sine', 35); } },
+      alarm() { for (let j = 0; j < 4; j++) tone(j % 2 ? 660 : 880, j * .3, .28, .09, 'square'); },
+      lost() { [392, 370, 349, 311].forEach((f, j) => tone(f, j * .32, j === 3 ? .9 : .3, .11, 'sawtooth', j === 3 ? 290 : 0)); },
+      chart() { [392, 440, 494, 587, 784].forEach((f, j) => tone(f, j * .13, .25, .09)); },
+    };
+    return { play(k) { if (!on1()) return; ac.resume(); out.gain.cancelScheduledValues(0); out.gain.value = 1; (M[k] || M.host)(); }, cut() { if (!ac) return; out.gain.value = 0; out.disconnect(); out = ac.createGain(); out.connect(ac.destination); }, end() { ac?.close(); ac = null; } };
+  }
   function news(L, opt) {
     close();
     const box = document.createElement('div'); box.id = 'world'; box.className = 'tg'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'TG dell\'Impero');
-    box.innerHTML = `${STYLE}${NEWSCSS}<canvas></canvas><div class="wls"></div><div class="bars">${L.map(() => '<i><u></u></i>').join('')}</div><div class="wt"><div class="logo"><span>TG</span>Impero</div><button data-w="x">Chiudi</button></div><div class="wb"><div class="wi" aria-live="polite"></div><div class="seg"><button data-w="back">Indietro</button><button data-w="play">Pausa</button><button data-w="next" style="border-color:var(--ac)">Avanti</button></div></div>`;
+    box.innerHTML = `${STYLE}${NEWSCSS}<canvas></canvas><div class="wls"></div><div class="bars">${L.map(() => '<i><u></u></i>').join('')}</div><div class="wt"><div class="logo"><span>TG</span>Impero</div><button data-w="snd"></button><button data-w="x">Chiudi</button></div><div class="wb"><div class="wi" aria-live="polite"></div><div class="seg"><button data-w="back">Indietro</button><button data-w="play">Pausa</button><button data-w="next" style="border-color:var(--ac)">Avanti</button></div></div>`;
     document.body.append(box); const $ = s => box.querySelector(s), cv = $('canvas'), info = $('.wi'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches, S = on = { box, raf: 0, fight: true };
     let i = 0, t = 0, stop = calm, last = 0, clock = 0, W, H, res = Math.min(2, devicePixelRatio || 1), slow = 0, set = null, frameN = 0;
     const bars = [...box.querySelectorAll('.bars u')], words = x => x.replace(/<[^>]+>/g, '').length, talk = x => (words(x.t) + words(x.x)) / 17, long = x => Math.min(22, Math.max(6, 3 + talk(x))), btn = k => $(`[data-w=${k}]`);
-    const marks = () => { btn('play').textContent = stop ? 'Riprendi' : 'Pausa'; btn('next').textContent = i === L.length - 1 ? 'Fine' : 'Avanti'; btn('back').disabled = !i; };
+    const A = soundtrack(); let snd = opt?.sound !== false, cue = 0, vid = 0, over = 0, talking = false, mute = !opt?.voice, first = true; // over: quando la voce ha finito questa notizia
+    const hush = () => { clearTimeout(cue); vid++; talking = false; over = 0; opt?.voice?.stop(); A.cut(); };
+    const speak = () => { hush(); if (!snd || stop) return; const x = L[i]; A.play(first ? 'sigla' : x.look.tone === 'bad' && x.look.k === 'show' ? 'lost' : x.look.k); if (!mute) cue = setTimeout(() => opt.voice.say(x, ++vid), first ? 2300 : 450); first = false; };
+    S.spoken = (id, how) => { if (id !== vid) return; talking = how === 'start'; if (how === 'done') over = t; if (how === 'err') { mute = true; opt.voice.lost?.(); } }; S.bye = () => { hush(); A.end(); document.removeEventListener('visibilitychange', away); };
+    const away = () => { if (document.hidden && !stop) { stop = true; hush(); marks(); } }; document.addEventListener('visibilitychange', away);
+    const marks = () => { btn('snd').textContent = snd ? 'Audio sì' : 'Audio no'; btn('snd').setAttribute('aria-pressed', snd); btn('play').textContent = stop ? 'Riprendi' : 'Pausa'; btn('next').textContent = i === L.length - 1 ? 'Fine' : 'Avanti'; btn('back').disabled = !i; };
     function show(k) {
-      if (k >= L.length) return close(); i = Math.max(0, k); t = 0; const x = L[i]; info.className = `wi ${x.look.tone || ''}`; info.scrollTop = 0;
+      if (k >= L.length) return close(); i = Math.max(0, k); t = 0; speak(); const x = L[i]; info.className = `wi ${x.look.tone || ''}`; info.scrollTop = 0;
       info.innerHTML = `<em>${x.tag}</em><b class="h">${x.t}</b><div>${x.x}${x.act ? `<button data-w="act" class="p" style="width:100%">${x.act.t}</button>` : ''}</div>`; bars.forEach((b, j) => { b.style.width = j < i ? '100%' : '0'; }); marks(); if (!S.dead) set = stageFor(x.look); opt?.seen?.(i, L.length);
     }
-    box.addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (!b) return; const k = b.dataset.w; if (k === 'x') return close(); if (k === 'play') { stop = !stop; marks(); } if (k === 'next') show(i + 1); if (k === 'back') show(i - 1); if (k === 'act') { const f = L[i].act.f; close(); f(); } });
+    box.addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (!b) return; const k = b.dataset.w; if (k === 'x') return close(); if (k === 'play') { stop = !stop; t = 0; speak(); marks(); } if (k === 'snd') { snd = !snd; opt?.onSound?.(snd); t = 0; speak(); marks(); } if (k === 'next') show(i + 1); if (k === 'back') show(i - 1); if (k === 'act') { const f = L[i].act.f; close(); f(); } });
     let down = null; cv.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; }); cv.addEventListener('pointerup', e => { if (!down) return; const dx = e.clientX - down[0]; down = null; if (Math.abs(dx) > 40) show(i + (dx < 0 ? 1 : -1)); else show(i + (e.clientX < cv.clientWidth * .3 ? -1 : 1)); });
     gl = cv.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' });
     const fail = () => { S.dead = true; cancelAnimationFrame(S.raf); cv.style.display = 'none'; }; // senza 3D restano le notizie scritte
@@ -762,7 +787,7 @@ float a=(smoothstep(.55,1.,r)*step(r,1.)+.12*step(r,1.))*(.75+.25*sin(r*16.-l*20
     const stageFor = look => (SCENES[look.k] || SCENES.host)(look);
     // Il conduttore: muove la bocca mentre la notizia è da leggere, guarda in giro, sbatte gli occhi.
     function robot(p, s, big) {
-      const x = L[i], speaking = !stop && t > .3 && t < talk(x), mood = x.look.tone, body = PROPS.body && prop('body'), yaw = (big ? 0 : .35) + Math.sin(clock * .7) * .18, bob = Math.sin(clock * 2.1) * .03, M = move(p[0], p[1] + bob, p[2], yaw, 0, s), raw = (g, q) => solid(g, mul(M, q)); raw(body, I4);
+      const x = L[i], speaking = snd && !mute ? talking : !stop && t > .3 && t < talk(x), mood = x.look.tone, body = PROPS.body && prop('body'), yaw = (big ? 0 : .35) + Math.sin(clock * .7) * .18, bob = Math.sin(clock * 2.1) * .03, M = move(p[0], p[1] + bob, p[2], yaw, 0, s), raw = (g, q) => solid(g, mul(M, q)); raw(body, I4);
       const nod = speaking ? Math.sin(clock * 6) * .05 : 0, head = mul(move(0, .92, 0, Math.sin(clock * .9) * .15, nod), I4), on2 = (g, q) => raw(g, mul(head, q)); on2(prop('head'), I4);
       const blink = (clock % 3.7) < .12 ? .12 : 1; for (const e of [-1, 1]) on2(prop('eye'), stretch(move(e * .2, .46, .44), 1, mood === 'bad' ? .6 * blink : 1.25 * blink, .5));
       const mouth = speaking ? .05 + .13 * Math.abs(Math.sin(clock * 13) * Math.sin(clock * 5.3)) : .035; on2(prop('lip'), stretch(move(0, .24, .44), mood === 'ok' ? .2 : .15, mouth, .04));
@@ -785,10 +810,10 @@ float a=(smoothstep(.55,1.,r)*step(r,1.)+.12*step(r,1.))*(.75+.25*sin(r*16.-l*20
     function loop(now) {
       if (on !== S || S.dead) return; S.raf = requestAnimationFrame(loop); if (document.hidden) { last = 0; return; } if (last && now - last < 15) return;
       const dt = last ? Math.min(.1, (now - last) / 1000) : .016; last = now; frameN++; slow = slow * .95 + dt * .05; if (frameN % 60 === 0 && slow > .036 && res > .8) res *= .82; clock += calm ? 0 : dt; if (S.hold === undefined) t += calm ? 9 : dt; else t = S.hold;
-      if (!stop && S.hold === undefined) { bars[i].style.width = `${Math.min(100, t / long(L[i]) * 100)}%`; if (t >= long(L[i])) { if (i < L.length - 1) show(i + 1); else { stop = true; marks(); } } }
+      if (!stop && S.hold === undefined) { const wait = snd && !mute && !over, end = over ? over + .7 : wait ? long(L[i]) * 2.5 + 8 : long(L[i]); bars[i].style.width = `${Math.min(wait ? 95 : 100, t / (wait ? long(L[i]) * 1.1 : end) * 100)}%`; if (t >= end) { if (i < L.length - 1) show(i + 1); else { stop = true; marks(); } } }
       W = cv.clientWidth; H = cv.clientHeight; const w = Math.round(W * res), h = Math.round(H * res); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } draw(); S.ready = true;
     }
-    S.test = { go: (k, x) => { show(k); S.hold = x; clock = x + 2; }, at: () => i, long: k => long(L[k]), err: () => gl.getError() };
+    S.test = { go: (k, x) => { show(k); S.hold = x; clock = x + 2; }, at: () => i, long: k => long(L[k]), voice: () => ({ talking, over, mute, stop, t }), err: () => gl.getError() };
     show(opt?.start || 0); S.raf = requestAnimationFrame(loop); return S;
   }
   function close() { if (!on) return; const s = on; on = null; cancelAnimationFrame(s.raf); clearTimeout(s.say); s.bye?.(); s.box.remove(); gl?.getExtension('WEBGL_lose_context')?.loseContext(); gl = null; }

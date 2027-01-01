@@ -47,6 +47,31 @@ class Core {
 
     void attach(Activity a) { wrap.setBaseContext(a); }
     void detach(Activity a) { if (wrap.getBaseContext() == a) { wrap.setBaseContext(app); onGame = () -> {}; onGo = q -> {}; } }
+    // ---- Voce del TG: quella del telefono, in italiano ----
+    private android.speech.tts.TextToSpeech tts;
+    private boolean voice;
+    private String[] waiting;
+    private void told(String id, String how) { view.post(() -> js("tgVoice(" + id + ",'" + how + "')")); }
+    private void speak(String text, String id) {
+        if (tts == null) {
+            waiting = new String[]{text, id};
+            tts = new android.speech.tts.TextToSpeech(app, s -> view.post(() -> {
+                voice = s == android.speech.tts.TextToSpeech.SUCCESS && tts.setLanguage(Locale.ITALY) >= android.speech.tts.TextToSpeech.LANG_AVAILABLE;
+                String[] w = waiting; waiting = null;
+                if (!voice) { if (w != null) told(w[1], "err"); tts.shutdown(); tts = null; return; } // la prossima volta riprova: la voce italiana puo' essere installata nel frattempo
+                tts.setSpeechRate(1.06f);
+                tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String i) { told(i, "start"); }
+                    @Override public void onDone(String i) { told(i, "done"); }
+                    @Override public void onError(String i) { told(i, "err"); }
+                });
+                if (w != null) speak(w[0], w[1]);
+            }));
+        } else if (!voice) waiting = new String[]{text, id};
+        else if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) told(id, "err");
+    }
+    void quiet() { waiting = null; if (tts != null && voice) tts.stop(); }
+
     void js(String code) { view.evaluateJavascript(code, null); }
 
     class Bridge {
@@ -113,6 +138,9 @@ class Core {
                 if (s != 200) throw new IOException(s == 429 ? "limite giornaliero del servizio raggiunto" : "il servizio risponde " + s);
             } finally { h.disconnect(); }
         }
+        /** Dal pacchetto 3.16: legge ad alta voce. L'esito torna a tgVoice(id, 'start' | 'done' | 'err'). */
+        @JavascriptInterface public void say(String text, int id) { view.post(() -> speak(text.substring(0, Math.min(text.length(), 1500)), String.valueOf(id))); }
+        @JavascriptInterface public void quiet() { view.post(Core.this::quiet); }
         private void open(Intent i) {
             try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
             catch (ActivityNotFoundException e) { view.post(() -> Toast.makeText(app, "Schermata non disponibile su questo telefono", Toast.LENGTH_LONG).show()); }
