@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 145; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 146; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -1161,7 +1161,7 @@ function raid(s, r, u = {}, now = Date.now()) {
   if (r.hidFleet || r.hidDef) return { v: 'spy', t: `Non vedi ${r.hidFleet && r.hidDef ? 'flotta e difese' : r.hidFleet ? 'la flotta' : 'le difese'}. Rimanda più sonde, circa il triplo: attaccare alla cieca è il modo più comune di perdere le navi.`, warn };
   if (noTech(r) && !r.deep) return { v: 'spy', t: 'Vedo navi o difese ma non le sue ricerche: possono renderle molto più forti. Servono più sonde.', warn };
   // margine: la vittoria deve reggere anche con più difese e ricerche migliori di quelle viste, di più dopo una sconfitta
-  const extra = 1.15 + .25 * Math.min(3, u.learn?.fear || 0), up = o => Object.fromEntries(Object.entries(o || {}).map(([k, n]) => [k, /Dome$/.test(k) ? n : Math.ceil(n * extra)])), hard = { ...r, fleet: up(r.fleet), def: up(r.def), tech: noTech(r) ? {} : { ...r.tech, weapon: (r.tech?.weapon || 0) + 1, shield: (r.tech?.shield || 0) + 1, armour: (r.tech?.armour || 0) + 1 } }, firm = t => !total(foe) || tryFleet(s, hard, t.fleet, u, 8).win >= .99;
+  const extra = 1.15 + .25 * Math.min(3, (u.learn?.fear || 0) + (r.scar || 0)), up = o => Object.fromEntries(Object.entries(o || {}).map(([k, n]) => [k, /Dome$/.test(k) ? n : Math.ceil(n * extra)])), hard = { ...r, fleet: up(r.fleet), def: up(r.def), tech: noTech(r) ? {} : { ...r.tech, weapon: (r.tech?.weapon || 0) + 1, shield: (r.tech?.shield || 0) + 1, armour: (r.tech?.armour || 0) + 1 } }, firm = t => !total(foe) || tryFleet(s, hard, t.fleet, u, 8).win >= .99;
   const own = Object.fromEntries(FIGHT.filter(id => s.p.l[id] > 0).map(id => [id, s.p.l[id]])), tries = [];
   const attack = (f, more = 1) => { const c = takeCargo(s, loot * 1.05, f); for (const id of CARGO) if (more > 1 && s.p.l[id] > 0 && (c.ships[id] || id === 'largeCargo')) c.ships[id] = Math.min(s.p.l[id], Math.ceil(Math.max(c.ships[id] || 0, loot / room(s, id) * .3) * more)); const fleet = { ...f, ...c.ships }; if (!total(fleet)) return null; const t = tryFleet(s, r, fleet, u, 5); t.short = c.short; t.war = f; tries.push(t); return t; };
   // la nave più lenta decide il passo di tutti: si prova anche senza le navi da guerra più lente dei cargo
