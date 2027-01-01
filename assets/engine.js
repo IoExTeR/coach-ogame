@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 148; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 149; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -439,7 +439,7 @@ function offers(s) {
     if (left) { const loot = defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).loot; add(24 * m.need / Math.max(1, loot) / risk * gap(m.have, m.need), left); }
   }
   // cupole: una sola per tipo. Dentro la misura delle difese resterebbero sempre ultime, perché i pezzi da comprare in quantità crescono con la produzione
-  if (main && (k < 0 || k > 3) && lvl(s, 'rocket') >= 15) for (const x of defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list) if (I[x.id].max && !x.have) add(hoursOf(s, { [x.id]: 1 }) * WEIGH.tech / (s.dread ?? 1), { n: I[x.id].n, why: 'Se ne costruisce una sola: copre tutto il pianeta e il suo scudo si ricarica a ogni round.', h: AFFORD * s.speed, t: { [x.id]: 1 } });
+  if ((k < 0 || main && k > 3) && lvl(s, 'rocket') >= 15) for (const x of defence({ ...s, p: { ...s.p, res: [0, 0, 0] } }).list) if (I[x.id].max && !x.have) add(hoursOf(s, { [x.id]: 1 }) * WEIGH.tech / (s.dread ?? 1), { n: I[x.id].n, why: 'Se ne costruisce una sola: copre tutto il pianeta e il suo scudo si ricarica a ogni round.', h: AFFORD * s.speed, t: { [x.id]: 1 } });
   add(s.missiles > 1 ? .2 : 3, umbrella(s)); // missili già ricevuti: subito
   if (!main) {
     // stiva: ogni Cargo mette in salvo il suo carico a ogni attacco e intanto porta le risorse dove servono
@@ -1257,12 +1257,12 @@ function expGain(s, sh, u = {}) {
 }
 // Flotta di una spedizione: solo i Cargo che contano per i punti o per la stiva, tra quelli dati.
 // Si trovano navi fino a un gradino sopra la più grande mandata: senza Pathfinder una nave dall'Incrociatore in su permette di trovarlo, e poi raddoppia ogni ritrovamento.
-// spare = Caccia che possono andare: alzano il valore della flotta, quindi quello che si trova
+// spare = l'altro tipo di Cargo e i Caccia che possono andare: alzano il valore della flotta, quindi quello che si trova
 function expFleet(s, cargoId, cargos, u = {}, spare = {}) {
   const key = ['cruiser', 'battleship', 'battlecruiser', 'bomber'].find(id => s.p.l[id] > 0);
   const best = ['bomber', 'battlecruiser', 'battleship', 'cruiser'].find(id => s.p.l[id] > 0); // trovato il Pathfinder, la più grande apre le navi migliori
   const x = expedition(s, u), sh = { probe: 1, ...(s.p.l.pathfinder > 0 ? { pathfinder: 1, ...(best ? { [best]: 1 } : {}) } : key ? { [key]: 1 } : {}) }, one = explore({ [cargoId]: 1 });
   sh[cargoId] = Math.max(1, Math.min(cargos, Math.max(Math.ceil((x.points - explore(sh)) / one), Math.ceil(x.find / 4 / room(s, cargoId)))));
-  for (const id of ['heavyFighter', 'lightFighter']) { const n = Math.min(spare[id] || 0, Math.floor((x.points - explore(sh)) / explore({ [id]: 1 }))); if (n > 0 && expGain(s, { ...sh, [id]: n }, u) > expGain(s, sh, u)) sh[id] = n; } return sh; // con un'economia lenta non ripagano le perdite
+  for (const id of ['largeCargo', 'smallCargo', 'heavyFighter', 'lightFighter']) { if (id === cargoId) continue; const n = Math.min(spare[id] || 0, Math.floor((x.points - explore(sh)) / explore({ [id]: 1 }))); if (n > 0 && expGain(s, { ...sh, [id]: n }, u) > expGain(s, sh, u)) sh[id] = n; } return sh; // con un'economia lenta non ripagano le perdite
 }
 if (typeof module !== 'undefined') module.exports = { thinning, allyWork,  RF, lfWant, lfRace, explore, expGain, expFleet, raceLog, race, income, fleetShare, offers, urge, wall, grownUp, noTech, probesFor, MANY, allQueues, warPack, fleetNeed, aftermath, blast, volley, ipmRange, filler, beyond, energyStep, ROLES, nextRole, roleAt, positions, prices, linkLab, quicker, rivalsIn, guardLevel, fleetNeed, phasesFor, prey, rivals, VERSION, MOON, moonNext, moonShot, startable, phalanxRange, lfPlan, lfCost, LFR, LFB, alliances, allies, targets, dangers, protection, colonySpots, planetView, forecast, rankAt, guessOutput, away, U, battle, simulate, raid, tryFleet, flight, distance, coord, fleetsave, recallAt, expedition, room, unitName, missing, bestMine, expeditions, DAILY, colonyTip, universeTips, PAGE, I, PHASES, cost, energy, production, capacity, duration, nextStep, plan, defence, cargos, apply, currentGoal, lvl };
