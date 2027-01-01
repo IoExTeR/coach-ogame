@@ -32,7 +32,7 @@
   }
   if (extra[0] === 9 && window.coachSend) { // ordini senza volo: Mercante, missili, falange, portale, gruppi. Una volta sola per chiave.
     window.coachSend = false; const key = String(extra[2]); try { if (sessionStorage.coachOrder === key) { why('ordine già eseguito'); return 'no'; } sessionStorage.coachOrder = key; } catch (e) { return 'no'; }
-    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick, 10: arena, 11: gifts, 12: hunt, 13: news }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
+    const run = { 1: merchant, 2: missiles, 3: phalanx, 4: jump, 5: groups, 6: union, 7: species, 8: discover, 9: slotPick, 10: arena, 11: gifts, 12: hunt, 13: news, 14: anomalies }[extra[1]]; if (!run) { why('ordine sconosciuto'); return 'no'; }
     let left = false; const finish = o => { if (left) return; left = true; try { sessionStorage.coachSpecial = JSON.stringify(o); } catch (e) { /* resta senza esito */ } location.replace(`${location.pathname}?page=ingame&component=overview`); };
     const res = {}; setTimeout(() => finish({ ...res, no: res.no || 'il gioco risponde troppo lentamente' }), 14000); // l'app aspetta 20 secondi
     run(extra.slice(3), res, () => left).then(() => finish(res)).catch(e => finish({ ...res, no: String(e?.message || 'il gioco non ha risposto').slice(0, 120) })); return 'via';
@@ -298,6 +298,25 @@
   async function hunt([g, y, n, max], res, over) {
     res.odd = []; for (let k = 0; k < n && !over(); k++) { const at = (y - 1 + k) % max + 1, j = JSON.parse(await web('page=ingame&component=galaxy&action=fetchSolarSystemData&asJson=1', { galaxy: g, system: at })); if (!j.system) throw new Error('Galassia non letta'); res.n = k + 1;
       const r = Object.values(j.system.galaxyContent || {}).find(r => Number(r.position) === 17), p = [].concat(r?.planets || []).find(p => Number(p.planetType) === 1); if (p) res.odd.push([g, at, (p.availableMissions || []).some(m => Number(m.missionType) === 1) ? 1 : 0, String(p.planetName || '').slice(0, 40)]); }
+  }
+  // Scanner di anomalie: ritira i premi, tiene acceso il litio, fa la scansione. Stesse richieste dei pulsanti del gioco; darkMatterPrice non parte mai, quindi non spende Materia Oscura.
+  // shortcut: le missioni trovate si leggono soltanto; si accettano quando la struttura vera delle schede è nota
+  async function anomalies([fuel, scan], res, over) {
+    const t = await plain('page=ingame&component=orion&tab=missions'), C = 'page=ingame&component=orion'; let token = ticket(t); if (!token || !/\borionActionUrl\b/.test(t)) strange(dom(t), 'orion', 'pagina', t); if (/orionHasLocalScanner\s*=\s*false/.test(t)) throw new Error('su questo pianeta manca lo Scanner');
+    const tab = async (k, action) => { const x = await web(`${C}&ajax=1&action=${action}`, { tab: k, token }), j = JSON.parse(x); token = j.newAjaxToken || token; const h = String(j.content?.orion || ''), d = dom(h); if (!h) throw new Error(`scheda ${k} vuota`); (res.pages ||= []).push(outline(d.body, `orion ${k}`).slice(0, 12000)); return { h, d }; };
+    const act = async (action, body = {}) => { const j = JSON.parse(await web(`${C}&asJson=1&action=${action}`, { ...body, token })); token = j.newAjaxToken || token; return j; }, said = j => String(j.errors?.[0]?.message || j.message || 'non accettato').slice(0, 90);
+    const M = await tab('missions', 'fetchMissions'); res.open = M.d.querySelectorAll('.anomalyMission').length;
+    const ids = [...new Set([...M.d.querySelectorAll('.directCollect, [data-overlay-class*="ollectRewards"], [href*="ollectRewards"]')].filter(e => !e.disabled && !/disabled/.test(e.className) && !/dark.?matter/i.test(e.outerHTML)).map(e => Number(e.dataset.spaceObjectId || e.closest('[data-space-object-id]')?.dataset.spaceObjectId)).filter(x => x > 0))];
+    for (const id of ids) { if (over()) return; const j = await act('collectRewards', { spaceObjectId: id }); if (j.status === 'success') res.won = (res.won || 0) + 1; else res.no = `premio: ${said(j)}`; }
+    if (over()) return; const L = await tab('lithiumproduction', 'fetchLithiumProduction'), at = L.h.search(/optionsAvailableForLithiumConversion\s*=\s*\[/), raw = at < 0 ? '' : L.h.slice(L.h.indexOf('[', at)); let list = null;
+    for (let i = raw.indexOf(']'); i > 0 && !list; i = raw.indexOf(']', i + 1)) try { list = JSON.parse(raw.slice(0, i + 1)); } catch (e) { /* la parentesi era interna */ }
+    const live = /lithiumConversionActive\s*=\s*(true|1)\b/.test(L.h), d = list?.find(x => /deut/i.test(`${x.id} ${x.name || ''}`)), top = d && Math.max(0, ...Object.keys(d.valuesPerWorkload || {}).map(Number).filter(x => x > 0)), to = L.h.match(/startLithiumConversionURL\s*=\s*["']([^"']+)["']/)?.[1], u = to && new URL(to.replace(/\\\//g, '/').replace(/&amp;/g, '&'), location.href); res.conv = list ? list.map(x => [String(x.id).slice(0, 20), x.selected ? 1 : 0, x.workload || 0, x.disabled ? 1 : 0, Object.entries(x.valuesPerWorkload || {}).slice(-1)[0]]) : null;
+    if (fuel && d && top && !d.disabled && u && u.origin === location.origin && u.pathname === location.pathname && !(live && (!d.selected || d.workload === top)) && !over()) { // una conversione scelta da te non si cambia
+      const j = JSON.parse(await web(u.search.slice(1), { lithiumConvertingResource: d.id, lithiumConvertingWorkload: top, token })); token = j.newAjaxToken || token; if (j.status === 'success') res.lit = d.valuesPerWorkload[top]?.production || 1; else res.no = `litio: ${said(j)}`; }
+    if (over()) return; const S = await tab('scanner', 'fetchScanner'), lv = Number(S.d.querySelector('#anomalyLevelInput')?.dataset.max) || 1, range = Number(S.d.querySelector('.scannerRangeSelected')?.dataset.value) || 0, c = await act('fetchScanCost', { anomalyQuantity: lv, scannerRange: range }); res.li = Math.floor(c.currentLithium || 0); res.cost = c.scanCost || 0; res.hour = c.lithiumPerHour || 0; res.level = lv; res.found = S.d.querySelectorAll('.scannerResultCard').length;
+    if (scan && !res.found && range && res.cost > 0 && res.li >= 3 * res.cost && !over()) { const j = await act('performScan', { anomalyQuantity: lv, range, force: 0 }); if (j.status === 'success') { const r = dom(String(j.returnAjaxList || '')); res.found = r.querySelectorAll('.scannerResultCard').length; res.scanned = 1; res.pages.push(outline(r.body, 'orion risultati').slice(0, 14000)); } else res.no = `scansione: ${said(j)}`; }
+    if (!over()) await tab('controlcenter', 'fetchControlCenter').catch(() => {});
+    if (!over()) { const w = dom(await web('page=ajax&component=ipioverview&ajax=1&action=overviewLayer')); res.pages.push(outline(w.body, 'direttive elenco').slice(0, 12000)); }
   }
   // Novità del gioco: avvisi pubblicati e voci di menu mai viste. Legge e basta; di una pagina nuova raccoglie la struttura.
   async function news([, ...ids], res, over) {
