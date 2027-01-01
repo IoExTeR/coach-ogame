@@ -49,28 +49,60 @@ class Core {
     void detach(Activity a) { if (wrap.getBaseContext() == a) { wrap.setBaseContext(app); onGame = () -> {}; onGo = q -> {}; } }
     // ---- Voce del TG: quella del telefono, in italiano ----
     private android.speech.tts.TextToSpeech tts;
+    private android.speech.tts.Voice usual;
     private boolean voice;
-    private String[] waiting;
+    private String motor = "";
+    private Runnable waiting, failed;
     private void told(String id, String how) { view.post(() -> js("tgVoice(" + id + ",'" + how + "')")); }
-    private void speak(String text, String id) {
-        if (tts == null) {
-            waiting = new String[]{text, id};
-            tts = new android.speech.tts.TextToSpeech(app, s -> view.post(() -> {
-                voice = s == android.speech.tts.TextToSpeech.SUCCESS && tts.setLanguage(Locale.ITALY) >= android.speech.tts.TextToSpeech.LANG_AVAILABLE;
-                String[] w = waiting; waiting = null;
-                if (!voice) { if (w != null) told(w[1], "err"); tts.shutdown(); tts = null; return; } // la prossima volta riprova: la voce italiana puo' essere installata nel frattempo
-                tts.setSpeechRate(1.06f);
-                tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
-                    @Override public void onStart(String i) { told(i, "start"); }
-                    @Override public void onDone(String i) { told(i, "done"); }
-                    @Override public void onError(String i) { told(i, "err"); }
-                });
-                if (w != null) speak(w[0], w[1]);
-            }));
-        } else if (!voice) waiting = new String[]{text, id};
-        else if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) told(id, "err");
+    /** Prepara il motore vocale richiesto (vuoto: quello del telefono), poi fa ok; se l'italiano manca fa no. */
+    private void ready(String engine, Runnable ok, Runnable no) {
+        if (tts != null && !engine.equals(motor)) { tts.shutdown(); tts = null; voice = false; }
+        if (tts != null && voice) { ok.run(); return; }
+        waiting = ok; failed = no;
+        if (tts != null) return;
+        motor = engine;
+        android.speech.tts.TextToSpeech[] mine = new android.speech.tts.TextToSpeech[1];
+        mine[0] = tts = new android.speech.tts.TextToSpeech(app, s -> view.post(() -> {
+            if (tts != mine[0]) return; // nel frattempo ne e' stato scelto un altro
+            voice = s == android.speech.tts.TextToSpeech.SUCCESS && tts.setLanguage(Locale.ITALY) >= android.speech.tts.TextToSpeech.LANG_AVAILABLE;
+            Runnable go = waiting, stop = failed; waiting = failed = null;
+            if (!voice) { tts.shutdown(); tts = null; if (stop != null) stop.run(); return; } // la prossima volta riprova: la voce italiana puo' essere installata nel frattempo
+            usual = tts.getVoice();
+            tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                @Override public void onStart(String i) { told(i, "start"); }
+                @Override public void onDone(String i) { told(i, "done"); }
+                @Override public void onError(String i) { told(i, "err"); }
+            });
+            if (go != null) go.run();
+        }), engine.isEmpty() ? null : engine);
     }
-    void quiet() { waiting = null; if (tts != null && voice) tts.stop(); }
+    private List<android.speech.tts.Voice> italian() {
+        List<android.speech.tts.Voice> l = new ArrayList<>(); Set<android.speech.tts.Voice> all = tts.getVoices();
+        if (all != null) for (android.speech.tts.Voice v : all) if ("it".equals(new Locale(v.getLocale().getLanguage()).getLanguage()) || "ita".equals(v.getLocale().getLanguage())) if (!v.getFeatures().contains(android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) l.add(v);
+        l.sort(Comparator.comparing(android.speech.tts.Voice::getName)); return l;
+    }
+    private void speak(String text, String id, String engine, String name, float rate) {
+        ready(engine, () -> {
+            android.speech.tts.Voice v = usual; for (android.speech.tts.Voice x : italian()) if (x.getName().equals(name)) v = x;
+            if (v != null) tts.setVoice(v);
+            tts.setSpeechRate(rate);
+            if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) told(id, "err");
+        }, () -> told(id, "err"));
+    }
+    /** Motori vocali del telefono e voci italiane di quello scelto: arrivano alla pagina in tgVoices(). */
+    private void list(String engine) {
+        ready(engine, () -> answer(true), () -> answer(false));
+    }
+    private void answer(boolean ok) {
+        try {
+            org.json.JSONArray m = new org.json.JSONArray(), l = new org.json.JSONArray();
+            android.content.pm.PackageManager pm = app.getPackageManager();
+            for (android.content.pm.ResolveInfo r : pm.queryIntentServices(new Intent("android.intent.action.TTS_SERVICE"), 0)) m.put(new org.json.JSONArray().put(r.serviceInfo.packageName).put(String.valueOf(r.loadLabel(pm))));
+            if (ok) for (android.speech.tts.Voice v : italian()) l.put(new org.json.JSONArray().put(v.getName()).put(v.getQuality()).put(v.isNetworkConnectionRequired() ? 1 : 0));
+            js("tgVoices(" + new org.json.JSONObject().put("motors", m).put("voices", l).put("ok", ok) + ")");
+        } catch (org.json.JSONException e) { throw new IllegalStateException(e); }
+    }
+    void quiet() { waiting = failed = null; if (tts != null && voice) tts.stop(); }
 
     void js(String code) { view.evaluateJavascript(code, null); }
 
@@ -139,7 +171,10 @@ class Core {
             } finally { h.disconnect(); }
         }
         /** Dal pacchetto 3.16: legge ad alta voce. L'esito torna a tgVoice(id, 'start' | 'done' | 'err'). */
-        @JavascriptInterface public void say(String text, int id) { view.post(() -> speak(text.substring(0, Math.min(text.length(), 1500)), String.valueOf(id))); }
+        @JavascriptInterface public void say(String text, int id) { sayAs(text, id, "", "", 1.06f); }
+        /** Dal pacchetto 3.17: motore, voce e velocita' scelti nella pagina. */
+        @JavascriptInterface public void sayAs(String text, int id, String engine, String name, float rate) { view.post(() -> speak(text.substring(0, Math.min(text.length(), 1500)), String.valueOf(id), engine, name, Math.max(.5f, Math.min(2f, rate)))); }
+        @JavascriptInterface public void askVoices(String engine) { view.post(() -> list(engine)); }
         @JavascriptInterface public void quiet() { view.post(Core.this::quiet); }
         private void open(Intent i) {
             try { app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }

@@ -1046,10 +1046,25 @@ function bulletin(since, now = Date.now()) {
 // Come si legge ad alta voce: niente codice, coordinate e abbreviazioni per esteso.
 const DAYS = { lun: 'lunedì', mar: 'martedì', mer: 'mercoledì', gio: 'giovedì', ven: 'venerdì', sab: 'sabato', dom: 'domenica' };
 const aloud = x => `${x.t}. ${x.say || x.x}`.replace(/<br>/g, '. ').replace(/<[^>]+>/g, '').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/\b(\d+):(\d+):(\d+)\b/g, '$1, $2, $3').replace(/(\d)°/g, '$1esimi').replace(/\b(lun|mar|mer|gio|ven|sab|dom)(?= \d)/g, (_, d) => `${DAYS[d]} alle`).replace(/(\d+) h\b/g, (_, n) => n === '1' ? "un'ora" : `${n} ore`).replace(/ 0 min\b/g, '').replace(/(\d+) min\b/g, (_, n) => n === '1' ? 'un minuto' : `${n} minuti`).replace(/(\d+) g\b/g, '$1 giorni').replace(/\b1 (?=(consegna|spedizione|notizia)\b)/g, 'una ').replace(/\b1 (?=(attacco|posto|problema)\b)/g, 'un ').replace(/^\+|(?<=\s)\+(?=\d)/g, 'più ').replace(/^−/, 'meno ').replace(/[•×"<>]/g, ' ').replace(/([.!?…])\s*[.]/g, '$1').replace(/\s+/g, ' ').trim();
+// Parole che una voce italiana sbaglia, scritte come si leggono. Quelle corrette da te in Altro, Voce del TG vengono prima.
+const READS = { Pathfinder: 'Pàtfainder', Reaper: 'Rìper', Crawler: 'Cròler', Meliodas: 'Meliòdas' };
+const pronounce = t => Object.entries({ ...READS, ...st.reads }).reduce((a, [k, v]) => a.replace(new RegExp(`(?<![\\p{L}\\d])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d])`, 'giu'), () => v), t.replace(/(\d) (metallo|cristallo|deuterio|Materia Oscura)\b/g, '$1 di $2'));
+let voiceList = null, voiceAsked = 0, voiceDue = false;
+const sayIt = (t, id) => { const v = st.voice || {}; if (native.sayAs) native.sayAs(pronounce(t), id, v.e || '', v.v || '', v.r || 1); else native.say(pronounce(t), id); };
+function tgVoices(x) { voiceList = x; if (voiceDue && x.ok) voiceTry(); voiceDue = false; if (tab === 'setup') draw(); } // la chiama la parte Android
+function voiceCard() {
+  if (!native?.say) return ''; const v = st.voice || {}, L = voiceList; if (native.sayAs && !voiceAsked) { voiceAsked = 1; setTimeout(() => native.askVoices(v.e || ''), 0); }
+  const opt = (a, b, on) => `<option value="${esc(a)}" ${on ? 'selected' : ''}>${esc(b)}</option>`, R = Object.entries(st.reads || {});
+  return `<h2>Voce del TG</h2><section class="card">${!native.sayAs ? '<p>Per scegliere la voce installa il pacchetto 3.17.</p>' : !L ? '<p class="mut">Cerco le voci del telefono…</p>' : `<label>Motore vocale<select data-ch="voice" data-k="e">${opt('', 'Quello del telefono', !v.e)}${L.motors.map(([k, n]) => opt(k, n, v.e === k)).join('')}</select></label>
+    ${L.ok ? `<label>Voce<select data-ch="voice" data-k="v">${opt('', 'Automatica', !v.v)}${L.voices.map(([k, q, net], i) => opt(k, `Voce ${i + 1}${net ? ', da internet' : ''}${q >= 500 ? ', qualità massima' : q >= 400 ? ', qualità alta' : ''}`, v.v === k)).join('')}</select></label>` : '<p style="color:var(--ac)">Questo motore non ha ancora una voce italiana: aprilo e scaricala, poi torna qui.</p>'}
+    <label>Velocità<select data-ch="voice" data-k="r">${[[.85, 'Lenta'], [1, 'Normale'], [1.15, 'Veloce'], [1.3, 'Molto veloce']].map(([k, n]) => opt(k, n, (v.r || 1) === k)).join('')}</select></label><p class="mut">A ogni scelta senti una prova. Con le voci da internet il testo del TG passa dal servizio del motore che hai scelto.</p>`}
+    <p><b>Parole lette male</b></p>${R.map(([k, x]) => `<div class="row"><div>${esc(k)} <span class="mut">si legge</span> ${esc(x)}</div><button data-do="unread" data-k="${esc(k)}">Togli</button></div>`).join('')}<label>Parola<input id="rdA" maxlength="40" placeholder="Escanor"></label><label>Come si legge, con l'accento<input id="rdB" maxlength="60" placeholder="Èscanor"></label><div class="btns"><button data-do="reads">Salva e ascolta</button><button data-do="voicetry">Prova la voce</button></div></section>`;
+}
+const voiceTry = (t = 'Buonasera, comandante! Ecco le notizie di Meliodas, Diane, Ban ed Escanor. Le spedizioni hanno trovato 12 Pathfinder e 600.000 metallo.') => sayIt(t, 0);
 function tgVoice(id, how) { World.now?.spoken?.(id, how); } // la chiama la parte Android
 function showTg(since, at = 0) {
   const now = Date.now(), B = bulletin(since, now); for (const x of B.L) if (x.act?.t.includes('3D')) { const f = x.act.f, i = B.L.indexOf(x); x.act.f = () => { f(); const w = World.now, bye = w?.bye; if (w) w.bye = () => { bye?.(); setTimeout(() => World.now || World.news(B.L, { ...opt, start: i + 1 }), 0); }; }; } // finita la battaglia, il TG riprende dalla notizia dopo
-  const opt = { start: at, sound: !st.tgMute, onSound: v => { st.tgMute = !v; save(); }, ...(native?.say ? { voice: { say: (x, id) => native.say(aloud(x), id), stop: () => native.quiet(), lost: () => { st.noVoice = Date.now(); save(); } } } : {}), seen: (i, n) => { if (i < n - 1 || (st.tgSeen || 0) >= now) return; const Z = forces(); st.tgPrev = since; st.tgArmy = { at: now, s: Z.s, d: allDef(Z), ...(st.tgArmy ? { old: { ...st.tgArmy, old: undefined } } : {}) }; st.tgSeen = now; save(); if (tab === 'diary') draw(); } }; World.news(B.L, opt);
+  const opt = { start: at, sound: !st.tgMute, onSound: v => { st.tgMute = !v; save(); }, ...(native?.say ? { voice: { say: (x, id) => sayIt(aloud(x), id), stop: () => native.quiet(), lost: () => { st.noVoice = Date.now(); save(); } } } : {}), seen: (i, n) => { if (i < n - 1 || (st.tgSeen || 0) >= now) return; const Z = forces(); st.tgPrev = since; st.tgArmy = { at: now, s: Z.s, d: allDef(Z), ...(st.tgArmy ? { old: { ...st.tgArmy, old: undefined } } : {}) }; st.tgSeen = now; save(); if (tab === 'diary') draw(); } }; World.news(B.L, opt);
 }
 function tgCard() {
   const from = tgFrom(), B = bulletin(from), t = B.L[1]; if (!st.auto) return '';
@@ -2723,7 +2738,7 @@ ${pg('Stato')}${Object.keys(JOBS).every(k => c(k).m) ? '' : '<button data-do="pi
     <label>A che ora vai a dormire (promemoria flotta)${pickTime('data-ch="set" data-k="sleep"', st.sleep || '23:00')}</label><label>A che ora ti svegli${pickTime('data-ch="set" data-k="wake"', st.wake || '07:30')}</label><label>Promemoria cose gratis${pickTime('data-ch="set" data-k="daily"', st.daily ?? '', true)}</label></section>
     ${st.auto ? `${pg('Universo')}<h2>Universo ${esc(st.uniName || '')}</h2><section class="card"><p class="mut">Economia x${st.speed}, ricerca x${st.rspeed}</p>${st.server ? `<ul>${universeTips(st.server).map(x => `<li>${x}</li>`).join('')}</ul>` : ''}</section>` : ''}
     ${pg('Pianeti')}<section class="card">${st.planets.map((p, i) => `<div class="row"><div>${esc(p.name)}<div class="mut">${esc(p.coord || '')} Massima ${p.temp} °C${i === home() ? ', principale' : ''}</div></div>${st.auto ? '' : `<button data-do="editp" data-i="${i}">Modifica</button>`}</div>`).join('')}${st.auto ? '' : '<button data-do="addp">Aggiungi pianeta</button>'}</section>
-    ${pg('App')}${native?.update ? '<button class="p" data-do="update">Cerca aggiornamenti</button>' : ''}${mailCard()}
+    ${pg('App')}${native?.update ? '<button class="p" data-do="update">Cerca aggiornamenti</button>' : ''}${voiceCard()}${mailCard()}
     ${native?.canSee && !lite ? `<h2>Se giochi nell'app ufficiale o nel browser</h2><section class="card"><p>${native.canSee() ? '<span class="ok">Attivo.</span> Sopra OGame vedi il riquadro del coach. Trascinalo per spostarlo.' : 'Il coach può riconoscere OGame nell\'app ufficiale, in Chrome, Firefox e Samsung Internet, e mostrarti la mossa sopra il gioco. Legge soltanto, non tocca.'}</p><p class="mut">Sperimentale. La lettura completa e sicura è quella dentro Coach OGame.</p>${native.canSee() ? '' : '<div class="btns"><button class="p" data-do="see">Attiva</button></div>'}</section>` : ''}
     ${!listens() ? '<section class="card"><button data-do="diag">Invia diagnostica</button></section>' : native ? `<h2>Notifiche di OGame</h2><section class="card"><p>${native.canListen() ? '<span class="ok">Attive.</span> Se OGame segnala un attacco ti dico cosa fare.' : 'Il coach può leggere le notifiche della sola app ufficiale OGame, per dirti cosa fare se ti attaccano.'}</p><div class="btns">${native.canListen() ? '' : '<button class="p" data-do="listen">Attiva</button>'}<button data-do="diag">Invia diagnostica</button></div></section>` : ''}
     <p class="mut">Versione ${VERSION}. App non ufficiale. Legge le pagine di OGame e prepara le mosse. Avvia e invia da sola soltanto le attività che accendi in Automatico: per il resto la conferma è tua. Non manda dati ad altri.</p>`;
@@ -2812,6 +2827,9 @@ const DO = {
   diarykind(d) { diaryKind = d.k; draw(); },
   film(d) { const x = (st.fights || []).find(y => y.id === d.id)?.film; if (x) showFilm(x); },
   tg(d) { showTg(d.old ? st.tgPrev || Date.now() - 24 * H : tgFrom()); },
+  voicetry() { voiceTry(); },
+  reads() { const a = $('#rdA').value.trim(), b = $('#rdB').value.trim(); if (!a || !b) return; st.reads = { ...st.reads, [a]: b }; save(); draw(); voiceTry(`${a}.`); },
+  unread(d) { delete st.reads?.[d.k]; save(); draw(); },
   filmtest(d) { showFilm(FILMS[d.k]()); },
   filmrep(d) { const r = (st.reports || []).find(y => y.id === d.id), v = r && (custom[r.id] || verdict(r)), s = seat(pi); if (v?.fleet) showFilm(filmSim(r.at, { units: known(v.fleet), ...military(s.tech, s.cls) }, { units: known({ ...r.fleet, ...r.def }), ...military(r.tech || {}, r.cls) }, { who: ['Tu', r.name], res: r.res, pct: r.pct })); },
   raidon() { st.pilot.raid = { ...st.pilot.raid, m: 1 }; save(); draw(); },
@@ -2896,6 +2914,7 @@ const CH = {
   tell(e) { st.tell = e.value; save(); },
   siren(e) { st.siren = e.value; save(); },
   chat(e) { st.chat = e.value; save(); },
+  voice(e) { const k = e.dataset.k; st.voice = { ...st.voice, [k]: k === 'r' ? +e.value : e.value, ...(k === 'e' ? { v: '' } : {}) }; save(); if (k === 'e') { voiceList = null; voiceDue = true; native.askVoices(e.value); draw(); } else voiceTry(); },
   slow(e) { st.slow = +e.value; save(); },
   fast(e) { st.fast = !!e.value; if (autoOn()) native.pilot(1); save(); },
   prey(e) { st.prey = { ...st.prey, [e.dataset.k]: e.dataset.k === 'str' ? +e.value : e.value }; best = null; save(); },
