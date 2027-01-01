@@ -519,6 +519,12 @@
     if (comp === 'messages') {
       const tab = goal && [21, 22].includes(Number(goal[2])) ? Number(goal[2]) : 20, t = document.querySelector(`.innerTabItem[data-subtab-id="${tab}"]`); // 20 Spionaggio, 21 Battaglie, 22 Spedizioni
       if (t && !t.classList.contains('active')) { if (!window.coachTab && typeof ogame !== 'undefined') { window.coachTab = true; ogame.messages.loadSubTab(tab); } return 'wait'; }
+      // l'ordine scelto per le spiate resta salvato nel gioco: se non è per data, la prima pagina non mostra più i rapporti nuovi. Si rimette per data e si aspetta l'elenco nuovo
+      if (tab === 20 && !window.coachSorted && typeof submitMessagesFiltersSortByAndOrderBackend === 'function' && document.querySelector('#filteredHeadersContainer .sortBy, #messagesFiltersSortOrder.ascending')) {
+        window.coachSorted = 1; for (const e of document.querySelectorAll('#filteredHeadersContainer .sortBy')) e.classList.remove('sortBy'); document.getElementById('messagesFiltersSortOrder')?.classList.replace('ascending', 'descending');
+        for (const e of document.querySelectorAll('.messagesHolder .msg')) e.dataset.coachOld = 1; submitMessagesFiltersSortByAndOrderBackend('', 'descending'); return 'wait';
+      }
+      if (tab === 20 && window.coachWait < 8 && document.querySelector('.msg[data-coach-old]')) return 'wait';
       // l'elenco arriva dopo la pagina, e la scheda può cambiare prima dei messaggi: si aspetta quelli giusti, e a metà attesa si richiedono
       const mine = { 20: '[data-raw-targetplanetid]', 21: '[data-raw-combatrounds]', 22: '[data-raw-expeditionresult], [data-raw-resourcesgained]' }[tab];
       if (!document.querySelector(mine) && window.coachWait < 8) { if (window.coachWait === 4 && typeof ogame !== 'undefined') ogame.messages?.loadSubTab?.(tab); return 'wait'; }
@@ -531,7 +537,7 @@
   if (window.coachPilot) {
     try { if (sessionStorage.coachWhy) { out.why = sessionStorage.coachWhy; sessionStorage.removeItem('coachWhy'); } if (sessionStorage.coachOutline) { (out.outline ||= []).push(sessionStorage.coachOutline); sessionStorage.removeItem('coachOutline'); } if (sessionStorage.coachSpecial) { out.special = JSON.parse(sessionStorage.coachSpecial); sessionStorage.removeItem('coachSpecial'); } } catch (e) { /* vedi sopra */ }
     out.page = { comp, tech: document.querySelectorAll('li.technology[data-technology][data-status]').length, build: (typeof buildListActionBuild === 'function' && typeof scheduleBuildListEntryUrl !== 'undefined') || !!document.querySelector('li.technology button.upgrade'), spy: !!document.querySelector('[data-subtab-id="20"]') };
-    if (comp === 'messages') { const l = [...document.querySelectorAll('.rawMessageData')], spy = l.filter(e => e.hasAttribute('data-raw-targetplanetid')); out.page.msgs = [Number(document.querySelector('.innerTabItem.active')?.dataset.subtabId) || 0, window.coachWait || 0, l.length, spy.length, Math.max(0, ...spy.map(e => Number(e.getAttribute('data-raw-timestamp')) || 0)) * 1000]; }
+    if (comp === 'messages') { const l = [...document.querySelectorAll('.rawMessageData')], spy = l.filter(e => e.hasAttribute('data-raw-targetplanetid')); out.page.msgs = [Number(document.querySelector('.innerTabItem.active')?.dataset.subtabId) || 0, window.coachWait || 0, l.length, spy.length, Math.max(0, ...spy.map(e => Number(e.getAttribute('data-raw-timestamp')) || 0)) * 1000, window.coachSorted || 0, spy.every((e, i) => !i || Number(e.getAttribute('data-raw-timestamp')) <= Number(spy[i - 1].getAttribute('data-raw-timestamp'))) ? 1 : 0, (document.querySelector('.messagePaginator .currentPage')?.textContent || '').replace(/\s/g, '').slice(0, 12)]; }
   }
 
   // rapporti di spionaggio aperti nei messaggi
