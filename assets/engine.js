@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 129; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 130; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -98,6 +98,7 @@ const SLOW = 60; // confrontato con 8, 15, 30, 120 e 400: da 60 in su i punti no
 const AFFORD = 12; // ore di produzione a velocità 1. Valore scelto confrontando 6, 12, 24, 48, 96 e 200 in simulazione
 const STEP = 2; // come AFFORD, ma per le tappe: con 2 le colonie arrivano prima a velocità 1, 4 e 10 e navi e tecnologie le segue keepUp()
 const lvl = (s, id) => (I[id].q === 'r' ? s.tech[id] : s.p.l[id]) || 0;
+const owned = (s, id) => lvl(s, id) + (s.away?.[id] || 0); // con le navi da guerra ferme, o in arrivo, su un altro pianeta: la flotta dorme spesso altrove e non va ricomprata
 const msu = c => c[0] + c[1] * 1.5 + c[2] * 3; // cambio 3:2:1
 const curve = n => n * 1.1 ** n;
 
@@ -149,7 +150,7 @@ function apply(s, st) {
 
 function missing(s, targets) { // passi mancanti, prerequisiti per primi
   const out = [], have = {};
-  const cur = id => have[id] ?? lvl(s, id);
+  const cur = id => have[id] ?? owned(s, id);
   const need = (id, n) => {
     if (cur(id) >= n) return;
     for (const [p, k] of Object.entries(I[id].p || {})) need(p, k);
@@ -342,10 +343,10 @@ function growFleet(s, now) { // now = solo le navi che i raid di oggi ripagano s
   if (!s.need || (now && !s.need.now?.length)) return null;
   const t = Object.fromEntries(Object.entries(s.need.t).filter(([id]) => (!now || s.need.now.includes(id)) && (!missing(s, I[id].p).length || (!now && WARSHIP.test(id)))));
   if (now && t.largeCargo && s.need.hunt !== undefined) t.largeCargo = Math.min(t.largeCargo, s.need.hunt); // prima di tutto solo quelli che riempiono i raid, gli altri con calma
-  const lack = Object.keys(t).find(id => t[id] > lvl(s, id)); if (!lack) return null;
+  const lack = Object.keys(t).find(id => t[id] > owned(s, id)); if (!lack) return null;
   // un lotto alla volta, da circa 4 ore di produzione: tutto insieme bloccherebbe il piano ad aspettare
-  const lot = { [lack]: Math.min(t[lack], lvl(s, lack) + Math.max(1, Math.floor(4 * msu(production(s)) / msu(cost(lack, 1))))) };
-  return missing(s, lot).length ? { h: AFFORD * s.speed, n: 'Flotta in proporzione', why: `Solo le navi che servono: ${s.need.why.filter(x => t[x[0]] > lvl(s, x[0])).map(x => `${unitName(x[0])} ${x[2]}`).join(', ')}.`, t: lot } : null;
+  const lot = { [lack]: Math.min(t[lack], owned(s, lack) + Math.max(1, Math.floor(4 * msu(production(s)) / msu(cost(lack, 1))))) };
+  return missing(s, lot).length ? { h: AFFORD * s.speed, n: 'Flotta in proporzione', why: `Solo le navi che servono: ${s.need.why.filter(x => t[x[0]] > owned(s, x[0])).map(x => `${unitName(x[0])} ${x[2]}`).join(', ')}.`, t: lot } : null;
 }
 
 // Navi e tecnologie collegate salgono insieme ai pianeti: ogni pianeta alza il livello minimo di armi, motori e flotta. Un passo alla volta, solo se costa al massimo un'ora di produzione dell'impero.
@@ -353,7 +354,7 @@ const paceTech = s => { const p = s.nPlanets; return { weapon: p, shield: p, arm
 const fleetShare = s => Math.min(1, (s.nPlanets - 1) / 6); // con due pianeti un sesto della flotta prevista, con sette tutta
 function keepUp(s) { // tutte le proposte di flotta e tecnologie, ognuna con il suo "pay"
   if (!s.p.main || s.nPlanets < 2 || !s.need) return [];
-  const p = s.nPlanets, prod = msu(s.pool?.prod || production(s).map(x => x * (s.emp || 1 + .4 * (p - 1)))), army = msu(worth(Object.fromEntries(FIGHT.map(id => [id, lvl(s, id)])))), able = id => !missing(s, I[id].p || {}).length, off = id => s.skip?.has(I[id].q) || s.skip?.has(id), out = [];
+  const p = s.nPlanets, prod = msu(s.pool?.prod || production(s).map(x => x * (s.emp || 1 + .4 * (p - 1)))), army = msu(worth(Object.fromEntries(FIGHT.map(id => [id, owned(s, id)])))), able = id => !missing(s, I[id].p || {}).length, off = id => s.skip?.has(I[id].q) || s.skip?.has(id), out = [];
   for (const [id, aim] of Object.entries(paceTech(s))) {
     const n = lvl(s, id) + 1, c = price(s, cost(id, n)), war = ['weapon', 'shield', 'armour'].includes(id); if (off(id) || !able(id)) continue;
     // sotto il livello dei pianeti pesa poco; oltre conta solo la flotta che migliora: con tante navi un livello in più vale quanto quelle che sostituisce
@@ -367,7 +368,7 @@ function keepUp(s) { // tutte le proposte di flotta e tecnologie, ognuna con il 
   }
   const share = fleetShare(s), freight = (s.need.hunt || 0) + Math.ceil((s.need.guard || 0) / room(s, 'largeCargo'));
   for (const [id, n] of Object.entries(s.need.t)) {
-    if (off(id) || !able(id)) continue; const want = Math.ceil(n * (WARSHIP.test(id) ? share : 1)), have = lvl(s, id); if (have >= want) continue;
+    if (off(id) || !able(id)) continue; const want = Math.ceil(n * (WARSHIP.test(id) ? share : 1)), have = owned(s, id); if (have >= want) continue;
     const lack = 1 / Math.max(.02, 1 - have / want) ** 2, pay = id === 'largeCargo' && have < freight ? 3 * lack : WEIGH.army / s.speed * lack;
     out.push({ pay, n: `Flotta da ${p} pianeti`, why: `Le navi crescono con i pianeti: ${unitName(id)} ${num0(have)} su ${num0(want)}.`, t: { [id]: Math.min(want, have + Math.max(1, Math.floor(prod / 2 / msu(cost(id, 1))))) } });
   }
