@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 132; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 133; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -421,6 +421,7 @@ const hitsOf = (s, part = 1) => HITS * Math.sqrt(s.speed) * (part < SAFE ? 1 : s
 const TRIP = 2; // ore tra andata, ritorno e attesa del raid medio
 const WEIGH = { stage: 30, tech: 25, road: 40, army: 240, info: 25 }; // quanto pesa ogni reparto; "stage" confrontato con 15, 60 e 120 fino a 60 giorni
 // Deuterio oltre il deposito: lì la sua miniera è ferma, quindi spenderlo non toglie niente. Le proposte non lo contano nel prezzo; resta fuori mezzo deposito per voli e salvataggi.
+const flush = s => !s.p.main && !!s.pool?.res && !!s.pool.prod && s.pool.res[2] > 24 * s.pool.prod[2]; // colonia di un impero pieno di deuterio: arriva coi trasporti
 const idle = s => (s.p.main && brim(s, 2) ? Math.max(0, s.p.res[2] - caps(s)[2] / 2) : 0);
 const price = (s, c) => msu([c[0], c[1], Math.max(0, c[2] - idle(s))]);
 const hoursOf = (s, t) => price(s, missing(s, t).reduce((a, x) => (I[x.id] ? cost(x.id, x.n) : [0, 0, 0]).map((v, i) => v + a[i]), [0, 0, 0])) / Math.max(1, (s.p.main && s.loot ? msu(s.loot) : 0) + msu(s.pool?.prod || production(s).map(x => Math.max(0, x) * (s.emp || 1 + .4 * (s.nPlanets - 1)))));
@@ -484,7 +485,7 @@ function currentGoal(s, list) {
 function todo(s, goal) {
   const skip = s.skip; let miss = missing(s, goal.t);
   if (s.hold && !(s.tech.astro >= 2 * s.nPlanets - 1)) miss = miss.filter(x => !['astro', 'colony', 'colonize'].includes(x.id)); // prima si finiscono i pianeti che ci sono; un posto già pagato con Astrofisica invece si usa
-  if (!s.p.main && s.pool?.res && s.pool.prod && s.pool.res[2] > 24 * s.pool.prod[2]) miss = miss.filter(x => x.id !== 'deut' && x.id !== 'dStore'); // l'impero ha già deuterio per più di un giorno: la colonia pensa prima al resto
+  if (flush(s)) miss = miss.filter(x => x.id !== 'deut' && x.id !== 'dStore'); // l'impero ha già deuterio per più di un giorno: la colonia pensa prima al resto
   if (skip) { const wait = miss.some(x => x.id === 'astro'); miss = miss.filter(x => x.id === 'colonize' ? !wait && !skip.has('colonize') : !skip.has(I[x.id].q) && !skip.has(x.id) && !missing(s, I[x.id].p || {}).length); }
   return miss;
 }
@@ -595,7 +596,7 @@ function scarce(s, prod) {
 function sooner(s, st, prod) {
   const c = cost(st.id, st.n), res = s.p.res, time = (r, p, need) => Math.max(0, ...need.map((x, i) => x > r[i] ? (p[i] > 0 ? (x - r[i]) / p[i] : Infinity) : 0));
   const wait = time(res, prod, c); if (wait < .2 || MINES.includes(st.id)) return st;
-  const k = c.reduce((b, x, i) => (x - res[i]) / Math.max(prod[i], 1e-9) > (c[b] - res[b]) / Math.max(prod[b], 1e-9) ? i : b, 0), id = MINES[k], n = lvl(s, id) + 1;
+  const k = c.reduce((b, x, i) => (x - res[i]) / Math.max(prod[i], 1e-9) > (c[b] - res[b]) / Math.max(prod[b], 1e-9) ? i : b, 0), id = MINES[k], n = lvl(s, id) + 1; if (k === 2 && flush(s)) return st;
   let s2 = withLevel(s, id, n), spend = cost(id, n), first = { id, n }, build = duration(s, id, n);
   const e = energy(s2);
   if (e.made < e.used) { const x = energyStep(s2); if (I[x.id].q !== 'b') return st; first = x; s2 = withLevel(s2, x.id, x.n); spend = spend.map((v, i) => v + cost(x.id, x.n)[i]); build += duration(s, x.id, x.n); }
