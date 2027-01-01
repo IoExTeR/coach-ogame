@@ -486,7 +486,7 @@ function callBack(x, why) {
   const f = moves.filter(f => (f.m === x.m || (x.m === 1 && f.m === 2)) && !f.back && f.rec && f.to === x.to && Math.abs(f.at - x.hit) < 90000).sort((a, b) => Math.abs(a.at - x.hit) - Math.abs(b.at - x.hit))[0]; // con più ondate conta l'ora più vicina
   hold('r' + x.id, f ? 2 : 10);
   if (!f) { pilotNote(`Flotta verso ${x.to}: dovevo richiamarla (${why}) ma non la trovo nei Movimenti.`); return null; }
-  tour.pend = { call: true, to: x.to, id: x.id, why }; return { t: f.id, n: 0, l: 0 };
+  tour.pend = { call: true, to: x.to, id: x.id, why, hit: x.hit }; return { t: f.id, n: 0, l: 0 };
 }
 // Il volo di ritorno che finirebbe poco prima di un attacco non lascia il tempo di ripartire: se serve si richiama adesso.
 function trapped(now) {
@@ -497,10 +497,24 @@ function trapped(now) {
   }
   return null;
 }
+// Sotto attacco i trasporti cambiano compito. Quelli diretti al pianeta colpito tornano indietro: atterrati lì, il loro carico sarebbe bottino. Se i posti non bastano per salvare ogni pianeta, rientra chi è partito da meno: libera il posto prima.
+const raided = () => [...new Set(threats().filter(t => assault(t) && !patient(t.to)).map(t => t.to))].map(at => [planetAt(at), Math.min(...threats().filter(t => assault(t) && t.to === at).map(t => t.at))]).filter(x => x[0] >= 0);
+function callOff(now) {
+  const hit = raided(); if (!hit.length) return null;
+  const mine = (st.events || []).filter(x => !x.foe && x.at > now), out = mine.filter(x => !x.back && x.at > now + 30000 && !held('r' + x.id) && !(st.homes || []).some(h => h.to === x.to && h.from === x.from) && !(st.helps || []).some(h => Math.abs(h.land - x.at) < 60000) && (x.m === 3 || (x.m === 4 && Object.keys(x.ships || {}).every(n => CARGO.includes(NAMES[n.toLowerCase()]) || RES_NAME.test(n)))));
+  const due = at => hit.find(h => st.planets[h[0]].coord === at)?.[1] || 0, order = (x, why) => ({ id: x.id, m: x.m, to: x.to, from: x.from, hit: x.at, why });
+  const gone = x => { const b = mine.filter(y => y.back && y.m === x.m && y.from === x.from && y.to === x.to && y.at > x.at).sort((p, q) => p.at - q.at)[0]; return b ? now - (2 * x.at - b.at) : Infinity; };
+  const home = x => now + gone(x), a = out.find(x => x.at < due(x.to) && (!due(x.from) || home(x) < due(x.from) - 3 * MINUTE || (home(x) > due(x.from) + 30000 && home(x) < Infinity))); if (a) return order(a, 'il suo carico atterrerebbe su un pianeta sotto attacco'); // se anche chi l'ha mandato è sotto attacco, solo se rientra in tempo per ripartire
+  const left = hit.filter(([i]) => total(flyable(seat(i)))).sort((a, b) => a[1] - b[1]); if (!left.length) return null; decide(); // aggiorna i posti liberi
+  const free = Math.max(0, slotsFree); for (const [k, [, at]] of left.entries()) { if (k < free + mine.filter(x => x.back && !mine.some(y => !y.back && y.m === x.m && y.from === x.from && y.to === x.to && y.at < x.at) && x.at < at - 3 * MINUTE).length) continue;
+    const x = out.map(x => [x, gone(x)]).filter(y => y[1] > 0 && now + y[1] < at - 3 * MINUTE).sort((p, q) => p[1] - q[1])[0]; if (x) return order(x[0], 'serve il posto per salvare un pianeta sotto attacco'); }
+  return null;
+}
 // Controlli con un orario preciso: seconda sonda, lettura del rapporto, richiamo.
 function watch() {
   const now = Date.now();
-  if (does('save')) { const x = trapped(now), s = x && callBack(x, 'al ritorno avrebbe trovato un attacco'); if (s) return s; }
+  if (does('save')) { const x = trapped(now), s = x && callBack(x, 'al ritorno avrebbe trovato un attacco'); if (s) return s;
+    const y = !x && callOff(now), z = y && callBack(y, y.why); if (z) return z; }
   const hm = comeHome(now) || support(now); if (hm) return hm;
   if (st.mer?.go && now > st.mer.go - 5000 && does('mer') && !threats().some(assault)) { st.mer.go = 0; hold('mer', 30); const o = merchantOrder(); return special('mer', st.planets[home()].pid, [2 + (o[0] & 8), ...o.slice(1)], { t: 'Asta' }); }
   for (const o of st.ops || []) {
@@ -608,7 +622,7 @@ function pilotPick(i) {
 }
 // Dopo questo volo resta a terra qualcosa da mettere in salvo? Senza navi il posto di emergenza non serve a niente.
 // Posti che restano liberi per salvare la flotta: uno sempre, e uno per ogni pianeta sotto attacco. Con meno di cinque posti si tiene solo se a terra restano navi.
-const haven = () => !does('save') || slotsMax < 5 ? 0 : Math.max(1, new Set(threats().filter(assault).map(t => t.to)).size);
+const haven = () => !does('save') || slotsMax < 5 ? 0 : threats().some(t => assault(t) && !holds(t)) ? Math.max(new Set(threats().filter(assault).map(t => t.to)).size, st.planets.filter((_, i) => total(flyable(seat(i)))).length) : 1; // con un attacco in arrivo, uno per ogni pianeta con navi: il prossimo può toccare agli altri
 // Che cosa occupa i posti flotta, e quanti ne tiene liberi la protezione.
 function slotCard() {
   decide(); if (!slotsMax) return ''; const now = Date.now(), n = {}, own = (st.events || []).filter(x => !x.foe && x.at > now && (x.back || x.m === 4)).sort((a, b) => a.at - b.at), used = Math.max(0, slotsMax - slotsFree), keep = haven();
@@ -640,6 +654,7 @@ const probeSeats = pend => {
 function pilotFly(urgent) {
   for (const x of decide()) {
     const k = kindOf(x); if (!k || !JOBS[k] || !does(k) || held('f.' + x.t) || (urgent === 'raid' ? k !== 'raid' && !(k === 'trans' && (x.v === 765 && x.t.startsWith('Metti Cargo') || x.y > 0 && !decide().some(z => z.y >= x.y && kindOf(z) === 'raid' && !held('f.' + z.t)) && queryOf(x).includes(`&cp=${st.planets[home()].pid}&`))) : urgent && k !== 'back' && !x.t.startsWith('Salva'))) continue;
+    if (k === 'save' && slotsFree < 1 && x.at && threats().every(t => !assault(t) || t.to !== x.at || t.at - Date.now() > 3 * MINUTE)) continue; // nessun posto: intanto richiamo un trasporto, provare adesso farebbe solo perdere tempo
     let way = null;
     let q = queryOf(x); if (!/&mission=/.test(q)) continue;
     if (k === 'save' && x.at && does('back') && st.chaseTo > Date.now() && threats().every(t => !assault(t) || t.to !== x.at || t.at - Date.now() > 8 * MINUTE)) continue; // manca il rapporto per il contrattacco: la flotta ha ancora tempo
@@ -1408,7 +1423,7 @@ function head() {
 }
 const showPilot = () => { if (!document.hidden && st.auto) head(); const e = $('#pstate'); if (e && !document.hidden) e.innerHTML = pilotNow(); const a = $('#arena'); if (a && !document.hidden) { const h = arenaBody(); if (a.dataset.h !== h) { a.dataset.h = h; a.innerHTML = h; } } };
 // Dopo una spiata nemica di solito arriva l'attacco: per 20 minuti si guarda spesso.
-const wary = now => does('save') && (st.fast || (st.foes || []).some(x => x.m === 6 && x.at < now + 60 * MINUTE && (x.at > now - 20 * MINUTE || (x.at > now - 90 * MINUTE && returning(x.to).length)))); // con la flotta fuori si guarda spesso finché rientra: all'andata si può ancora richiamare
+const wary = now => does('save') && (st.fast || raided().length > 0 || (st.foes || []).some(x => x.m === 6 && x.at < now + 60 * MINUTE && (x.at > now - 20 * MINUTE || (x.at > now - 90 * MINUTE && returning(x.to).length)))); // con la flotta fuori si guarda spesso finché rientra: all'andata si può ancora richiamare
 // Controllo generale: apre le pagine che servono, senza avviare né inviare nulla, e dice cosa riesce a leggere.
 let seenPage = null; // ultima lettura fatta da un giro
 const shipless = () => !st.planets.some(p => Object.keys(GID).some(id => (p.l[id] || 0) > 0));
@@ -1445,7 +1460,7 @@ function pilotTurn(first, done) {
       if (done) { (st.warned ||= {})[x.msg] = Date.now(); if (st.known?.[x.who]) st.known[x.who].msg = Date.now(); } st.msgNow = 0; pilotNote(done ? `Messaggio a ${x.n}: mandato.` : `Messaggio a ${x.n}: non riuscito. Proteggo subito la flotta.`); again(st.planets[home()].pid);
     } else if (x.call) {
       pilotNote(`Flotta verso ${x.to}: ${done ? 'richiamata' : 'richiamo non riuscito'}, ${x.why}.`); again(st.planets[home()].pid);
-      if (done) { hold(`f.Attacca ${x.to}`, 360); st.ops = (st.ops || []).filter(o => o.id !== x.id); } if (x.way && (done || !x.night)) st.homes = (st.homes || []).filter(h => h.id !== x.way); if (done) st.helps = (st.helps || []).filter(h => h.id !== x.id);
+      if (done) { hold('r' + x.id, 120); st.cargo = (st.cargo || []).filter(c => c.to !== x.to || Math.abs(c.eta - 20000 - (x.hit || 0)) > 90000); hold(`f.Attacca ${x.to}`, 360); st.ops = (st.ops || []).filter(o => o.id !== x.id); } if (x.way && (done || !x.night)) st.homes = (st.homes || []).filter(h => h.id !== x.way); if (done) st.helps = (st.helps || []).filter(h => h.id !== x.id);
     } else if (x.op) {
       const o = (st.ops || []).find(o => o.id === x.op); if (o && !done) o.s[x.j] = -1; pilotNote(`${x.t}: ${done ? 'sonde partite' : 'sonde non partite'}.`);
     } else if (x.fly) {
@@ -2158,9 +2173,10 @@ function decide() {
     const bay = Object.entries(sh).reduce((a, [id, n]) => a + n * room(s, id), 0), stake = msu(worth(sh)) + .5 * Math.min(bay, msu(s.p.res)), toll = 3 * ((o?.[1] || d)?.fuel || 0), rival = free <= 1 ? Math.max(0, ...(st.reports || []).filter(r => !r.moon && r.idle && now - r.time < 30 * MINUTE).map(r => verdict(r, fi)).filter(v => v.v === 'go').map(v => v.gain || 0)) : 0;
     if (stake < Math.max(toll, rival)) { if (autoOn() && !held('cheap' + i)) { hold('cheap' + i, 60); pilotNote(`Attacco a ${s.p.name}: le navi a terra valgono ${num(stake)}, meno di ${toll >= rival ? 'quanto costa salvarle' : 'un raid pronto con l\'ultimo posto flotta'}. Restano.`); } continue; }
     const u2 = !burnt() && !eyes(s.p.coord) && salvage(i, sh, bay, (last - now) / 1000 + 60, T);
-    if (u2) add(1000, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Tutte sui detriti di ${u2.at}: si salvano e raccolgono ${num(u2.got)}. Rientrano dopo ${dur(2 * u2.sec / 3600)}.`, prep('Prepara il salvataggio', i, u2.at, 2, 8, sh, `Controlla: Riciclaggio, ${u2.pct * 10}%|Poi premi Invia tu`, { speed: u2.pct, res: u2.load }), undefined, s.p.coord);
-    else if (o) add(1000, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Schieramento lento verso ${o[0].name}, con tutto a bordo. Richiamala dopo l'attacco.`, prep('Prepara il salvataggio', i, o[0].coord, o[0].moon ? 3 : 1, 4, sh, 'Controlla: Schieramento, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }), undefined, s.p.coord);
-    else if (d) add(1000, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Attacco lento a un inattivo senza difese, con tutto a bordo.`, prep('Prepara il salvataggio', i, d.at, 1, 1, sh, 'Controlla: Attacco, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }), undefined, s.p.coord);
+    const first = 1000 + .9 * stake / (stake + 1e6); // prima chi ha di più da perdere
+    if (u2) add(first, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Tutte sui detriti di ${u2.at}: si salvano e raccolgono ${num(u2.got)}. Rientrano dopo ${dur(2 * u2.sec / 3600)}.`, prep('Prepara il salvataggio', i, u2.at, 2, 8, sh, `Controlla: Riciclaggio, ${u2.pct * 10}%|Poi premi Invia tu`, { speed: u2.pct, res: u2.load }), undefined, s.p.coord);
+    else if (o) add(first, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Schieramento lento verso ${o[0].name}, con tutto a bordo. Richiamala dopo l'attacco.`, prep('Prepara il salvataggio', i, o[0].coord, o[0].moon ? 3 : 1, 4, sh, 'Controlla: Schieramento, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }), undefined, s.p.coord);
+    else if (d) add(first, `Salva la flotta di ${s.p.name}`, `Attacco tra ${dur((last - now) / H)}. Attacco lento a un inattivo senza difese, con tutto a bordo.`, prep('Prepara il salvataggio', i, d.at, 1, 1, sh, 'Controlla: Attacco, 10%, tutto a bordo|Poi premi Invia tu', { speed: 1, all: true }), undefined, s.p.coord);
   }
   // 2. senza questi livelli le decisioni sarebbero sbagliate
   st.planets.forEach((p, i) => { const m = unread(i); if (m.length) add(i === h ? 900 : 640, `Fammi leggere ${p.name}`, `Apri ${m[0]}: poi decido io cosa conviene.`, visit(`Apri ${m[0]}`, p.pid, COMP[m[0]], 0, 0, `${m[0]} di ${p.name}|Leggo i livelli da qui, non toccare nulla`), `Apri ${m[0]}`); });
