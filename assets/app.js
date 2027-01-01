@@ -232,14 +232,16 @@ function dutyList(s = sim(home())) {
   const hour = Math.max(1, msu(s.pool?.prod || production(s))), now = Date.now(), own = id => lvl(s, id);
   const L = (st.dir?.L || []).flatMap(x => { const g = (x.g || []).filter(y => own(y.id) < y.n); return g.length && g.length === x.a.length ? [{ k: `d${x.id}`, t: x.t, g, prize: msu(x.r), max: .5 + Math.min(3, (now - (st.dir.seen?.[x.id] || now)) / (48 * H)) }] : []; }); // un compito vecchio vale una spesa un po' più alta: prima o poi si completa
   if (seasonOn() && st.season.plasma > 0) { const r = SEASON.find(x => x[0].startsWith('Cannoni')), v = seasonSeen(r), gap = v === null ? 0 : (r[1].find(x => x > v) || v) - v; if (gap > 0) L.push({ k: 'plasma', t: 'Cannoni al plasma', g: [{ id: 'plasmaCannon', n: st.season.plasma - 1 + gap }], prize: 0, max: lastDays() ? 10 : 3 }); }
+  // Scanner: cinque livelli costano poche migliaia di risorse e alzano premi e litio. Oltre si decide sui premi veri che si leggono.
+  if (own('scanner') > 0 && own('scanner') < 5) L.push({ k: 'scan', t: 'Scanner', g: [{ id: 'scanner', n: own('scanner') + 1 }], prize: 0, max: .1 });
   return L.map(x => { const m = missing(s, Object.fromEntries(x.g.map(y => [y.id, y.n]))); return { ...x, m, h: Math.max(0, m.reduce((a, y) => a + msu(cost(y.id, y.n)), 0) - x.prize) / hour }; }).filter(x => x.m.length && !x.m.some(y => y.id === 'graviton' || y.id === 'colonize')).sort((a, b) => a.h - b.h);
 }
 // Entrano nel piano in due modi. Di regola in fondo: partono solo se non ritardano nessun passo che viene prima. Davanti solo se costano poco, sono già pagabili e la coda è libera.
 function dutied(P, i, s, count) {
-  if (count < 20 || i !== home() || !does('rew') || threatened(i) || exposed(i) || !(st.dir?.L?.length || seasonOn())) return P;
+  if (count < 20 || i !== home() || !does('rew') || threatened(i) || exposed(i) || !(st.dir?.L?.length || seasonOn() || lvl(s, 'scanner') > 0)) return P;
   const pr = income(s), room = (s.p.fields?.max || 999) - (s.p.fields?.used || 0), out = [...P], seen = new Set(P.map(x => `${x.id}.${x.n}`)); let front = 0;
   for (const d of dutyList(s).slice(0, 8)) { const y = d.m[0], q = I[y.id].q, c = cost(y.id, y.n); if (!q || s.skip?.has(q) || (q === 'b' && y.id !== 'dock' && room < 10) || c.some((v, k) => v > caps(s)[k]) || (d.k === 'plasma' && d.h > d.max)) continue;
-    const start = Math.max(s.free?.[q] || 0, ...c.map((v, k) => v > s.p.res[k] ? (v - s.p.res[k]) / Math.max(pr[k], 1e-9) : 0)), x = { id: y.id, n: y.n, cost: c, dur: duration(s, y.id, y.n), start, duty: d.k, why: `Completa ${d.k === 'plasma' ? 'un obiettivo di stagione' : `la Direttiva "${d.t}"`}` };
+    const start = Math.max(s.free?.[q] || 0, ...c.map((v, k) => v > s.p.res[k] ? (v - s.p.res[k]) / Math.max(pr[k], 1e-9) : 0)), x = { id: y.id, n: y.n, cost: c, dur: duration(s, y.id, y.n), start, duty: d.k, why: `Completa ${d.k === 'plasma' ? 'un obiettivo di stagione' : d.k === 'scan' ? 'un livello che trova anomalie con premi più alti' : `la Direttiva "${d.t}"`}` };
     if (MINES.includes(y.id) && (e => e.made < e.used)(energy(withLevel(s, y.id, y.n)))) continue;
     if (!front && d.h <= d.max && start < .01 && x.dur <= Math.max(.5, d.max) && P[0] && !I[P[0].id]?.d) { out.splice(0, out.length, x, ...out.filter(z => z.id !== x.id || z.n !== x.n)); front = 1; } else if (!seen.has(`${y.id}.${y.n}`)) { seen.add(`${y.id}.${y.n}`); out.push(x); } }
   return out;
@@ -835,7 +837,8 @@ function orders() {
   }
   if (st.prize && does('rew') && !held('gift')) { hold('gift', 60); return special('gift', st.planets[home()].pid, [0], { t: 'Ricompense' }); }
   if (does('rew') && !held('dir')) { hold('dir', 60); return special('dir', st.planets[home()].pid, [0], { t: 'Direttive' }); }
-  if (does('rew') && st.planets[home()].l.scanner > 0 && !held('orion')) { hold('orion', 60); const i = home(); return special('orion', st.planets[i].pid, [st.planets[i].res[2] > capacity(st.planets[i].l.dStore) / 2 ? 1 : 0, now - (st.orion?.scanAt || 0) > 12 * H ? 1 : 0], { t: 'Scanner di anomalie' }); }
+  if (does('rew') && st.planets[home()].l.scanner > 0 && (st.orionV !== VERSION || !held('orion'))) { st.orionV = VERSION; hold('orion', 60); // una versione nuova lo riprova subito
+    const i = home(); return special('orion', st.planets[i].pid, [st.planets[i].res[2] > capacity(st.planets[i].l.dStore) / 2 ? 1 : 0, (st.orion?.scanLv || 1) < st.planets[i].l.scanner ? 2 : now - (st.orion?.scanAt || 0) > 12 * H ? 1 : 0], { t: 'Scanner di anomalie' }); }
   if (does('rew') && (!held('news') || !st.cardsV)) { if (st.cardsV !== st.game) { st.cards = {}; st.cardsV = st.game; } const L = CARDS.filter(id => !(id in st.cards)).slice(0, 5); hold('news', L.length ? 60 : 720); return special('news', st.planets[home()].pid, [0, ...L], { t: 'Novità del gioco', ids: L }); } // finché mancano schede si passa ogni ora, poi due volte al giorno
   const e = huntStep(); if (e) return e;
   if (does('mer') && !held('mer')) { hold('mer', 30); return special('mer', st.planets[home()].pid, merchantOrder(), { t: 'Mercante' }); }
@@ -861,7 +864,7 @@ function ordered(x, done) { // esito di un ordine
     hold('dir', no ? 120 : 360); if (y.dir && (y.whole || y.dir.length)) { const was = st.dir || {}, old = Object.fromEntries((was.L || []).map(z => [z.id, z])), l = { ...st.planets[home()].l, ...st.tech };
       st.dir = { at: now, no, L: y.dir.map(z => ({ ...z, g: old[z.id] && old[z.id].a.join() === z.a.join() ? old[z.id].g : z.a.map(aim).filter(Boolean).map(g => I[g.id].q === 's' && (l[g.id] || 0) >= g.n ? { ...g, n: (l[g.id] || 0) + g.n } : g) })), seen: Object.fromEntries(y.dir.map(z => [z.id, was.seen?.[z.id] || now])) }; if (!was.L || was.L.length !== y.dir.length) pilotNote(`Direttive: ${y.dir.length ? `${y.dir.length} compiti ancora da completare` : 'tutte completate'}.`); } else st.dir = { ...(st.dir || {}), no, at: now };
   } else if (x.sp === 'orion') {
-    const { pages, ...r } = y, was = st.orion || {}; st.orion = { ...was, ...r, no, at: now, scanAt: y.scanned ? now : was.scanAt || 0, pages: pages?.length && !(was.sent === st.game && !y.scanned && !y.open) ? pages.map(t => t.replace(/\d+:\d+:\d+/g, 'x:x:x')) : was.pages }; hold('orion', no ? 60 : 180);
+    const { pages, ...r } = y, was = st.orion || {}; st.orion = { ...was, ...r, no, at: now, v: VERSION, scanAt: y.scanned ? now : was.scanAt || 0, scanLv: y.scanned ? y.level : was.scanLv || 1, pages: pages?.length && !(was.sent === st.game && !y.scanned && !y.open) ? pages.map(t => t.replace(/\d+:\d+:\d+/g, 'x:x:x')) : was.pages }; hold('orion', no ? 60 : 180);
     const say = [y.won && `${y.won === 1 ? 'premio ritirato' : `${y.won} premi ritirati`}`, y.lit && 'il deuterio che avanza diventa litio', y.scanned && `scansione fatta, ${y.found || 0} missioni trovate`].filter(Boolean); if (say.length || (no && !held('orionNo'))) { if (no) hold('orionNo', 1440); pilotNote(`Scanner di anomalie: ${say.join(', ') || `non riuscito, ${no}`}.`); } if (y.won) tour.made++;
   } else if (x.sp === 'disc') {
     const s = y.sent || []; st.disc = { at: now, n: (st.disc?.n || 0) + s.length, count: y.count || st.disc?.count || '', no: no || y.why || '' };
@@ -1255,14 +1258,14 @@ async function seal(text) {
 }
 let mailing = 0; // ora dell'invio in corso
 async function mail(now = Date.now()) { // spedisce la parte Android: il servizio non accetta invii dalle pagine web
-  const m = st.mail; if (!native?.post || !m?.code || now - mailing < 5 * MINUTE || now - (m.at || 0) < (st.orion?.pages?.length ? .5 : 5) * H || (m.no && now - (m.try || 0) < 30 * MINUTE)) return; mailing = m.try = now;
+  const m = st.mail; if (!native?.post || !m?.code || now - mailing < 5 * MINUTE || now - (m.at || 0) < (m.v !== VERSION && st.orion?.v === VERSION ? 0 : st.orion?.pages?.length ? .5 : 5) * H || (m.no && now - (m.try || 0) < 30 * MINUTE)) return; mailing = m.try = now;
   try {
     const t = await seal(situation(true)), n = Math.ceil(t.length / 3800); if (n > 12) throw Error('situazione troppo lunga');
     native.post(m.code, JSON.stringify(Array.from({ length: n }, (_, i) => `v1|${now}|${i + 1}|${n}|${t.slice(i * 3800, (i + 1) * 3800)}`)));
   } catch (e) { mailed(String(e?.message || e)); }
 }
 function mailed(no) { // risposta della parte Android: vuota se tutto è partito
-  const m = st.mail, at = mailing; mailing = 0; if (!m) return; m.no = no.slice(0, 80); if (!no) { m.at = at || Date.now(); if (st.orion?.at <= m.at) { delete st.orion.pages; st.orion.sent = st.game; } } save(); if (tab === 'setup' && !$('#dlg').open) draw();
+  const m = st.mail, at = mailing; mailing = 0; if (!m) return; m.no = no.slice(0, 80); if (!no) { m.at = at || Date.now(); m.v = VERSION; if (st.orion?.at <= m.at) { delete st.orion.pages; st.orion.sent = st.game; } } save(); if (tab === 'setup' && !$('#dlg').open) draw();
 }
 const mailCard = () => !native?.post ? '' : `<h2>Giro automatico di Claude</h2><section class="card">${st.mail?.code ? `<b class="t ${st.mail.no ? '' : 'ok'}">${st.mail.no ? 'Ultimo invio non riuscito' : st.mail.at ? 'Acceso' : 'Acceso, primo invio al prossimo giro'}</b><p>${st.mail.no ? `${esc(st.mail.no)}. Riprovo da solo.` : st.mail.at ? `Ultimo invio ${when(st.mail.at)}. Il prossimo dopo 5 ore.` : 'Manda a Claude il codice: senza, non può leggere.'}</p><div class="btns"><button data-do="mailnow">Invia adesso</button><button data-do="mailcode">Manda il codice</button><button data-do="mail">Ferma</button></div>` : '<p>Ogni 5 ore manda la situazione a Claude, cifrata, tramite il servizio ntfy.sh: livelli, risorse, piano, voli, bottini e la struttura delle pagine nuove del gioco, senza nomi né coordinate. Password e accesso al gioco non partono mai.</p><button class="p" data-do="mail">Attiva e manda il codice</button>'}</section>`;
 // ---- ispettore: a fine giro guarda l'impero come farebbe un giocatore esperto. Ciò che non va da troppo tempo lo corregge e lo scrive ----
