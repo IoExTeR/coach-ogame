@@ -729,7 +729,7 @@
   // Pianeti, giocatori e classifica: file pubblici che OGame offre ai siti di statistiche. Una lettura ogni 12 ore con un pianeta, ogni 6 con due o tre, ogni 3 da quattro in su: la classifica pubblica cambia una volta all'ora.
   function scan() {
     try {
-      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|5', me = Number(meta('player-id'));
+      const own = out.planets.map(x => x.at).filter(Boolean), key = own.join() + '|6', me = Number(meta('player-id'));
       if (!own.length || !me || !/^s\d+-[a-z]+\.ogame\.gameforge\.com$/.test(location.host)) return;
       const old = JSON.parse(localStorage.getItem('coachScan') || 'null');
       if (old && old.key === key && Date.now() - old.at < (own.length > 3 ? 3 : own.length > 1 ? 6 : 12) * 3600000) { if (!window.coachScanSent) { window.coachScanSent = true; out.scan = old; } return; }
@@ -737,14 +737,14 @@
       window.coachScanAsked = true;
       const get = (f, tag) => fetch('/api/' + f).then(r => { if (!r.ok) throw f; return r.text(); }).then(t => [...new DOMParser().parseFromString(t, 'text/xml').querySelectorAll(tag)].map(e => k => k === '+moon' ? (e.querySelector('moon') ? 1 : 0) : e.getAttribute(k)));
       const hs = n => get(`highscore.xml?category=1&type=${n}`, 'player');
-      Promise.all([get('players.xml', 'player'), get('universe.xml', 'planet'), hs(0), hs(1), hs(3), get('alliances.xml', 'alliance'), get('highscore.xml?category=2&type=0', 'alliance')]).then(([players, planets, tot, eco, mil, allis, allRank]) => {
-        const by = l => new Map(l.map(x => [Number(x('id')), x])), P = by(players), T = by(tot), E = by(eco), M = by(mil), cnt = {}, idx = {}, pl = [], ps = [];
+      Promise.all([get('players.xml', 'player'), get('universe.xml', 'planet'), hs(0), hs(1), hs(3), get('alliances.xml', 'alliance'), get('highscore.xml?category=2&type=0', 'alliance'), hs(2).catch(() => null), hs(6).catch(() => null)]).then(([players, planets, tot, eco, mil, allis, allRank, lab, kills]) => { // lab = punti ricerca, kills = punti distrutti in battaglia
+        const by = l => new Map(l.map(x => [Number(x('id')), x])), P = by(players), T = by(tot), E = by(eco), M = by(mil), L = lab && by(lab), K = kills && by(kills), cnt = {}, idx = {}, pl = [], ps = [];
         const n = (m, id, k) => Number(m.get(id)?.(k) || 0), homes = own.map(x => x.split(':').map(Number)), size = out.server?.systems || 499;
         for (const x of planets) cnt[x('player')] = (cnt[x('player')] || 0) + 1;
         for (const x of planets) {
           const [g, s, p] = x('coords').split(':').map(Number), id = Number(x('player'));
           if (!homes.some(h => h[0] === g && Math.min(Math.abs(h[1] - s), size - Math.abs(h[1] - s)) <= 110)) continue;
-          if (idx[id] === undefined) idx[id] = pl.push([id, P.get(id)?.('name') || '', P.get(id)?.('status') || '', n(T, id, 'position'), n(T, id, 'score'), n(E, id, 'score'), n(M, id, 'score'), n(M, id, 'ships'), cnt[id], n(P, id, 'alliance')]) - 1;
+          if (idx[id] === undefined) idx[id] = pl.push([id, P.get(id)?.('name') || '', P.get(id)?.('status') || '', n(T, id, 'position'), n(T, id, 'score'), n(E, id, 'score'), n(M, id, 'score'), n(M, id, 'ships'), cnt[id], n(P, id, 'alliance'), L ? n(L, id, 'score') : null, K ? n(K, id, 'score') : null]) - 1;
           ps.push([g, s, p, idx[id], x('+moon')]);
         }
         // galassie confinanti in forma ridotta, solo per scegliere il posto del bunker: [galassia, sistema, posizione, attivo, punti militari]

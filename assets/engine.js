@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 158; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 159; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -197,13 +197,14 @@ function prices(s) {
   return base.map((b, i) => b * Math.min(3, Math.max(.25, hours[i] / mean)) ** PULL);
 }
 // Deposito pieno: quella miniera non produce più niente, alzarla è una spesa persa finché non si svuota
-const brim = (s, k) => (s.p.res?.[k] || 0) >= caps(s)[k];
+const fits = (s, c) => c.every((x, i) => x <= Math.max(caps(s)[i], s.p.res?.[i] || 0)); // i bottini superano la capienza: ciò che è già a terra si può spendere anche senza ampliare il deposito
+const brim = (s, k, paid = 0) => (s.p.res?.[k] || 0) - paid >= caps(s)[k]; // paid = quanto la spesa stessa toglie da quel deposito: se lo svuota, la miniera riparte
 function bestMine(s) {
   const w = prices(s), v = c => c[0] * w[0] + c[1] * w[1] + c[2] * w[2], pays = c => v([c[0], c[1], Math.max(0, c[2] - idle(s))]);
   const now = v(production(s, true)), e = energy(s), per = energyStep(s, v).per;
   const out = MINES.map(id => {
     const n = lvl(s, id) + 1, a = withLevel(s, id, n), short = Math.max(0, energy(a).used - e.used);
-    return { id, n, payback: brim(s, MINES.indexOf(id)) ? 1e6 : (pays(cost(id, n)) + short * per) / (v(production(a, true)) - now) };
+    return { id, n, payback: brim(s, MINES.indexOf(id), cost(id, n)[MINES.indexOf(id)]) ? 1e6 : (pays(cost(id, n)) + short * per) / (v(production(a, true)) - now) };
   });
   const free = maxCrawlers(s) - (s.p.l.crawler || 0), sum = m => pays(m.reduce((a, x) => (I[x.id] ? cost(x.id, x.n) : [0, 0, 0]).map((y, i) => y + a[i]), [0, 0, 0]));
   if (free > 0) { // i Crawler si valutano anche quando mancano i requisiti: in simulazione rendono quasi un quinto in più a partita avanzata
@@ -549,7 +550,8 @@ const MEANTIME = 3; // una miniera passa davanti se si ripaga entro tre volte l'
 // Entrate vere all'ora: miniere più il bottino che arriva su questo pianeta. Con queste si contano i tempi; per scegliere tra una miniera adesso e un risparmio valgono solo le miniere, perché il bottino di domani non è certo.
 const income = s => s.loot ? production(s).map((x, i) => x + s.loot[i]) : production(s);
 function nextStep(s) {
-  const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s), miss = todo(s, goal), forGoal = miss.length && (goal.pay <= mine.payback || miss[0].id === 'colonize');
+  const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s), miss = todo(s, goal), ready = mine.id === 'astro' && !goal.urgent && (brim(s, 1) || brim(s, 2)) && cost('astro', mine.n).every((x, i) => x <= s.p.res[i]), // depositi oltre la capienza e un pianeta nuovo già tutto pagabile: quelle risorse ferme non rendono niente, passa prima delle altre ricerche
+    forGoal = miss.length && ((goal.pay <= mine.payback && !ready) || miss[0].id === 'colonize');
   let pay = forGoal ? goal.pay : mine.payback; // ore in cui si ripaga: il metro unico con cui si confrontano i passi di tutti i pianeti
   let st = forGoal ? { ...miss[0], why: `Serve per: ${goal.n}` }
     : { id: mine.id, n: mine.n, why: mine.why ? `${mine.why} si ripaga in ${days(mine.payback)}` : `Si ripaga in ${days(mine.payback)}` };
@@ -576,7 +578,7 @@ function nextStep(s) {
   let c = cost(st.id, st.n);
   const cap = caps(s);
   // Deposito solo se il costo non ci sta, oppure se si riempie in 8 ore e costa meno della mossa in programma: prima vengono le miniere.
-  const full = c.findIndex((x, i) => x > (i === 2 ? Math.max(cap[2], s.p.res[2] || 0) : cap[i]) || (!goal.urgent && prod[i] * 8 > cap[i] && msu(cost(STORES[i], lvl(s, STORES[i]) + 1)) < msu(c)));
+  const full = c.findIndex((x, i) => x > Math.max(cap[i], s.p.res[i] || 0) || (!goal.urgent && prod[i] * 8 > cap[i] && msu(cost(STORES[i], lvl(s, STORES[i]) + 1)) < msu(c)));
   if (full >= 0) {
     st = { id: STORES[full], n: lvl(s, STORES[full]) + 1, why: 'Il deposito attuale è troppo piccolo' };
     c = cost(st.id, st.n);
@@ -589,7 +591,7 @@ const SLACK = 1.6; // con 1,6 produzione pari o più alta che con 0 e 1,1 in tre
 function scarce(s, prod) {
   if (!s.p.main || s.goal !== 'guided' || s.nPlanets >= 15) return null;
   const need = missing(s, { planets: s.nPlanets + 1 }).reduce((a, x) => I[x.id] ? a.map((v, i) => v + cost(x.id, x.n)[i]) : a, [0, 0, 0]), wait = need.map((v, i) => Math.max(0, v - s.p.res[i]) / Math.max(1, prod[i])), k = wait.indexOf(Math.max(...wait)), id = MINES[k], n = lvl(s, id) + 1, a = withLevel(s, id, n), e = energy(a), c = cost(id, n);
-  if (brim(s, k) || e.made < e.used || c.some((x, i) => x > caps(s)[i])) return null;
+  if (brim(s, k, c[k]) || e.made < e.used || !fits(s, c)) return null;
   return c[k] / (production(a)[k] - prod[k]) <= wait[k] * SLACK ? { id, n, why: `È la risorsa che frena il prossimo pianeta: si ripaga prima di arrivarci` } : null;
 }
 // Se la mossa aspetta una sola risorsa, alzare prima quella miniera può farla arrivare prima.
@@ -600,7 +602,7 @@ function sooner(s, st, prod) {
   let s2 = withLevel(s, id, n), spend = cost(id, n), first = { id, n }, build = duration(s, id, n);
   const e = energy(s2);
   if (e.made < e.used) { const x = energyStep(s2); if (I[x.id].q !== 'b') return st; first = x; s2 = withLevel(s2, x.id, x.n); spend = spend.map((v, i) => v + cost(x.id, x.n)[i]); build += duration(s, x.id, x.n); }
-  if (cost(first.id, first.n).some((x, i) => x > caps(s)[i])) return st;
+  if (!fits(s, cost(first.id, first.n))) return st;
   const start = time(res, prod, spend) + build, at = res.map((x, i) => x + prod[i] * start - spend[i]);
   return start + time(at, production(s2), c) < wait * .95 ? { id: first.id, n: first.n, why: `Fa arrivare prima: ${I[st.id].n}` } : st;
 }
@@ -794,7 +796,7 @@ function dangers(s, scan, u = {}, count = 4, pts = scan?.me.pts, min = scan?.me.
   const k = outlaw(scan) ? 0 : protection(pts, u), seen = {};
   for (const [g, sy, p, i] of scan.ps) {
     const x = scan.pl[i]; if (g !== from[0] || x[0] === scan.me.id || /[ivba]/i.test(x[2]) || (scan.me.al && x[9] === scan.me.al) || !(x[7] > 0) || (k && x[4] > pts * k)) continue;
-    const d = ring(sy, from[1], u); if (d <= 60 && (!seen[i] || d < seen[i].d)) seen[i] = { name: x[1], at: `${g}:${sy}:${p}`, d, rank: x[3], pts: x[4], al: x[9], mil: x[6], ships: x[7] };
+    const d = ring(sy, from[1], u); if (d <= 60 && (!seen[i] || d < seen[i].d)) seen[i] = { i, name: x[1], at: `${g}:${sy}:${p}`, d, rank: x[3], pts: x[4], al: x[9], mil: x[6], ships: x[7] };
   }
   return Object.values(seen).filter(x => x.mil > min).sort((a, b) => b.mil / (b.d + 5) - a.mil / (a.d + 5)).slice(0, count);
 }
