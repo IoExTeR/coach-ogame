@@ -490,8 +490,8 @@ function judge(o, r) { // perché tornare indietro, o niente
   if (r.hidFleet || r.hidDef || noTech(r)) return o.kind !== 'raid' || o.was > 0 || foeW(r) > 0 || !bare(o.to) ? 'il rapporto non mostra tutto: meglio non rischiare le navi' : '';
   if (!o.fleet) return foeW(r) > o.was * 1.05 ? 'sono arrivate navi o difese' : '';
   const pals = o.group ? palsTo(o.to, 2) : {}; if (o.group && !total(pals)) return 'nessun compagno si è unito';
-  const i = Math.max(0, st.planets.findIndex(p => p.coord === o.from)), t = tryFleet(seat(i), r, plus(o.fleet, pals), st.server || {}, 5);
-  return t.win < .99 ? 'sono arrivate navi o difese' : msu(t.take) + msu([...t.harvest, 0]) <= msu(t.lost) ? 'il bottino non c\'è più' : '';
+  const i = Math.max(0, st.planets.findIndex(p => p.coord === o.from)), t = tryFleet(seat(i), r, plus(o.fleet, pals), st.server || {}, 12);
+  return t.win < .99 ? 'sono arrivate navi o difese' : !o.group && !worthIt(t.worst, 2 * (msu(t.take) + msu([...t.harvest, 0]))) ? 'ora perderei troppe navi' : msu(t.take) + msu([...t.harvest, 0]) <= msu(t.lost) ? 'il bottino non c\'è più' : '';
 }
 let moves = null; // flotte lette nella pagina Movimenti
 const cpOf = at => { const i = Math.max(0, st.planets.findIndex(p => p.coord === at)), p = st.planets[i]; return +(onMoon(i) ? p.moon.id : p.pid); };
@@ -799,10 +799,10 @@ function proof(r, q, k) {
 function proofDone(x, y, no, now) {
   const P = st.proofs ||= {}, g = P[x.proof] ||= { bad: 0 }; g.at = now; g.id = 0; const r = (st.reports || []).find(r => r.id === x.rid);
   if (no || !r || y.wait || !y.A) { g.bad = (g.bad || 0) + 1; if (y.wait) g.id = y.id; return pilotNote(`${x.t}: ${no || 'il gioco sta ancora calcolando'}. ${g.bad < 2 ? 'Riprovo.' : 'Decide il simulatore interno.'}`); }
-  const perks = l => Object.fromEntries((l || []).map(([k, ...v]) => [CODE[k] || Object.keys(DID).find(z => DID[z] === k), v]).filter(z => z[0])); if (y.mine) { st.perks = perks(y.mine); if (st.server) st.server.perks = st.perks; } if (y.foe) r.perks = perks(y.foe); // i bonus veri servono anche al simulatore interno
+  const perks = l => Object.fromEntries((l || []).map(([k, ...v]) => [CODE[k] || Object.keys(DID).find(z => DID[z] === k), v]).filter(z => z[0])); if (y.mine) { st.perks = perks(y.mine); if (st.server) st.server.perks = st.perks; } if (y.foe) for (const q of st.reports) if (q.at === r.at && !!q.moon === !!r.moon) q.perks = perks(y.foe); // i bonus veri servono anche al simulatore interno
   const t = tryFleet(seat(x.i), r, x.fleet, st.server || {}, 10), of = Object.fromEntries(y.A.map(([k, n]) => [CODE[k], n]).filter(z => z[0])), lost = msu(worth(of)), back = (y.loot ? msu(y.loot) * (st.learn?.loot || 1) : msu(t.take)) + msu([...t.harvest, 0]);
   (st.arena ||= {}).live = [{ at: now, to: r.at, game: Math.round(lost), mine: Math.round(msu(worth(t.lostA))), win: y.win, ok: y.win === 'attacker' && lost < back }, ...(st.arena.live || [])].slice(0, 8);
-  if (y.win !== 'attacker') g.no = 'nel simulatore del gioco non si vince'; else if (lost >= back) g.no = `nel simulatore del gioco le perdite (${num(lost)}) superano il guadagno (${num(back)})`; else g.ok = 1;
+  if (y.win !== 'attacker') g.no = 'nel simulatore del gioco non si vince'; else if (!worthIt(lost, back)) g.no = lost < back ? `nel simulatore del gioco si perdono navi per ${num(lost)}` : `nel simulatore del gioco le perdite (${num(lost)}) superano il guadagno (${num(back)})`; else g.ok = 1;
   pilotNote(`${x.t}: ${g.no || `confermato, perdite ${num(lost)} e guadagno ${num(back)}`}.`);
 }
 function arenaDone(x, y, no, now) {
@@ -980,7 +980,7 @@ function learn(L, now) {
   for (const f of [...L].sort((a, b) => a.time - b.time)) {
     const seen = (st.fights || []).find(x => x.id === f.id); if (seen && !seen.film) seen.film = filmOf(f); // battaglia letta da una versione che non teneva i round
     if (seen || now - f.time > 30 * 24 * H) continue;
-    const side = f.A.mine ? f.A : f.D, m = x => ({ units: known(x.had), w: x.w, s: x.s, a: x.a }), lostOf = x => msu(worth(x.lost)), both = total(known(f.A.had)) && total(known(f.D.had)), b = both ? simulate(m(f.A), m(f.D), 6) : null;
+    const side = f.A.mine ? f.A : f.D, m = x => ({ units: known(x.had), w: x.w, s: x.s, a: x.a, b: x.mine ? st.perks : (st.reports || []).find(r => r.at === f.at && r.perks)?.perks }), lostOf = x => msu(worth(x.lost)), both = total(known(f.A.had)) && total(known(f.D.had)), b = both ? simulate(m(f.A), m(f.D), 6) : null;
     const e = { id: f.id, at: f.at, t: f.time, me: f.A.mine ? 'A' : 'D', who: (f.A.mine ? f.D : f.A).who[1], win: f.A.mine ? f.win : -f.win, loot: Math.round(msu(f.loot)), got: now, bare: !armed(f.D.had), res: f.loot, lost: Math.round(lostOf(side)), gone: known(side.lost), sim: b ? Math.round(msu(worth(f.A.mine ? b.lostA : b.lostD))) : 0, deb: f.deb[0] + f.deb[1] };
     if (f.luna?.percentage > 0 && f.luna.percentage < 20 && e.deb) st.moonPer = e.deb / f.luna.percentage; // quanti detriti valgono l'1% in questo universo
     if (wild(f)) e.why = WILD;
@@ -2037,7 +2037,7 @@ function fromGame(json) {
   st.alert = !!d.alert; st.reading = (d.reports || []).map(r => r.id);
   st.reports = (st.reports || []).filter(r => r.time > 0); // fino alla versione 68 la data non veniva letta: quei rapporti si rileggono
   for (const r of d.reports || []) { r.pts = ownerAt(r.at)?.[4]; if (!(r.time > 0)) r.time = st.reports.find(x => x.id === r.id)?.time || now; } // pts serve per la ritirata tattica; senza data vale il momento in cui lo vedo la prima volta
-  for (const r of d.reports || []) if (!(st.reports ||= []).some(x => x.id === r.id || (x.at === r.at && x.moon === r.moon && x.time >= r.time))) { st.reports = [r, ...st.reports.filter(x => x.at !== r.at || x.moon !== r.moon)].sort((a, b) => b.time - a.time).slice(0, 25); news = true; note('f', `Rapporto su ${r.at}: ${costText(r.res) || 'niente risorse'}`, Math.min(now, r.time || now), 0); }
+  for (const r of d.reports || []) if (!(st.reports ||= []).some(x => x.id === r.id || (x.at === r.at && x.moon === r.moon && x.time >= r.time))) { const o = st.reports.find(x => x.at === r.at && x.moon === r.moon); if (o?.perks) r.perks = o.perks; /* i bonus del nemico letti dal gioco valgono anche per la spiata dopo */ st.reports = [r, ...st.reports.filter(x => x.at !== r.at || x.moon !== r.moon)].sort((a, b) => b.time - a.time).slice(0, 25); news = true; note('f', `Rapporto su ${r.at}: ${costText(r.res) || 'niente risorse'}`, Math.min(now, r.time || now), 0); }
   for (const r of d.reports || []) if (!r.moon && !r.idle && !r.hidFleet && !(st.met ||= []).includes(r.id)) { meet(r.at, known(r.fleet), r.tech, r.cls); st.met = [...st.met, r.id].slice(-40); }
   for (const r of d.reports || []) if (!r.moon && !r.idle && now - r.time < 24 * H && !(st.scout?.[r.at] || []).some(x => x.t === r.time)) habit(r.at, r.time, r.activity);
   for (const r of d.reports || []) if (!r.moon && now - r.time < 3 * H && !(st.scout ||= {})[r.at]?.some(x => x.t === r.time)) st.scout[r.at] = [...(st.scout[r.at] || []), { t: r.time, w: foeW(r), res: r.res.reduce((a, b) => a + b, 0), a: r.activity }].sort((a, b) => a.t - b.t).slice(-4);

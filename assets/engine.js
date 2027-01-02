@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 165; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 166; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -1080,9 +1080,9 @@ function battle(A, D, log) { // log: elenco da riempire con le navi rimaste e i 
   return { a: left(a, A.units), d: left(d, D.units), win: !d.t.length && a.t.length ? 1 : 0, lose: !a.t.length ? 1 : 0, round };
 }
 function simulate(A, D, runs = 5) {
-  const r = { win: 0, lose: 0, lostA: {}, lostD: {} };
+  const r = { win: 0, lose: 0, lostA: {}, lostD: {}, worst: 0 };
   for (let i = 0; i < runs; i++) {
-    const b = battle(A, D); r.win += b.win / runs; r.lose += b.lose / runs;
+    const b = battle(A, D); r.worst = Math.max(r.worst, msu(worth(Object.fromEntries(Object.keys(A.units).map(id => [id, A.units[id] - (b.a[id] || 0)]))))); r.win += b.win / runs; r.lose += b.lose / runs;
     for (const [k, u, x] of [['lostA', A.units, b.a], ['lostD', D.units, b.d]]) for (const id in u) r[k][id] = (r[k][id] || 0) + (u[id] - (x[id] || 0)) / runs;
   }
   return r;
@@ -1140,7 +1140,7 @@ function takeCargo(s, load, fleet = {}) { // cargo che servono per portare via "
 function tryFleet(s, r, fleet, u = {}, runs = 5) {
   if (noTech(r)) { const g = id => Math.max(10, (s.tech[id] || 0) + 5); r = { ...r, tech: { weapon: g('weapon'), shield: g('shield'), armour: g('armour') } }; } // mai supporle zero
   const foe = known({ ...r.fleet, ...r.def }), a = coord(s.p.coord), b = coord(r.at), fl = a && b ? flight(s, fleet, distance(a, b, u), 100, true, u) : { sec: 0, fuel: 0 };
-  const sim = total(foe) ? simulate({ units: fleet, ...military(s.tech, s.cls), b: u.perks }, { units: foe, ...military(r.tech || {}, r.cls), b: r.perks }, runs) : { win: 1, lose: 0, lostA: {}, lostD: {} };
+  const sim = total(foe) ? simulate({ units: fleet, ...military(s.tech, s.cls), b: u.perks }, { units: foe, ...military(r.tech || {}, r.cls), b: r.perks }, runs) : { win: 1, lose: 0, lostA: {}, lostD: {}, worst: 0 };
   const hold = Object.entries(fleet).reduce((x, [id, n]) => x + (n - (sim.lostA[id] || 0)) * room(s, id), 0) - fl.fuel;
   const loot = r.res.map(x => x * r.pct / 100), k = sim.win * Math.min(1, Math.max(0, hold) / Math.max(1, loot[0] + loot[1] + loot[2])), take = loot.map(x => x * k);
   // Ritirata tattica: sotto il limite della protezione principianti una flotta attaccata con 5 volte la sua forza può andarsene, tranne negli scontri onorevoli. I suoi detriti allora non si contano.
@@ -1155,6 +1155,8 @@ function tryFleet(s, r, fleet, u = {}, runs = 5) {
 // Il bersaglio dopo un'ondata: le navi non tornano, le difese quasi tutte sì. Si contano tutte in piedi.
 const aftermath = (r, take) => ({ ...r, fleet: {}, res: r.res.map((x, k) => Math.max(0, x - take[k])) });
 // Decide se attaccare, con quali navi, oppure cosa manca.
+// Le navi non si sacrificano: nel caso peggiore simulato, contro un nemico più forte di quello visto, si accetta al massimo un dodicesimo del guadagno, o una nave sola se il bottino la ripaga quattro volte.
+const worthIt = (risk, gain) => risk <= Math.max(gain / 12, Math.min(60000, gain / 4));
 function raid(s, r, u = {}, now = Date.now()) {
   const warn = [], foe = known({ ...r.fleet, ...r.def }), loot = r.res.reduce((a, b) => a + b, 0) * r.pct / 100, age = (now - r.time) / 60000;
   if (age > 30) warn.push(`Il rapporto ha ${age < 120 ? `${Math.round(age)} minuti` : `${Math.round(age / 60)} ore`}: spia di nuovo prima di partire.`);
@@ -1163,7 +1165,7 @@ function raid(s, r, u = {}, now = Date.now()) {
   if (r.hidFleet || r.hidDef) return { v: 'spy', t: `Non vedi ${r.hidFleet && r.hidDef ? 'flotta e difese' : r.hidFleet ? 'la flotta' : 'le difese'}. Rimanda più sonde, circa il triplo: attaccare alla cieca è il modo più comune di perdere le navi.`, warn };
   if (noTech(r) && !r.deep) return { v: 'spy', t: 'Vedo navi o difese ma non le sue ricerche: possono renderle molto più forti. Servono più sonde.', warn };
   // margine: la vittoria deve reggere anche con più difese e ricerche migliori di quelle viste, di più dopo una sconfitta
-  const extra = 1.15 + .25 * Math.min(3, (u.learn?.fear || 0) + (r.scar || 0)), up = o => Object.fromEntries(Object.entries(o || {}).map(([k, n]) => [k, /Dome$/.test(k) ? n : Math.ceil(n * extra)])), hard = { ...r, fleet: up(r.fleet), def: up(r.def), tech: noTech(r) ? {} : { ...r.tech, weapon: (r.tech?.weapon || 0) + 1, shield: (r.tech?.shield || 0) + 1, armour: (r.tech?.armour || 0) + 1 } }, firm = t => !total(foe) || tryFleet(s, hard, t.fleet, u, 8).win >= .99;
+  const extra = 1.15 + .25 * Math.min(3, (u.learn?.fear || 0) + (r.scar || 0)), up = o => Object.fromEntries(Object.entries(o || {}).map(([k, n]) => [k, /Dome$/.test(k) ? n : Math.ceil(n * extra)])), hard = { ...r, fleet: up(r.fleet), def: up(r.def), tech: noTech(r) ? {} : { ...r.tech, weapon: (r.tech?.weapon || 0) + 1, shield: (r.tech?.shield || 0) + 1, armour: (r.tech?.armour || 0) + 1 } }, firm = t => { if (!total(foe)) return true; const x = tryFleet(s, hard, t.fleet, u, 12); t.risk = x.worst; return x.win >= .99; };
   const own = Object.fromEntries(FIGHT.filter(id => s.p.l[id] > 0).map(id => [id, s.p.l[id]])), tries = [];
   const attack = (f, more = 1) => { const c = takeCargo(s, loot * 1.05, f); for (const id of CARGO) if (more > 1 && s.p.l[id] > 0 && (c.ships[id] || id === 'largeCargo')) c.ships[id] = Math.min(s.p.l[id], Math.ceil(Math.max(c.ships[id] || 0, loot / room(s, id) * .3) * more)); const fleet = { ...f, ...c.ships }; if (!total(fleet)) return null; const t = tryFleet(s, r, fleet, u, 5); t.short = c.short; t.war = f; tries.push(t); return t; };
   // la nave più lenta decide il passo di tutti: si prova anche senza le navi da guerra più lente dei cargo
@@ -1171,15 +1173,19 @@ function raid(s, r, u = {}, now = Date.now()) {
   for (const pack of packs) for (const k of total(foe) ? [0, .05, .1, .2, .35, .6, 1] : [0]) {
     if (k && !total(pack)) break; if (!k && pack !== own) continue;
     const f = Object.fromEntries(Object.entries(pack).map(([id, n]) => [id, Math.ceil(n * k)]).filter(x => x[1]));
-    attack(f);
+    const t = attack(f); if (t && k === 1) t.full = 1; // tutta la flotta si prova sempre: più navi, meno perdite
   }
   // Ogni nave ha il suo scopo: contro queste difese e questa flotta un tipo può servire tutto e un altro restare a casa.
   // Un colpo solo con i ruoli giusti perde molto meno di ondate separate per ruolo: ognuna prenderebbe il fuoco di tutti, e tra una e l'altra le difese si riparano.
   const top = () => tries.filter(t => t.win >= .99 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain)[0];
   if (total(foe) && Object.keys(own).length > 1) { const seed = top()?.war || own; for (const id of Object.keys(own)) for (const n of [0, own[id]]) { const b = top()?.war || seed; if ((b[id] || 0) !== n) attack(Object.fromEntries(Object.entries({ ...b, [id]: n }).filter(x => x[1]))); } }
   if (total(foe) && loot) for (const k of [1.5, 2.5]) { const b = top()?.war; if (b) attack(b, k); } // cargo in più: alcuni cadono, e con meno stiva il bottino resterebbe lì
-  const safe = tries.filter(t => t.win >= .99 && t.gain > 0 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain).slice(0, 10).filter(firm), poor = tries.filter(t => t.win >= .99 && t.gain <= 0).sort((a, b) => b.gain - a.gain)[0], rate = t => t.gain / (t.sec + 300);
-  const good = safe[0]?.gain > 0 ? safe.filter(t => t.gain >= safe[0].gain * .75).sort((a, b) => rate(b) - rate(a))[0] : poor && firm(poor) ? poor : undefined; // a guadagno simile vince chi torna prima
+  const safe = tries.filter(t => t.win >= .99 && t.gain > 0 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain).filter((t, i) => i < 10 || t.full).filter(firm), poor = tries.filter(t => t.win >= .99 && t.gain <= 0).sort((a, b) => b.gain - a.gain)[0], rate = t => t.gain / (t.sec + 300);
+  // prima le navi: ogni perdita possibile pesa il triplo di una risorsa, poi a parità conta il tempo
+  const net = t => t.gain - 3 * (t.risk || 0), rank = () => safe.filter(t => worthIt(t.risk || 0, t.gain)).sort((a, b) => net(b) - net(a)), pick = l => l.filter(t => net(t) >= net(l[0]) * .75).sort((a, b) => rate(b) - rate(a))[0]; // a guadagno simile vince chi torna prima
+  let calm = rank(); for (let t; total(foe) && (t = pick(calm)) && !t.sure; calm = rank()) { t.sure = 1; t.risk = Math.max(t.risk || 0, tryFleet(s, hard, t.fleet, u, 40).worst); } // la scelta si ricontrolla con molte più battaglie: una flotta tirata può essere stata solo fortunata
+  if (safe.length && !calm.length) { const t = [...safe].sort((a, b) => a.risk - b.risk)[0]; return { ...t, warn, v: 'no', t: `Vinceresti, ma nel caso peggiore perderesti navi per ${Math.round(t.risk).toLocaleString('it-IT')}.`, foe }; }
+  const good = calm.length ? pick(calm) : poor && firm(poor) ? poor : undefined;
   if (good && good.gain > 0) return { v: 'go', t: 'Attacco conveniente.', warn, ...good, foe };
   if (u.within !== undefined) return { v: 'no', t: 'Non conviene o non si fa in tempo.', warn, foe };
   if (good) return { v: 'no', t: msu(good.lost) ? 'Vinceresti, ma perderesti più di quello che guadagni.' : 'Bottino troppo piccolo rispetto al carburante.', warn, ...good, foe };
