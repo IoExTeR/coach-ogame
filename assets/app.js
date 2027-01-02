@@ -1367,21 +1367,67 @@ function situation(light) { // solo voci elencate qui: quello che si aggiunge in
 }
 // ---- giro automatico di Claude: ogni 2 ore la situazione parte cifrata, e la apre solo la chiave privata che non sta nel progetto. Spento finché non lo accendi tu, con un codice casuale per ogni telefono ----
 const MAILKEY = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkb/mM1slxSXvQ71GjX46vZ3L4qBZVAsntObayCkbGIUet3PTNzNkaAgM0V42vSJiNLb+YErKhmIUwjjnOb/fh+i8gJ300sPC6nGbH0Ly9OIEECfGjVdqoBFalKH1CxCuSAqCFfTXnyLHp6TDsEi6yGIcoMtY9dFJl705PdRz/6KFZtNt3T3ZjF8YO6BQdSGuyM+MvL2cc1FON2x36D+zBFb+hVgA6ImtLOFlogc6qoVHNyTaLl4tRnC/QPqYtPX622DexbaN9G5ymlXW+Au4bzpbmLpSwAyNtmaTeqDAsCw3/8D4T0AqGPFLOvjhwrPbf2mVFzx9LaCTePbOJrJ/tQIDAQAB', MAILTEXT = () => `Codice del giro automatico: ${st.mail.code}`, b64 = u => { let o = ''; for (let i = 0; i < u.length; i += 8192) o += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(o); };
-async function seal(text) {
-  const zip = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()), iv = crypto.getRandomValues(new Uint8Array(12)), S = crypto.subtle;
-  const pub = await S.importKey('spki', Uint8Array.from(atob(MAILKEY), c => c.charCodeAt(0)), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']), key = await S.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
-  const parts = [await S.encrypt('RSA-OAEP', pub, await S.exportKey('raw', key)), iv, await S.encrypt({ name: 'AES-GCM', iv }, key, zip)].map(x => new Uint8Array(x)), out = new Uint8Array(parts.reduce((a, x) => a + x.length, 0)); let at = 0; for (const x of parts) { out.set(x, at); at += x.length; } return b64(out);
+// Ad app chiusa Android può congelare ciò che nella pagina avviene "più tardi": compressione e cifratura del browser restavano sospese fino alla riapertura. Qui è tutto immediato: gzip, RSA-OAEP e AES-256-GCM standard, provati contro quelli di Node.
+function gzip(b) { // LZ77 con codici fissi
+  const out = [31, 139, 8, 0, 0, 0, 0, 0, 0, 3], last = new Map(), prev = new Int32Array(b.length); let hold = 0, n = 0, crc = -1;
+  const put = (v, k) => { hold |= v << n; n += k; while (n > 7) { out.push(hold & 255); hold >>>= 8; n -= 8; } }, rev = (v, k) => { let r = 0; while (k--) { r = r << 1 | v & 1; v >>= 1; } return r; };
+  const code = v => v < 144 ? put(rev(48 + v, 8), 8) : v < 256 ? put(rev(256 + v, 9), 9) : v < 280 ? put(rev(v - 256, 7), 7) : put(rev(v - 88, 8), 8);
+  const LEN = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258], DIST = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577], at = (T, v) => { let i = T.length - 1; while (T[i] > v) i--; return i; };
+  const note = i => { if (i + 2 < b.length) { const k = b[i] | b[i + 1] << 8 | b[i + 2] << 16; prev[i] = last.has(k) ? last.get(k) + 1 : 0; last.set(k, i); } };
+  put(3, 3);
+  for (let i = 0; i < b.length;) {
+    let best = 0, far = 0; note(i);
+    for (let j = prev[i] - 1, tries = 0; j >= 0 && i - j <= 32768 && tries++ < 64 && best < 258; j = prev[j] - 1) { let l = 0; while (l < 258 && i + l < b.length && b[j + l] === b[i + l]) l++; if (l > best) { best = l; far = i - j; } }
+    if (best < 3 || best === 3 && far > 4096) { code(b[i++]); continue; }
+    const l = at(LEN, best), d = at(DIST, far); code(257 + l); put(best - LEN[l], l < 8 || l === 28 ? 0 : (l >> 2) - 1); put(rev(d, 5), 5); put(far - DIST[d], d < 4 ? 0 : (d >> 1) - 1);
+    for (let k = 1; k < best; k++) note(i + k); i += best;
+  }
+  code(256); if (n) put(0, 8 - n);
+  for (const x of b) { crc ^= x; for (let k = 0; k < 8; k++) crc = crc >>> 1 ^ (crc & 1 ? 0xEDB88320 : 0); } crc = ~crc;
+  for (const v of [crc, b.length]) for (let k = 0; k < 32; k += 8) out.push(v >>> k & 255); return Uint8Array.from(out);
+}
+const PRIMES = []; for (let i = 2; PRIMES.length < 64; i++) if (PRIMES.every(p => i % p)) PRIMES.push(i);
+const root = (x, e) => { const r = x ** e; return (r - Math.floor(r)) * 2 ** 32 | 0; };
+function sha256(b) {
+  const H = PRIMES.slice(0, 8).map(p => root(p, 1 / 2)), K = PRIMES.map(p => root(p, 1 / 3)), m = new Uint8Array(Math.ceil((b.length + 9) / 64) * 64), v = new DataView(m.buffer), R = (x, k) => x >>> k | x << 32 - k, w = new Int32Array(64); m.set(b); m[b.length] = 128; v.setUint32(m.length - 4, b.length * 8);
+  for (let o = 0; o < m.length; o += 64) {
+    let s = H.slice(); for (let i = 0; i < 64; i++) {
+      w[i] = i < 16 ? v.getInt32(o + i * 4) : w[i - 16] + w[i - 7] + (R(w[i - 15], 7) ^ R(w[i - 15], 18) ^ w[i - 15] >>> 3) + (R(w[i - 2], 17) ^ R(w[i - 2], 19) ^ w[i - 2] >>> 10);
+      const [a, b, c, d, e, f, g, h] = s, x = h + (R(e, 6) ^ R(e, 11) ^ R(e, 25)) + (e & f ^ ~e & g) + K[i] + w[i] | 0, y = (R(a, 2) ^ R(a, 13) ^ R(a, 22)) + (a & b ^ a & c ^ b & c) | 0; s = [x + y | 0, a, b, c, d + x | 0, e, f, g];
+    }
+    s.forEach((x, i) => H[i] = H[i] + x | 0);
+  }
+  const out = new Uint8Array(32); H.forEach((x, i) => new DataView(out.buffer).setInt32(i * 4, x)); return out;
+}
+function rsa(spki, msg) { // OAEP con SHA-256, chiave da 2048 bit ed esponente 65537
+  const mask = (b, seed) => b.map((x, i) => { const k = i >> 5; if (!(i & 31)) mask.h = sha256(Uint8Array.from([...seed, 0, 0, k >> 8, k & 255])); return x ^ mask.h[i & 31]; }), big = b => BigInt('0x' + Array.from(b, x => x.toString(16).padStart(2, '0')).join(''));
+  const db = new Uint8Array(223), seed = crypto.getRandomValues(new Uint8Array(32)); db.set(sha256(new Uint8Array(0))); db[222 - msg.length] = 1; db.set(msg, 223 - msg.length);
+  const d = mask(db, seed), N = big(spki.subarray(33, 289)), m = big([...mask(seed, d), ...d]); let c = m; for (let i = 0; i < 16; i++) c = c * c % N; c = c * m % N;
+  return Uint8Array.from(c.toString(16).padStart(512, '0').match(/../g), x => parseInt(x, 16));
+}
+function gcm(key, iv, b) { // AES-256-GCM, risultato con la firma in coda
+  const X = x => x << 1 ^ (x >> 7) * 283, S = new Uint8Array(256); for (let p = 1, q = 1, i = 0; i < 255; i++) { p ^= X(p); q ^= q << 1; q ^= q << 2; q ^= q << 4; q &= 255; if (q & 128) q ^= 9; const r = k => q << k | q >> 8 - k; S[p] = (q ^ r(1) ^ r(2) ^ r(3) ^ r(4)) & 255 ^ 99; } S[0] = 99;
+  const W = [...key]; for (let i = 32, c = 1; i < 240; i += 4) { let t = W.slice(i - 4, i); if (i % 32 === 0) { t = [S[t[1]] ^ c, S[t[2]], S[t[3]], S[t[0]]]; c = X(c); } else if (i % 32 === 16) t = t.map(x => S[x]); for (let k = 0; k < 4; k++) W.push(W[i - 32 + k] ^ t[k]); }
+  const aes = x => { let s = x.map((v, i) => v ^ W[i]); for (let r = 1; r < 15; r++) { const t = s.map((_, i) => S[s[(i + i % 4 * 4) % 16]]); s = r > 13 ? t : t.map((v, i) => { const c = i & 12, k = i & 3, y = t[c + (k + 1) % 4]; return X(v) ^ X(y) ^ y ^ t[c + (k + 2) % 4] ^ t[c + (k + 3) % 4]; }); s = s.map((v, i) => v ^ W[r * 16 + i]); } return s; };
+  const words = (x, o = 0) => [0, 4, 8, 12].map(k => (x[o + k] || 0) << 24 | (x[o + k + 1] || 0) << 16 | (x[o + k + 2] || 0) << 8 | (x[o + k + 3] || 0)), ctr = n => aes(Uint8Array.from([...iv, n >>> 24, n >>> 16, n >>> 8, n])), H = words(aes(new Uint8Array(16))), out = new Uint8Array(b.length + 16); let y = [0, 0, 0, 0];
+  const mix = z => { const a = y.map((v, i) => v ^ z[i]); let v = H; y = [0, 0, 0, 0]; for (let i = 0; i < 128; i++) { if (a[i >> 5] << (i & 31) < 0) y = y.map((q, k) => q ^ v[k]); const low = v[3] & 1; v = v.map((q, k) => q >>> 1 | (k ? v[k - 1] << 31 : 0)); if (low) v[0] ^= 0xE1000000; } };
+  for (let o = 0, n = 2; o < b.length; o += 16) { const k = ctr(n++); for (let i = o; i < o + 16 && i < b.length; i++) out[i] = b[i] ^ k[i - o]; mix(words(out, o)); }
+  mix([0, 0, 0, b.length * 8]); const k = ctr(1); for (let i = 0; i < 16; i++) out[b.length + i] = y[i >> 2] >>> 24 - (i & 3) * 8 ^ k[i]; return out;
+}
+function seal(text) {
+  const key = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
+  return b64(Uint8Array.from([...rsa(Uint8Array.from(atob(MAILKEY), c => c.charCodeAt(0)), key), ...iv, ...gcm(key, iv, gzip(new TextEncoder().encode(text)))]));
 }
 let mailing = 0; // ora dell'invio in corso
-async function mail(now = Date.now()) { // spedisce la parte Android: il servizio non accetta invii dalle pagine web
-  const m = st.mail; if (!native?.post || !m?.code || now - mailing < 5 * MINUTE || now - (m.at || 0) < (m.v !== VERSION && st.rounds?.[0]?.v === VERSION ? 0 : st.orion?.pages?.length ? .5 : 2) * H || (m.no && now - (m.try || 0) < 30 * MINUTE)) return; mailing = m.try = now;
+function mail(now = Date.now()) { // spedisce la parte Android: il servizio non accetta invii dalle pagine web
+  const m = st.mail; if (!native?.post || !m?.code || now - mailing < 5 * MINUTE || now - (m.at || 0) < (m.v !== VERSION && st.rounds?.[0]?.v === VERSION ? 0 : st.orion?.pages?.length && m.sure !== 0 ? .5 : 2) * H || (m.no && now - (m.try || 0) < 30 * MINUTE)) return; mailing = m.try = m.at = now; m.v = VERSION; m.sure = 0; // ad app chiusa la conferma arriva solo alla riapertura: intanto l'invio vale come fatto, altrimenti si ripeterebbe a ogni giro
   try {
-    const t = await seal(situation(true)), n = Math.ceil(t.length / 3800); if (n > 12) throw Error('situazione troppo lunga');
+    const t = seal(situation(true)), n = Math.ceil(t.length / 3800); if (n > 12) throw Error('situazione troppo lunga');
     native.post(m.code, JSON.stringify(Array.from({ length: n }, (_, i) => `v1|${now}|${i + 1}|${n}|${t.slice(i * 3800, (i + 1) * 3800)}`)));
   } catch (e) { mailed(String(e?.message || e)); }
 }
 function mailed(no) { // risposta della parte Android: vuota se tutto è partito
-  const m = st.mail, at = mailing; mailing = 0; if (!m) return; m.no = no.slice(0, 80); if (!no) { m.at = at || Date.now(); m.v = VERSION; if (st.orion?.at <= m.at) { delete st.orion.pages; st.orion.sent = st.game; } } save(); if (tab === 'setup' && !$('#dlg').open) draw();
+  const m = st.mail, at = mailing; mailing = 0; if (!m) return; m.no = no.slice(0, 80); if (no) m.at = 0; else { m.at = at || m.at || Date.now(); m.v = VERSION; m.sure = 1; if (st.orion?.at <= m.at) { delete st.orion.pages; st.orion.sent = st.game; } } save(); if (tab === 'setup' && !$('#dlg').open) draw();
 }
 const mailCard = () => !native?.post ? '' : `<h2>Giro automatico di Claude</h2><section class="card">${st.mail?.code ? `<b class="t ${st.mail.no ? '' : 'ok'}">${st.mail.no ? 'Ultimo invio non riuscito' : st.mail.at ? 'Acceso' : 'Acceso, primo invio al prossimo giro'}</b><p>${st.mail.no ? `${esc(st.mail.no)}. Riprovo da solo.` : st.mail.at ? `Ultimo invio ${when(st.mail.at)}. Il prossimo dopo 2 ore.` : 'Manda a Claude il codice: senza, non può leggere.'}</p><div class="btns"><button data-do="mailnow">Invia adesso</button><button data-do="mailcode">Manda il codice</button><button data-do="mail">Ferma</button></div>` : '<p>Ogni 2 ore manda la situazione a Claude, cifrata, tramite il servizio ntfy.sh: livelli, risorse, piano, voli, bottini e la struttura delle pagine nuove del gioco, senza nomi né coordinate. Password e accesso al gioco non partono mai.</p><button class="p" data-do="mail">Attiva e manda il codice</button>'}</section>`;
 // ---- ispettore: a fine giro guarda l'impero come farebbe un giocatore esperto. Ciò che non va da troppo tempo lo corregge e lo scrive ----
