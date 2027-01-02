@@ -415,7 +415,12 @@
     if (n === 0) { // richiamo di una flotta: solo dalla pagina Movimenti e solo all'andata
       const f = document.getElementById('fleet' + t), a = f && !/^(1|true)$/.test(f.dataset.returnFlight || '') && f.querySelector('.reversal a'); if (args.get('component') !== 'movement' || !a) { why('volo non trovato o non richiamabile'); return 'no'; }
       const w = l > 0 ? l * 1000 - serverNow() : 0; if (w > 15000 || (l > 0 && w < -1500)) { why(w > 0 ? 'troppo presto per il richiamo' : 'secondo del richiamo passato'); return 'no'; } // imboscata: il secondo esatto decide quando la flotta torna a terra
-      if (w > 300) setTimeout(() => a.click(), w - 300); else a.click(); return 'via';
+      // dopo un richiamo riuscito il gioco ridisegna solo un pezzo di pagina: il coach non se ne accorgeva e lo dava per fallito. Qui si legge la risposta; col codice scaduto si riprova una volta con quello nuovo
+      const u = a.dataset.recallAction && new URL(a.dataset.recallAction, location.href), ask = async () => {
+        if (!u || u.origin !== location.origin || u.searchParams.get('action') !== 'recallFleet' || Number(u.searchParams.get('fleetId')) !== t) return a.click();
+        let k = typeof token === 'string' ? token : ''; for (let i = 0; i < 2; i++) { const x = JSON.parse(await web(u.search.slice(1), { token: k })); if (x.status === 'success') return location.reload(); if (i || !x.newAjaxToken) throw denied(x, 'richiamo non accettato'); k = x.newAjaxToken; }
+      }, go = () => ask().catch(e => why(`richiamo: ${e.message}`));
+      if (w > 300) setTimeout(go, w - 300); else go(); return 'via';
     }
     if (n === -1 && (t === 36 || t === 34)) { dockWork(t, l); return 'via'; }
     if (n === -3) { rename(t, l).catch(e => why(String(e.message || 'il nome non è stato cambiato'))); return 'via'; }
