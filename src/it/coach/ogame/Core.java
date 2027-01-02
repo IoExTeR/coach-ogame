@@ -3,6 +3,7 @@ package it.coach.ogame;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.*;
+import android.os.*;
 import android.provider.Settings;
 import android.webkit.*;
 import android.widget.Toast;
@@ -18,8 +19,12 @@ class Core {
     String title = "Coach OGame", sub = "", reader = "";
     Runnable onGame = () -> {};
     java.util.function.Consumer<String> onGo = q -> {};
+    Runnable onForum = () -> {};
     private final MutableContextWrapper wrap;
     private final Context app;
+    static final String FORUM = "board.it.ogame.gameforge.com";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final String agent;
 
     static Core get(Context c) { if (one == null) one = new Core(c.getApplicationContext()); return one; }
 
@@ -29,7 +34,7 @@ class Core {
         wrap = new MutableContextWrapper(app);
         view = new WebView(wrap);
         view.setBackgroundColor(0xFF0D1520);
-        view.getSettings().setJavaScriptEnabled(true);
+        view.getSettings().setJavaScriptEnabled(true); agent = view.getSettings().getUserAgentString();
         view.getSettings().setAllowFileAccess(true); // la versione aggiornata sta nella memoria privata dell'app
         view.addJavascriptInterface(new Bridge(), "Coach"); // solo qui: le pagine di OGame non vedono mai questo ponte
         view.setWebViewClient(new WebViewClient() {
@@ -46,7 +51,7 @@ class Core {
     }
 
     void attach(Activity a) { wrap.setBaseContext(a); }
-    void detach(Activity a) { if (wrap.getBaseContext() == a) { wrap.setBaseContext(app); onGame = () -> {}; onGo = q -> {}; } }
+    void detach(Activity a) { if (wrap.getBaseContext() == a) { wrap.setBaseContext(app); onGame = () -> {}; onGo = q -> {}; onForum = () -> {}; } }
     // ---- Voce del TG: quella del telefono, in italiano ----
     private android.speech.tts.TextToSpeech tts;
     private android.speech.tts.Voice usual;
@@ -158,9 +163,40 @@ class Core {
                 }
                 catch (IOException | org.json.JSONException e) { no = e instanceof java.net.UnknownHostException ? "internet non disponibile" : String.valueOf(e.getMessage()); }
                 String r = org.json.JSONObject.quote(no);
-                view.post(() -> js("mailed(" + r + ")"));
+                main.post(() -> js("mailed(" + r + ")")); // non view.post: ad app chiusa la pagina e' staccata e la risposta arriverebbe solo alla riapertura
             }).start();
         }
+        /** Dal pacchetto 3.18: legge una sezione o una discussione del forum ufficiale, con l'accesso salvato sul telefono. Solo lettura, solo quel sito. La pagina arriva a forumGot(richiesta, esito, testo). */
+        @JavascriptInterface public void forum(String path, int id) {
+            if (path == null || !path.matches("index\\.php\\?(board|thread)/\\d{1,7}/")) return;
+            new Thread(() -> {
+                int code = 0; String t = "";
+                try {
+                    java.net.URL u = new java.net.URL("https://" + FORUM + "/" + path);
+                    for (int i = 0; i < 4; i++) {
+                        java.net.HttpURLConnection h = (java.net.HttpURLConnection) u.openConnection();
+                        try {
+                            h.setConnectTimeout(10000); h.setReadTimeout(15000); h.setInstanceFollowRedirects(false); h.setRequestProperty("User-Agent", agent);
+                            CookieManager jar = CookieManager.getInstance(); String c = jar.getCookie(u.toString()); if (c != null) h.setRequestProperty("Cookie", c);
+                            code = h.getResponseCode();
+                            for (java.util.Map.Entry<String, java.util.List<String>> e : h.getHeaderFields().entrySet()) if ("set-cookie".equalsIgnoreCase(e.getKey())) for (String v : e.getValue()) jar.setCookie("https://" + FORUM + "/", v);
+                            String to = h.getHeaderField("Location");
+                            if (code / 100 == 3 && to != null) { u = new java.net.URL(u, to); if (!"https".equals(u.getProtocol()) || !FORUM.equals(u.getHost())) { code = 403; break; } continue; } // i cookie non escono mai dal forum
+                            if (code == 200) try (InputStream in = h.getInputStream()) {
+                                java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); byte[] b = new byte[16384]; int n;
+                                while ((n = in.read(b)) > 0 && o.size() < 1500000) o.write(b, 0, n);
+                                t = o.toString("UTF-8");
+                            }
+                            break;
+                        } finally { h.disconnect(); }
+                    }
+                } catch (IOException e) { code = 0; }
+                String r = "forumGot(" + id + "," + code + "," + org.json.JSONObject.quote(t).replace("\u2028", " ").replace("\u2029", " ") + ")";
+                main.post(() -> js(r));
+            }).start();
+        }
+        /** Apre il forum nell'app, per entrare una volta col proprio account. */
+        @JavascriptInterface public void openForum() { view.post(() -> onForum.run()); }
         private void send(String code, byte[] b) throws IOException {
             java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL("https://ntfy.sh/" + code).openConnection();
             h.setConnectTimeout(10000); h.setReadTimeout(15000); h.setDoOutput(true); h.setRequestProperty("Content-Type", "text/plain");

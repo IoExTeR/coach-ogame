@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         game = window();
 
-        core = Core.get(this); core.attach(this); core.onGame = () -> panel(false); core.onGo = this::prepare;
+        core = Core.get(this); core.attach(this); core.onGame = () -> panel(false); core.onGo = this::prepare; core.onForum = this::forum;
         coach = core.view;
         if (coach.getParent() != null) ((ViewGroup) coach.getParent()).removeView(coach);
         coach.setVisibility(View.INVISIBLE);
@@ -119,6 +119,12 @@ public class MainActivity extends Activity {
         if (host == null || !host.matches(GAME_HOST)) { Toast.makeText(this, "Entra prima nel tuo universo", Toast.LENGTH_LONG).show(); return; }
         panel(false);
         game.loadUrl("https://" + host + "/game/index.php?page=ingame&component=fleetdispatch" + q);
+    }
+
+    /** Il forum in una finestra a parte: Indietro torna al gioco. */
+    private void forum() {
+        WebView n = window(); game = n; top.addView(n, top.indexOfChild(coach)); panel(false);
+        n.loadUrl("https://" + Core.FORUM + "/wcf/index.php?login/"); title.setText("Forum di OGame"); sub.setText("Entra col tuo account, poi torna indietro");
     }
 
     private void openFrom(Intent i) { if (i.getBooleanExtra("coach", false)) coach.postDelayed(() -> panel(true), 600); }
