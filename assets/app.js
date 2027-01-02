@@ -1545,18 +1545,27 @@ function seal(text) {
   const key = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
   return b64(Uint8Array.from([...rsa(Uint8Array.from(atob(MAILKEY), c => c.charCodeAt(0)), key), ...iv, ...gcm(key, iv, gzip(new TextEncoder().encode(text)))]));
 }
+// Deposito privato su GitHub, dell'utente: il permesso vale solo per quello, resta sul telefono e non entra mai nella situazione.
+const DEPOT = 'coach-giri';
+function github(key, method, path, body, done, now = false) { // now: ad app chiusa le risposte "più tardi" restano sospese, quindi si aspetta subito
+  const x = new XMLHttpRequest(), end = () => done(x.status >= 200 && x.status < 300 ? '' : x.status === 401 ? 'GitHub non riconosce il permesso: è scaduto o sbagliato' : x.status === 404 ? `Il deposito ${DEPOT} non c'è, o il permesso non lo comprende` : x.status === 403 ? 'Il permesso non può scrivere nel deposito' : x.status ? `GitHub risponde ${x.status}` : 'internet non disponibile', x);
+  x.open(method, `https://api.github.com${path}`, !now); x.setRequestHeader('Authorization', `Bearer ${key}`); x.setRequestHeader('Accept', 'application/vnd.github+json'); if (body) x.setRequestHeader('Content-Type', 'application/json');
+  if (!now) { x.timeout = 30000; x.onloadend = end; }
+  try { x.send(body ? JSON.stringify(body) : null); } catch (e) { if (now) return done('internet non disponibile', x); throw e; } if (now) end();
+}
 let mailing = 0; // ora dell'invio in corso
 function mail(now = Date.now()) { // spedisce la parte Android: il servizio non accetta invii dalle pagine web
   const m = st.mail; if (!native?.post || !m?.code || now - mailing < 5 * MINUTE || now - (m.at || 0) < (m.v !== VERSION && st.rounds?.[0]?.v === VERSION ? 0 : st.orion?.pages?.length && m.sure !== 0 ? .5 : 2) * H || (m.no && now - (m.try || 0) < 30 * MINUTE)) return; mailing = m.try = m.at = now; m.v = VERSION; m.sure = 0; // ad app chiusa la conferma arriva solo alla riapertura: intanto l'invio vale come fatto, altrimenti si ripeterebbe a ogni giro
   try {
-    const t = seal(situation(true)), n = Math.ceil(t.length / 3800); if (n > 12) throw Error('situazione troppo lunga');
+    const t = seal(situation(true)); if (m.gh) return github(m.gh.t, 'PUT', `/repos/${m.gh.u}/${DEPOT}/contents/giri/${now}.txt`, { message: 'giro', content: btoa(t) }, mailed, document.hidden);
+    const n = Math.ceil(t.length / 3800); if (n > 12) throw Error('situazione troppo lunga');
     native.post(m.code, JSON.stringify(Array.from({ length: n }, (_, i) => `v1|${now}|${i + 1}|${n}|${t.slice(i * 3800, (i + 1) * 3800)}`)));
   } catch (e) { mailed(String(e?.message || e)); }
 }
 function mailed(no) { // risposta della parte Android: vuota se tutto è partito
-  const m = st.mail, at = mailing; mailing = 0; if (!m) return; m.no = no.slice(0, 80); if (no) m.at = 0; else { m.at = at || m.at || Date.now(); m.v = VERSION; m.sure = 1; if (st.orion?.at <= m.at) { delete st.orion.pages; st.orion.sent = st.game; } } save(); if (tab === 'setup' && !$('#dlg').open) draw();
+  const m = st.mail, at = mailing; mailing = 0; if (!m) return; m.no = String(no).slice(0, 80); if (no) m.at = 0; else { m.at = at || m.at || Date.now(); m.v = VERSION; m.sure = 1; if (st.orion?.at <= m.at) { delete st.orion.pages; st.orion.sent = st.game; } } save(); if (tab === 'setup' && !$('#dlg').open) draw();
 }
-const mailCard = () => !native?.post ? '' : `<h2>Giro automatico di Claude</h2><section class="card">${st.mail?.code ? `<b class="t ${st.mail.no ? '' : 'ok'}">${st.mail.no ? 'Ultimo invio non riuscito' : st.mail.at ? 'Acceso' : 'Acceso, primo invio al prossimo giro'}</b><p>${st.mail.no ? `${esc(st.mail.no)}. Riprovo da solo.` : st.mail.at ? `Ultimo invio ${when(st.mail.at)}. Il prossimo dopo 2 ore.` : 'Manda a Claude il codice: senza, non può leggere.'}</p><div class="btns"><button data-do="mailnow">Invia adesso</button><button data-do="mailcode">Manda il codice</button><button data-do="mail">Ferma</button></div>` : '<p>Ogni 2 ore manda la situazione a Claude, cifrata, tramite il servizio ntfy.sh: livelli, risorse, piano, voli, bottini e la struttura delle pagine nuove del gioco, senza nomi né coordinate, più i titoli e le prime righe letti nel forum. Password e accesso al gioco non partono mai.</p><button class="p" data-do="mail">Attiva e manda il codice</button>'}</section>`;
+const mailCard = () => { const m = st.mail, gh = m?.gh; return !native?.post ? '' : `<h2>Giro automatico di Claude</h2><section class="card" id="mailcard">${gh ? `<b class="t ${m.no ? '' : 'ok'}">${m.no ? 'Ultimo invio non riuscito' : m.at ? 'Acceso' : 'Collegato, primo invio tra poco'}</b><p>${m.no ? `${esc(m.no)}. Riprovo da solo.` : m.at ? `Ultimo invio ${when(m.at)}. Il prossimo dopo 2 ore.` : ''}</p><div class="btns"><button data-do="mailnow">Invia adesso</button><button data-do="mail">Ferma</button></div>` : `<b class="t">Da collegare</b><p>Ogni 2 ore la situazione va nel tuo deposito privato su GitHub, cifrata: livelli, risorse, piano, voli, bottini e la struttura delle pagine nuove del gioco, senza nomi né coordinate, più i titoli e le prime righe letti nel forum. Password e accesso al gioco non partono mai.</p><label>Permesso di GitHub<input id="ghkey" type="password" autocomplete="off" placeholder="github_pat_…"></label><button class="p" data-do="mailgh">Collega</button>${m?.code ? `<p class="mut">Vecchio invio con ntfy.sh: ${m.no ? esc(m.no) : 'Acceso'}, ma Claude non riesce più a leggerlo.</p><div class="btns"><button data-do="mailnow">Invia adesso</button><button data-do="mailcode">Manda il codice</button><button data-do="mail">Ferma</button></div>` : ''}`}</section>`; };
 // Prova indipendente delle letture: dai livelli e dalle navi che ho letto calcolo i punti e li confronto con la classifica ufficiale del gioco.
 // La classifica è più vecchia della mia lettura, quindi di regola sono un po' di più i miei. Le costruzioni delle forme di vita restano fuori: per questo economia e flotta hanno più margine della ricerca.
 function crossCheck(now = Date.now()) {
@@ -3070,6 +3079,12 @@ const DO = {
   diag() { native.share(situation()); },
   mail() { const on = !st.mail?.code; if (!on) return ask('Fermare l\'invio?', '<p>Claude non riceve più la situazione da solo.</p>', 'Ferma', () => { st.mail = null; commit(); }); st.mail = { code: 'c' + [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, '0')).join('') }; commit(); native.share(MAILTEXT()); },
   mailcode() { native.share(MAILTEXT()); },
+  mailgh() {
+    const k = ($('#ghkey')?.value || '').trim(), stop = (t, s) => ask(t, `<p>${esc(s)}</p>`, 'Ho capito', () => {}); if (!/^github_pat_\w{20,}$/.test(k)) return stop('Permesso non valido', 'Incolla il codice intero: comincia con github_pat_.');
+    github(k, 'GET', '/user', null, (no, x) => { if (no) return stop('Non collegato', no); let u = ''; try { u = JSON.parse(x.responseText).login; } catch (e) {} if (!/^[\w-]{1,39}$/.test(u)) return stop('Non collegato', 'GitHub ha risposto in modo inatteso');
+      github(k, 'GET', `/repos/${u}/${DEPOT}`, null, (no, x) => { if (no) return stop('Non collegato', no); let p; try { p = JSON.parse(x.responseText); } catch (e) {} if (p?.private !== true) return stop('Deposito pubblico', `Rendi privato ${DEPOT} su GitHub, poi riprova.`);
+        st.mail = { code: st.mail?.code || 'c' + [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, '0')).join(''), gh: { u, t: k } }; mailing = 0; mail(); commit(); }); });
+  },
   forumin() { if (st.forum) st.forum.at = st.forum.try = 0; native.openForum(); }, forumnow() { forum(Date.now(), 1); }, forumoff() { const f = st.forum ||= { L: [], seen: {}, in: {} }; f.off = !f.off; commit(); },
   mailnow() { st.mail = { ...st.mail, at: 0, no: '' }; mail(); commit(); },
   ogame() { native ? native.openGame() : open('https://lobby.ogame.gameforge.com'); },
