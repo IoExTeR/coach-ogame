@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 160; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 161; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -224,7 +224,7 @@ function bestMine(s) {
     }
   }
   const ok = s.skip ? out.filter(x => x.id !== 'colonize' && !s.skip.has(I[x.id].q) && !s.skip.has(x.id) && !missing(s, I[x.id].p || {}).length) : out;
-  return (ok.length ? ok : out).sort((a, b) => a.payback - b.payback)[0];
+  const L = (ok.length ? ok : out).sort((a, b) => a.payback - b.payback); return { ...L[0], astro: L.find(x => x.id === 'astro') };
 }
 
 // Difesa che cresce con la produzione: vale quanto il bottino di circa 10 ore, metà di ciò che c'è a terra, quindi la spesa totale resta intorno a 5 ore di produzione.
@@ -550,7 +550,7 @@ const MEANTIME = 3; // una miniera passa davanti se si ripaga entro tre volte l'
 // Entrate vere all'ora: miniere più il bottino che arriva su questo pianeta. Con queste si contano i tempi; per scegliere tra una miniera adesso e un risparmio valgono solo le miniere, perché il bottino di domani non è certo.
 const income = s => s.loot ? production(s).map((x, i) => x + s.loot[i]) : production(s);
 function nextStep(s) {
-  const skip = s.skip, goal = currentGoal(s), mine = bestMine(s), prod = production(s), miss = todo(s, goal), ready = mine.id === 'astro' && !goal.urgent && (brim(s, 1) || brim(s, 2)) && cost('astro', mine.n).every((x, i) => x <= s.p.res[i]), // depositi oltre la capienza e un pianeta nuovo già tutto pagabile: quelle risorse ferme non rendono niente, passa prima delle altre ricerche
+  const skip = s.skip, goal = currentGoal(s), best = bestMine(s), nova = best.astro, prod = production(s), miss = todo(s, goal), ready = !!nova && nova.payback <= 1.5 * best.payback && !goal.urgent && (brim(s, 1) || brim(s, 2)) && cost('astro', nova.n).every((x, i) => x <= s.p.res[i]), mine = ready ? nova : best, // depositi oltre la capienza e un pianeta nuovo già tutto pagabile: quelle risorse ferme non rendono niente, passa prima delle altre ricerche
     forGoal = miss.length && ((goal.pay <= mine.payback && !ready) || miss[0].id === 'colonize');
   let pay = forGoal ? goal.pay : mine.payback; // ore in cui si ripaga: il metro unico con cui si confrontano i passi di tutti i pianeti
   let st = forGoal ? { ...miss[0], why: `Serve per: ${goal.n}` }
