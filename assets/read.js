@@ -472,6 +472,9 @@
     const id = IDS[li.dataset.technology], v = li.querySelector('.level[data-value], .amount[data-value]');
     if (id && v) out.levels[id] = Number(v.dataset.value);
   }
+  out.made = Math.round(performance.timeOrigin);
+  // senza navi la pagina Flotta mostra solo un avviso e nessun elenco: sono zero, non "non lo so"
+  if (args.get('component') === 'fleetdispatch' && !document.querySelector('li.technology[data-technology]') && /non ci sono navi su quest/i.test(document.querySelector('#warning')?.textContent || '')) for (const [t, id] of Object.entries(IDS)) if (t > 201 && t < 220 && t !== '212' && t !== '217') out.levels[id] = 0;
 
   const lf = [...document.querySelectorAll('li[data-technology]')].filter(li => /^1[1-4][12]\d\d$/.test(li.dataset.technology));
   const slots = [1, 2, 3].flatMap(t => [...document.querySelectorAll(`div.tier${t}Container li`)].map((li, i) => ({ n: (t - 1) * 6 + i + 1, free: !Number(li.dataset.technology) && !!li.querySelector('.research-allowed') })));

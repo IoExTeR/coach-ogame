@@ -185,9 +185,9 @@ const spot = at => { const p = st.planets.find(p => p.coord === at); return p ? 
 const DONE = { 1: ['Hai attaccato', 'ti ha attaccato'], 2: ['Hai attaccato in gruppo', 'ti ha attaccato in gruppo'], 6: ['Hai spiato', 'ti ha spiato'], 9: ['Hai colpito la luna di', 'ha colpito la tua luna'], 10: ['Hai lanciato missili su', 'ti ha lanciato missili'] };
 const whose = at => { const x = st.scan && ownerAt(at); return x?.[1] ? `${x[1]} (${at})` : at || 'un giocatore sconosciuto'; };
 // Uno schieramento arrivato: le navi adesso sono del pianeta di arrivo. Senza questo la colonia sembrerebbe ancora vuota e se ne manderebbero altre.
-function settle(x, read) { // read = pianeta di cui questa stessa pagina ha appena letto le navi: lì il numero è già giusto
+function settle(x) { // navi già lette dopo l'atterraggio (shipAt; shipOk = anche quelle in volo erano note): lì il numero è già giusto, sommarle ancora raddoppierebbe la flotta
   const to = st.planets.find(p => p.coord === x.to), from = st.planets.find(p => p.coord === x.from); if (x.foe || x.back || x.m !== 4 || !to || to === from || onMoon(st.planets.indexOf(to))) return;
-  for (const [n, q] of Object.entries(x.ships || {})) { const id = NAMES[n.toLowerCase()]; if (!id || !(q > 0)) continue; if (to.pid !== read) to.l[id] = (to.l[id] || 0) + q; if (from && from.pid !== read) from.l[id] = Math.max(0, (from.l[id] || 0) - q); }
+  for (const [n, q] of Object.entries(x.ships || {})) { const id = NAMES[n.toLowerCase()]; if (!id || !(q > 0)) continue; if (!(to.shipAt > x.at)) to.l[id] = (to.l[id] || 0) + q; if (from && !(from.shipOk > x.at)) from.l[id] = Math.max(0, (from.l[id] || 0) - q); }
 }
 function flown(x) { // un volo finito tra una lettura e l'altra
   const s = Object.entries(x.ships || {}).map(([n, q]) => [NAMES[n.toLowerCase()], q]).filter(y => y[0] && y[1]), w = s.length ? `: ${shipText(Object.fromEntries(s))}` : '';
@@ -1935,7 +1935,7 @@ function fromGame(json) {
   for (const x of d.events || []) if (!x.foe && x.m === 4 && !(st.moves ||= []).some(y => y.id === x.id)) st.moves.push({ id: x.id, from: x.from, at: x.at });
   st.moves = (st.moves || []).filter(x => now - x.at < 48 * H);
   const luna = d.moon && st.planets.findIndex(x => x.moon?.id === d.pid), body = p || st.planets[luna], onM = body && onMoon(st.planets.indexOf(body)), fly = d.events && body ? flying(body.coord, d.events) : null, exact = !!fly, air = fly && onM === !!d.moon ? fly : {}, gone = {}; // conto certo: eventi letti e navi in volo note
-  const knew = st.seenTech;
+  const knew = st.seenTech; if (p && !d.moon && d.levels.smallCargo >= 0) { p.shipAt = d.made > 0 && d.made <= now ? d.made : now; if (exact) p.shipOk = p.shipAt; } // l'ora della pagina, non della lettura: una pagina rimasta aperta mostra le navi di prima
   for (const [id, v] of Object.entries(d.levels)) {
     if (!I[id] || !(v >= 0) || (d.moon && I[id].q !== 'r')) continue;
     const r = I[id].q === 'r', had = r ? st.tech[id] || 0 : p.l[id] || 0; // salito senza che ne conoscessi la coda
@@ -1962,7 +1962,7 @@ function fromGame(json) {
     st.busy = [...(st.busy || []).filter(x => !x.startsWith(pre)), ...d.gal.busy.map(x => pre + x)].slice(-600);
   }
   let news = false, raidNow = false;
-  if (d.events) { const old = new Set((st.events || []).map(x => x.id)); if (d.events.some(x => x.foe && x.m !== 6 && !old.has(x.id))) news = raidNow = true; if (d.events.length || !d.alert) { for (const x of st.events || []) if (x.at <= now && !d.events.some(y => y.id === x.id)) { flown(x); settle(x, !d.moon && d.levels.smallCargo >= 0 ? d.pid : null); } st.events = d.events; } }
+  if (d.events) { const old = new Set((st.events || []).map(x => x.id)); if (d.events.some(x => x.foe && x.m !== 6 && !old.has(x.id))) news = raidNow = true; if (d.events.length || !d.alert) { for (const x of st.events || []) if (x.at <= now && !d.events.some(y => y.id === x.id)) { flown(x); settle(x); } st.events = d.events; } }
   st.alert = !!d.alert; st.reading = (d.reports || []).map(r => r.id);
   st.reports = (st.reports || []).filter(r => r.time > 0); // fino alla versione 68 la data non veniva letta: quei rapporti si rileggono
   for (const r of d.reports || []) { r.pts = ownerAt(r.at)?.[4]; if (!(r.time > 0)) r.time = st.reports.find(x => x.id === r.id)?.time || now; } // pts serve per la ritirata tattica; senza data vale il momento in cui lo vedo la prima volta
@@ -2964,7 +2964,7 @@ const DO = {
   diag() { native.share(situation()); },
   mail() { const on = !st.mail?.code; if (!on) return ask('Fermare l\'invio?', '<p>Claude non riceve più la situazione da solo.</p>', 'Ferma', () => { st.mail = null; commit(); }); st.mail = { code: 'c' + [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, '0')).join('') }; commit(); native.share(MAILTEXT()); },
   mailcode() { native.share(MAILTEXT()); },
-  forumin() { native.openForum(); }, forumnow() { forum(Date.now(), 1); }, forumoff() { const f = st.forum ||= { L: [], seen: {}, in: {} }; f.off = !f.off; commit(); },
+  forumin() { if (st.forum) st.forum.at = st.forum.try = 0; native.openForum(); }, forumnow() { forum(Date.now(), 1); }, forumoff() { const f = st.forum ||= { L: [], seen: {}, in: {} }; f.off = !f.off; commit(); },
   mailnow() { st.mail = { ...st.mail, at: 0, no: '' }; mail(); commit(); },
   ogame() { native ? native.openGame() : open('https://lobby.ogame.gameforge.com'); },
   start(d) {
