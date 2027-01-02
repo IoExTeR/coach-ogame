@@ -1,6 +1,6 @@
 // Formule e pianificatore di OGame. Nessun accesso al DOM: gira anche in Node per i test.
 // q: b = edifici, r = ricerca, s = cantiere. c = costo base [metallo, cristallo, deuterio], f = fattore per livello.
-const VERSION = 166; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
+const VERSION = 167; // aumentala a ogni pubblicazione: le app installate scaricano solo versioni più alte
 const I = {
   metal: { n: 'Miniera di metallo', q: 'b', c: [60, 15, 0], f: 1.5 },
   crystal: { n: 'Miniera di cristallo', q: 'b', c: [48, 24, 0], f: 1.6 },
@@ -1055,7 +1055,7 @@ function battle(A, D, log) { // log: elenco da riempire con le navi rimaste e i 
       if (f < 1 && k > 0 && k < 12) { c = Math.ceil(k); part[i] = k / c; q[i] = [q[i][0] * part[i], q[i][1] * part[i], q[i][2]]; } // poche navi giganti in una flotta enorme: arrotondarle a una o a nessuna falserebbe tutto
       for (; c > 0; c--) t.push(i);
     }
-    return { t, part, q, h: t.map(i => q[i][0]), s: t.map(i => q[i][1]) };
+    const n0 = {}; for (const i of t) n0[i] = (n0[i] || 0) + 1; return { t, n0, part, q, h: t.map(i => q[i][0]), s: t.map(i => q[i][1]) };
   };
   const a = side(A), d = side(D);
   let hits; const fire = (x, y) => { hits = 0;
@@ -1074,7 +1074,8 @@ function battle(A, D, log) { // log: elenco da riempire con le navi rimaste e i 
     }
   };
   const clean = x => { const ok = x.h.map((h, i) => h > 0 ? i : -1).filter(i => i >= 0); x.h = ok.map(i => x.h[i]); x.t = ok.map(i => x.t[i]); x.s = x.t.map(i => x.q[i][1]); };
-  const left = (x, units) => { const o = {}; for (const i of x.t) o[TYPES[i]] = (o[TYPES[i]] || 0) + (x.part[i] || 1) / f; for (const k in o) o[k] = Math.min(units[k], o[k]); return o; };
+  const left = (x, units) => { const o = {}; for (const i of x.t) o[TYPES[i]] = (o[TYPES[i]] || 0) + (f < 1 ? units[TYPES[i]] / x.n0[i] : 1); // in scala conta la parte rimasta: arrotondare il numero di partenza inventerebbe perdite
+    for (const k in o) o[k] = Math.min(units[k], o[k]); return o; };
   let round = 0;
   for (; round < 6 && a.t.length && d.t.length; round++) { fire(a, d); const n = hits; fire(d, a); clean(a); clean(d); log?.push([left(a, A.units), left(d, D.units), Math.round(n / f), Math.round(hits / f)]); }
   return { a: left(a, A.units), d: left(d, D.units), win: !d.t.length && a.t.length ? 1 : 0, lose: !a.t.length ? 1 : 0, round };
@@ -1165,7 +1166,7 @@ function raid(s, r, u = {}, now = Date.now()) {
   if (r.hidFleet || r.hidDef) return { v: 'spy', t: `Non vedi ${r.hidFleet && r.hidDef ? 'flotta e difese' : r.hidFleet ? 'la flotta' : 'le difese'}. Rimanda più sonde, circa il triplo: attaccare alla cieca è il modo più comune di perdere le navi.`, warn };
   if (noTech(r) && !r.deep) return { v: 'spy', t: 'Vedo navi o difese ma non le sue ricerche: possono renderle molto più forti. Servono più sonde.', warn };
   // margine: la vittoria deve reggere anche con più difese e ricerche migliori di quelle viste, di più dopo una sconfitta
-  const extra = 1.15 + .25 * Math.min(3, (u.learn?.fear || 0) + (r.scar || 0)), up = o => Object.fromEntries(Object.entries(o || {}).map(([k, n]) => [k, /Dome$/.test(k) ? n : Math.ceil(n * extra)])), hard = { ...r, fleet: up(r.fleet), def: up(r.def), tech: noTech(r) ? {} : { ...r.tech, weapon: (r.tech?.weapon || 0) + 1, shield: (r.tech?.shield || 0) + 1, armour: (r.tech?.armour || 0) + 1 } }, firm = t => { if (!total(foe)) return true; const x = tryFleet(s, hard, t.fleet, u, 12); t.risk = x.worst; return x.win >= .99; };
+  const extra = 1.15 + .25 * Math.min(3, (u.learn?.fear || 0) + (r.scar || 0)), up = o => Object.fromEntries(Object.entries(o || {}).map(([k, n]) => [k, /Dome$/.test(k) ? n : Math.ceil(n * extra)])), more = 2 + Math.min(4, u.learn?.gap || 0), hard = { ...r, fleet: up(r.fleet), def: up(r.def), tech: noTech(r) ? {} : { ...r.tech, ...Object.fromEntries(['weapon', 'shield', 'armour'].map(k => [k, (r.tech?.[k] || 0) + more])) } }, firm = t => { if (!total(foe)) return true; const x = tryFleet(s, hard, t.fleet, u, 12); t.risk = x.worst; return x.win >= .99; };
   const own = Object.fromEntries(FIGHT.filter(id => s.p.l[id] > 0).map(id => [id, s.p.l[id]])), tries = [];
   const attack = (f, more = 1) => { const c = takeCargo(s, loot * 1.05, f); for (const id of CARGO) if (more > 1 && s.p.l[id] > 0 && (c.ships[id] || id === 'largeCargo')) c.ships[id] = Math.min(s.p.l[id], Math.ceil(Math.max(c.ships[id] || 0, loot / room(s, id) * .3) * more)); const fleet = { ...f, ...c.ships }; if (!total(fleet)) return null; const t = tryFleet(s, r, fleet, u, 5); t.short = c.short; t.war = f; tries.push(t); return t; };
   // la nave più lenta decide il passo di tutti: si prova anche senza le navi da guerra più lente dei cargo
@@ -1175,6 +1176,7 @@ function raid(s, r, u = {}, now = Date.now()) {
     const f = Object.fromEntries(Object.entries(pack).map(([id, n]) => [id, Math.ceil(n * k)]).filter(x => x[1]));
     const t = attack(f); if (t && k === 1) t.full = 1; // tutta la flotta si prova sempre: più navi, meno perdite
   }
+  if (total(foe)) { const big = Object.fromEntries(Object.entries(own).filter(([id]) => !['lightFighter', 'heavyFighter'].includes(id))), t = total(big) && total(big) < total(own) && attack(big); if (t) t.full = 1; } // tutte le navi pesanti: i caccia sono i primi a cadere
   // Ogni nave ha il suo scopo: contro queste difese e questa flotta un tipo può servire tutto e un altro restare a casa.
   // Un colpo solo con i ruoli giusti perde molto meno di ondate separate per ruolo: ognuna prenderebbe il fuoco di tutti, e tra una e l'altra le difese si riparano.
   const top = () => tries.filter(t => t.win >= .99 && t.sec <= (u.within ?? Infinity)).sort((a, b) => b.gain - a.gain)[0];
